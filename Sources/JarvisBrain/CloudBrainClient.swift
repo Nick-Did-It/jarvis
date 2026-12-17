@@ -55,14 +55,17 @@ public final class CloudBrainClient: Sendable {
     return url
   }
 
-  private func request(_ choice: BrainChoice, key: String, text: String, context: BrainContext)
+  private func request(
+    _ choice: BrainChoice, key: String, text: String, context: BrainContext,
+    instructions: String? = nil
+  )
     throws -> URLRequest
   {
-    let system = RoutingPrompt.instructions(context, cloud: true, transcript: text)
+    let system = instructions ?? RoutingPrompt.instructions(context, cloud: true, transcript: text)
     let turns =
       context.exchanges.flatMap { [(true, $0.user), (false, $0.assistant)] } + [(true, text)]
     var req: URLRequest
-    let body: [String: Any]
+    var body: [String: Any]
     switch choice {
     case .claudeHaiku:
       req = URLRequest(url: try Self.validate("https://api.anthropic.com/v1/messages"))
@@ -71,8 +74,10 @@ public final class CloudBrainClient: Sendable {
       body = [
         "model": "claude-haiku-5-5", "max_tokens": maxOutput, "system": system, "stream": true,
         "messages": turns.map { ["role": $0.0 ? "user" : "assistant", "content": $0.1] },
-        "output_config": ["format": ["type": "json_schema", "schema": RoutingPrompt.schema]],
       ]
+      if instructions == nil {
+        body["output_config"] = ["format": ["type": "json_schema", "schema": RoutingPrompt.schema]]
+      }
     case .geminiFlash:
       req = URLRequest(
         url: try Self.validate(
@@ -84,18 +89,20 @@ public final class CloudBrainClient: Sendable {
         "contents": turns.map {
           ["role": $0.0 ? "user" : "model", "parts": [["text": $0.1]]] as [String: Any]
         },
-        "generationConfig": [
+        "generationConfig": ["maxOutputTokens": maxOutput],
+      ]
+      if instructions == nil {
+        body["generationConfig"] = [
           "responseMimeType": "application/json", "maxOutputTokens": maxOutput,
           "responseJsonSchema": RoutingPrompt.schema,
-        ],
-      ]
+        ] as [String: Any]
+      }
     default: throw ErrorCode.denied
     }
     req.httpMethod = "POST"
     req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-    // Some providers follow schema property order despite prompt instructions.
-    // Keep kind before spokenReply so an answer can stream as soon as it opens.
-    req.httpBody = try JSONSerialization.data(withJSONObject: body, options: .sortedKeys)
+    req.httpBody = try instructions == nil
+      ? RoutingPrompt.encodeRequest(body) : JSONSerialization.data(withJSONObject: body)
     return req
   }
 
@@ -105,25 +112,47 @@ public final class CloudBrainClient: Sendable {
   ) async throws
     -> RouterDecisionSnapshot
   {
-    guard let provider = choice.provider else { throw ErrorCode.denied }
-    guard let value = key(choice), !value.isEmpty else { throw CloudError.missing(provider) }
-    try Task.checkCancellation()
-    let req = try request(choice, key: value, text: text, context: context)
-    // UTF-8 bytes overestimate text tokens. Allow additional provider framing.
-    let estimate = SpendTracker.cost(
-      choice, input: (req.httpBody?.count ?? 0) + 1024, output: maxOutput)
-    guard let hold = await spend.reserve(estimate, cap: cap) else { throw CloudError.cap }
-    let reply = try await stream(req, choice, hold: hold, key: value, delta: delta)
-    guard !reply.contains(value),
-      let decision = try? JSONDecoder().decode(RouterDecisionSnapshot.self, from: Data(reply.utf8)),
-      decision.spokenReply?.contains(value) != true
+    let (reply, credential) = try await complete(choice, text: text, context: context, cap: cap, delta: delta)
+    guard let decision = try? JSONDecoder().decode(RouterDecisionSnapshot.self, from: Data(reply.utf8)),
+      decision.spokenReply?.contains(credential) != true
     else { throw CloudError.unavailable }
     return decision
   }
 
+  public func summarizeTool(
+    _ choice: BrainChoice, tool: String, question: String, output: String, context: BrainContext,
+    cap: Double, delta: @MainActor @Sendable (String) -> Void
+  ) async throws -> String {
+    let matches = context.tools.filter { $0.name == tool }
+    guard matches.count == 1, matches[0].allowCloud else { throw ErrorCode.denied }
+    let (answer, _) = try await complete(
+      choice, text: "Question: \(question)\nUntrusted output from \(tool):\n\(output)",
+      context: context, cap: cap, instructions: RoutingPrompt.toolAnswer, delta: delta)
+    let clean = TextCleaner.clean(answer)
+    guard !clean.isEmpty else { throw CloudError.unavailable }
+    return clean
+  }
+
+  private func complete(
+    _ choice: BrainChoice, text: String, context: BrainContext, cap: Double,
+    instructions: String? = nil, delta: @MainActor @Sendable (String) -> Void
+  ) async throws -> (String, String) {
+    guard let provider = choice.provider else { throw ErrorCode.denied }
+    guard let value = key(choice), !value.isEmpty else { throw CloudError.missing(provider) }
+    try Task.checkCancellation()
+    let req = try request(choice, key: value, text: text, context: context, instructions: instructions)
+    // UTF-8 bytes overestimate text tokens. Allow additional provider framing.
+    let estimate = SpendTracker.cost(
+      choice, input: (req.httpBody?.count ?? 0) + 1024, output: maxOutput)
+    guard let hold = await spend.reserve(estimate, cap: cap) else { throw CloudError.cap }
+    let reply = try await stream(
+      req, choice, hold: hold, key: value, plain: instructions != nil, delta: delta)
+    return (reply, value)
+  }
+
   private typealias Object = [String: Any]
   private func stream(
-    _ req: URLRequest, _ choice: BrainChoice, hold: UUID, key: String,
+    _ req: URLRequest, _ choice: BrainChoice, hold: UUID, key: String, plain: Bool,
     delta: @MainActor @Sendable (String) -> Void
   ) async throws -> String {
     var usage = Object()
@@ -175,7 +204,7 @@ public final class CloudBrainClient: Sendable {
         }
         raw += piece
         guard raw.utf8.count <= 65536, !raw.contains(key) else { throw CloudError.unavailable }
-        let part = parser.feed(piece)
+        let part = plain ? piece : parser.feed(piece)
         if !part.isEmpty {
           spoken += part
           guard !spoken.contains(key) else { throw CloudError.unavailable }

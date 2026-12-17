@@ -4,6 +4,8 @@ import JarvisCore
 public enum Route: Sendable, Equatable {
   case reply(String)
   case pending(PendingAction.Kind)
+  case chooseProject(Preset, String)
+  case tool(name: String, query: String)
   case read(String)
   case status
   case open(String)
@@ -123,16 +125,110 @@ public actor BrainRouter {
     }
     return nil
   }
+  public enum ToolAnswer: Equatable, Sendable {
+    case local(String)
+    case cloud(String)
+  }
+
+  public func answerTool(
+    _ tool: LocalTool, question: String, output: String, context: BrainContext,
+    choice: BrainChoice, cap: Double, chunk: @escaping @MainActor @Sendable (String) -> Void
+  ) async throws -> ToolAnswer {
+    try Task.checkCancellation()
+    guard context.tools.contains(tool) else { throw ErrorCode.invalid }
+    if tool.allowCloud, choice.provider != nil {
+      let live = await LiveReply()
+      let answer = try await cloud.summarizeTool(
+        choice, tool: tool.name, question: question, output: output, context: context, cap: cap
+      ) { part in
+        guard !Task.isCancelled else { return }
+        for sentence in live.chunks.delta(part) { chunk(sentence) }
+      }
+      try Task.checkCancellation()
+      await MainActor.run { for sentence in live.chunks.finish() { chunk(sentence) } }
+      return .cloud(answer)
+    }
+    if output.count <= 320 { return .local(output) }
+    if await brain.isAvailable,
+      let summary = try? await brain.summarizeTool(question: question, output: output)
+    {
+      try Task.checkCancellation()
+      let clean = TextCleaner.clean(summary)
+      if !clean.isEmpty { return .local(clean) }
+    }
+    try Task.checkCancellation()
+    var sentences = [String]()
+    output.enumerateSubstrings(in: output.startIndex..., options: .bySentences) {
+      part, _, _, stop in
+      if let part { sentences.append(part.trimmingCharacters(in: .whitespacesAndNewlines)) }
+      stop = sentences.count == 3
+    }
+    return .local(sentences.isEmpty ? String(output.prefix(320)) : sentences.joined(separator: " "))
+  }
+
+  public static func simpleTurn(_ text: String, lastToolName: String? = nil) -> Bool {
+    let normalized = TextCleaner.normalize(text)
+    let words = normalized.split(separator: " ")
+    guard (1...14).contains(words.count) else { return false }
+    let padded = " " + normalized + " "
+    let complex = [
+      "compare", "debug", "architecture", "write", "draft", "explain in detail",
+      "step by step", "analyze", "and then", "screen", "click", "drive", "type", "navigate",
+      "thread", "threads", "reply", "tell it", "tell that", "tell them", "send", "dictate",
+      "spin up", "catch up", "t3", "t 3", "t three",
+    ]
+    if complex.contains(where: { padded.contains(" " + $0 + " ") }) { return false }
+    if lastToolName != nil {
+      let followUps = [
+        "that", "those", "it", "them", "these", "why", "more", "summarize", "which",
+        "prioritize", "synthesize", "next", "first", "second", "third",
+      ]
+      if followUps.contains(where: { words.contains(Substring($0)) }) { return false }
+    }
+    return true
+  }
+
+  private func tryApple(_ text: String, context: BrainContext) async throws -> Route? {
+    guard await brain.isAvailable else { return nil }
+    // Keep speculative speech off the HUD and audio queue until the final answer is usable.
+    var final: RouterDecisionSnapshot?
+    for try await item in brain.decide(text, context: context) {
+      try Task.checkCancellation()
+      final = item
+    }
+    guard let final else { return nil }
+    let route = try validate(final, text, context)
+    switch route {
+    case .pending, .chooseProject, .computer: return nil
+    case .reply(let reply):
+      let answer = " " + TextCleaner.normalize(reply) + " "
+      let refusals = [
+        "i cant", "i cannot", "i dont know", "not sure", "unsure", "uncertain", "unable to",
+        "i dont have", "i do not know", "i do not have", "no access", "i couldnt",
+        "im sorry", "i am sorry", "not available", "not certain", "not confident",
+        "i lack", "i have no", "i could not", "i need more information",
+      ]
+      if refusals.contains(where: { answer.contains(" " + $0 + " ") }) { return nil }
+    default: break
+    }
+    return route
+  }
+
   public func route(
     _ text: String, context: BrainContext, choice: BrainChoice = .appleOnDevice, cap: Double = 1,
+    localFirst: Bool = false, strictLocalOnly: Bool = false,
+    badge: @escaping @MainActor @Sendable (RouteBadge) -> Void = { _ in },
     preview: @escaping @MainActor @Sendable (String) -> Void = { _ in },
     chunk: @escaping @MainActor @Sendable (String) -> Void = { _ in }
   ) async throws -> Route {
-    let explicit = Self.explicitLocalPrompt(text)
+    try Task.checkCancellation()
+    let choice: BrainChoice = strictLocalOnly ? .appleOnDevice : choice
+    let explicit = strictLocalOnly ? nil : Self.explicitLocalPrompt(text)
     if choice == .ollamaQwen || explicit != nil {
       let input = explicit ?? text
       do {
         try await checkResources()
+        await badge(.qwen)
         var request = OllamaChatRequest([
           Msg(RoutingPrompt.instructions(context, cloud: false), role: "system"),
           Msg(RoutingPrompt.localInput(input, context: context)),
@@ -146,6 +242,18 @@ public actor BrainRouter {
       }
     }
     if choice.provider != nil {
+      if localFirst, Self.simpleTurn(text, lastToolName: context.references.lastToolName) {
+        do {
+          if let result = try await tryApple(text, context: context) {
+            try Task.checkCancellation()
+            await badge(.local)
+            return result
+          }
+        } catch is CancellationError { throw CancellationError() } catch
+        { /* A failed on-device attempt may fall through to the selected provider. */  }
+      }
+      try Task.checkCancellation()
+      await badge(.cloud)
       let live = await LiveReply()
       do {
         let decision = try await cloud.decide(choice, text: text, context: context, cap: cap) {
@@ -164,11 +272,19 @@ public actor BrainRouter {
         }
         return route
       } catch let error as CloudError {
-        if await live.text.isEmpty { return .reply(error.spoken) }
+        if await live.text.isEmpty {
+          switch error {
+          case .missing, .cap: await badge(.local)
+          default: break
+          }
+          return .reply(error.spoken)
+        }
         throw error
       }
     }
+    await badge(.local)
     if !(await brain.isAvailable) {
+      if strictLocalOnly { return .reply("Apple on-device model is unavailable right now.") }
       return .reply(
         "Apple on-device model is unavailable right now. Say ask Qwen to use Ollama explicitly.")
     }
@@ -196,6 +312,12 @@ public actor BrainRouter {
     }
     throw ErrorCode.overflow
   }
+  private static func matchesDictation(_ message: String, _ text: String) -> Bool {
+    let words = TextCleaner.normalize(message).split(separator: " ")
+    let spoken = Set(TextCleaner.normalize(text).split(separator: " "))
+    return !words.isEmpty && words.filter(spoken.contains).count * 5 >= words.count * 3
+  }
+
   private func validate(_ d: RouterDecisionSnapshot, _ text: String, _ context: BrainContext) throws
     -> Route
   {
@@ -206,6 +328,11 @@ public actor BrainRouter {
         throw ErrorCode.invalid
       }
       return .reply(reply)
+    case "runTool":
+      guard let name = d.tool, context.tools.contains(where: { $0.name == name }) else {
+        throw ErrorCode.invalid
+      }
+      return .tool(name: name, query: d.message ?? "")
     case "t3Read":
       guard let ref = d.threadRef, !TextCleaner.normalize(ref).isEmpty else {
         throw ErrorCode.invalid
@@ -214,16 +341,37 @@ public actor BrainRouter {
     case "t3Status": return .status
     case "t3Start", "t3Reply":
       guard let msg = d.message, !msg.isEmpty, msg.count <= 2000,
-        text.range(of: msg, options: [.caseInsensitive, .diacriticInsensitive]) != nil,
-        !matches(text, ["api reviews"])
+        Self.matchesDictation(msg, text), !matches(text, ["api reviews"]),
+        !matches(msg, ["api reviews"])
       else { throw ErrorCode.invalid }
       if kind == "t3Start" {
-        guard let project = d.project, !project.isEmpty, let p = context.project(project),
-          let preset = Preset(rawValue: d.preset ?? "")
+        let name = (d.preset ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let preset = name.isEmpty ? Preset.neon : Preset(spoken: name)
         else { throw ErrorCode.t3ProjectUnknown }
+        let project = (d.project ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let p: Project
+        if project.isEmpty {
+          if let active = context.references.activeProject, context.projects.contains(active) {
+            p = active
+          } else if context.projects.count == 1 {
+            p = context.projects[0]
+          } else {
+            return .chooseProject(preset, msg)
+          }
+        } else if let named = context.project(project) {
+          p = named
+        } else {
+          throw ErrorCode.t3ProjectUnknown
+        }
         return .pending(.t3Start(.init(p, preset, msg)))
       }
-      guard let t = ThreadMatcher.match(d.threadRef ?? "", context.threads),
+      let spoken = TextCleaner.normalize(text)
+      let implicit = [
+        "tell it ", "tell that one ", "reply to that thread ", "reply to it ",
+        "reply to that one ", "run catch up on that thread",
+      ].contains(where: spoken.hasPrefix)
+      let ref = implicit ? "that thread" : (d.threadRef ?? "")
+      guard let t = context.references.resolve(ref, in: context.threads),
         allowedProviders.contains(t.providerInstanceId)
       else {
         let names = ThreadMatcher.ranked(d.threadRef ?? "", context.threads).prefix(2).map {

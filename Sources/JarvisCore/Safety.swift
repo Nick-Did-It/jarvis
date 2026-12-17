@@ -27,6 +27,22 @@ public struct DoubleEscDetector: Sendable {
   }
 }
 extension PendingAction {
+  // The HUD shows every word, even when the spoken preview has to be brief.
+  public var confirmationText: String { Self.confirmationText(kind) { $0 } }
+  private static func confirmationText(_ kind: Kind, format: (String) -> String) -> String {
+    let s: String
+    switch kind {
+    case .t3Start(let p):
+      s = "New \(p.preset.rawValue.capitalized) thread in \(p.project.name): '\(format(p.message))'."
+    case .t3Send(let p):
+      s =
+        "Reply to '\(p.thread.title)'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
+        + ": '\(format(p.message))'."
+    case .ui(let a, _): s = "Allow \(a.description)?"
+    }
+    return s + " Confirm or cancel?"
+  }
+
   public init(_ kind: Kind, now: Instant = .now, timeout: Int = 12) {
     self.kind = kind
     id = UUID()
@@ -37,17 +53,7 @@ extension PendingAction {
       return w.prefix(25).joined(separator: " ")
         + (w.count > 25 ? " …and \(w.count-25) more words" : "")
     }
-    let s: String
-    switch kind {
-    case .t3Start(let p):
-      s = "New \(p.preset.rawValue.capitalized) thread in \(p.project.name): '\(brief(p.message))'."
-    case .t3Send(let p):
-      s =
-        "Reply to '\(p.thread.title)'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
-        + ": '\(brief(p.message))'."
-    case .ui(let a, _): s = "Allow \(a.description)?"
-    }
-    readback = (s + " Confirm or cancel?").replacingOccurrences(
+    readback = Self.confirmationText(kind, format: brief).replacingOccurrences(
       of: #"\byes\b"#, with: "affirmative", options: [.caseInsensitive, .regularExpression])
   }
 }

@@ -27,6 +27,12 @@ public enum VoiceEngine: String, Codable, CaseIterable, Sendable {
 }
 
 public struct Config: Codable, Equatable, Sendable {
+  public var localFirstRouting = false
+  public var strictLocalOnly = false
+  public var effectiveBrain: BrainChoice { strictLocalOnly ? .appleOnDevice : brainChoice }
+  public var effectiveVoice: VoiceEngine { strictLocalOnly ? .system : voiceEngine }
+  public var effectiveTools: [LocalTool] { strictLocalOnly ? tools.map(\.localOnly) : tools }
+  public var useLocalFirst: Bool { localFirstRouting && effectiveBrain.provider != nil }
   public var brainChoice = BrainChoice.appleOnDevice
   public var dailyBudgetUSD = 1.0 {
     didSet { dailyBudgetUSD = Self.clamp(dailyBudgetUSD) }
@@ -36,7 +42,7 @@ public struct Config: Codable, Equatable, Sendable {
   }
   public var bargeInEnabled = true
   public var cloudVisionEnabled = false
-  public var useCloudVision: Bool { cloudVisionEnabled && brainChoice.provider != nil }
+  public var useCloudVision: Bool { cloudVisionEnabled && effectiveBrain.provider != nil }
   public var speechRate = 1.0 {
     didSet { speechRate = Self.rate(speechRate) }
   }
@@ -48,19 +54,22 @@ public struct Config: Codable, Equatable, Sendable {
   public var voiceID = "", micUID = "", driveEnabled = false, mode: ComputerUseMode?,
     singleApp = true, timeout = 12, voiceProcessing = true, muteWhenOtherAppUsesMic = true
   public var hotkeys = HotkeyPolicy.defaults, t3Path = NSHomeDirectory() + "/.local/bin/t3"
+  public var tools: [LocalTool] = []
   public var projects: [Project] = []
   public var customFolders: [String: String] = [:]
   public var lockFiles: [String] = []
   enum CodingKeys: String, CodingKey {
-    case speechRate, bargeInEnabled, cloudVisionEnabled
+    case localFirstRouting, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
     case brainChoice, dailyBudgetUSD, voiceEngine, geminiVoice, voiceID, micUID, driveEnabled, mode,
       singleApp, timeout,
       voiceProcessing,
-      muteWhenOtherAppUsesMic, hotkeys, t3Path, projects, customFolders, lockFiles
+      muteWhenOtherAppUsesMic, hotkeys, t3Path, projects, customFolders, lockFiles, tools
   }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let def = Config()
+    localFirstRouting = (try? c.decodeIfPresent(Bool.self, forKey: .localFirstRouting)) ?? false
+    strictLocalOnly = (try? c.decodeIfPresent(Bool.self, forKey: .strictLocalOnly)) ?? false
     speechRate = Self.rate((try? c.decodeIfPresent(Double.self, forKey: .speechRate)) ?? 1)
     bargeInEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .bargeInEnabled)) ?? true
     cloudVisionEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .cloudVisionEnabled)) ?? false
@@ -85,6 +94,9 @@ public struct Config: Codable, Equatable, Sendable {
       ?? def.muteWhenOtherAppUsesMic
     hotkeys = try c.decodeIfPresent([Hotkey].self, forKey: .hotkeys) ?? def.hotkeys
     t3Path = try c.decodeIfPresent(String.self, forKey: .t3Path) ?? def.t3Path
+    let configured = (try? c.decodeIfPresent([LocalTool].self, forKey: .tools)) ?? []
+    // Ambiguous names could select a different executable or cloud permission.
+    tools = Set(configured.map(\.name)).count == configured.count ? configured : []
     projects = try c.decodeIfPresent([Project].self, forKey: .projects) ?? def.projects
     customFolders = (try? c.decodeIfPresent([String: String].self, forKey: .customFolders)) ?? [:]
     lockFiles = (try? c.decodeIfPresent([String].self, forKey: .lockFiles)) ?? []
@@ -94,6 +106,19 @@ public struct Config: Codable, Equatable, Sendable {
 public enum ConfigStore {
   private static let file = URL(
     filePath: NSHomeDirectory() + "/Library/Application Support/Jarvis/config.json")
+  public static let usageFile = file.deletingLastPathComponent().appending(path: "usage.json")
+  static func loadUsage(from url: URL) -> DailyUsage? {
+    guard let data = try? Data(contentsOf: url),
+      let usage = try? JSONDecoder().decode(DailyUsage.self, from: data),
+      usage.localCount >= 0, usage.cloudCount >= 0, usage.usd >= 0
+    else { return nil }
+    return usage
+  }
+  static func saveUsage(_ usage: DailyUsage, to url: URL) throws {
+    try FileManager.default.createDirectory(
+      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try JSONEncoder().encode(usage).write(to: url, options: .atomic)
+  }
   public static func load() -> Config {
     guard let data = try? Data(contentsOf: file),
       var c = try? JSONDecoder().decode(Config.self, from: data)

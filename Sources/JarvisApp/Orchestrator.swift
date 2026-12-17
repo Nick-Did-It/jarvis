@@ -21,7 +21,7 @@ import JarvisT3
     keys = HotkeyCenter(), broker = PermissionsBroker()
   lazy var localSpeech = SpeechSinkAV(audio.player)
   lazy var sink = HybridSpeechSink(localSpeech) { [weak m] text, voice in
-    guard let m else { throw CancellationError() }
+    guard let m, !m.config.strictLocalOnly else { throw CancellationError() }
     defer { m.updateSpend() }
     do {
       let audio = try await m.cloud.synthesize(text, voice: voice, cap: m.config.dailyBudgetUSD)
@@ -46,7 +46,8 @@ import JarvisT3
     await SystemResourceProbe.snapshot(lockFiles: locks)
   }
   var conversation = Conversation()
-  let runner: T3Runner, cache: T3StatusCache
+  var runner: T3Runner, cache: T3StatusCache
+  private var cachedProjects: [Project], cachedPath: String
   var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget()
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
@@ -55,21 +56,29 @@ import JarvisT3
     streamed = false, generating = false, firstTokenRecorded = false
   var lastReplyLocal = false
   var lastRefresh = Instant.now, lastPoll = Instant.now, sessionStart: Instant?
-  var computer: ((String, UIAction?) -> Void)?, cancelControl: (() -> Void)?,
+  var routeUsed = RouteBadge.local {
+    didSet { if oldValue != routeUsed { m.routeBadge = routeUsed.rawValue } }
+  }
+  var cancelControl: (() -> Void)?,
     release: (() -> Void)?, onConfirmed: ((Bool) -> Void)?, configureControl: (() -> Void)?,
     tapActive = false
   let tap = EventTapMonitor()
   lazy var executor = ComputerUseExecutor(broker, kill, tap)
-  let index = AppIndex()
+  var index = Task.detached(priority: .utility) { AppIndex() }
   init(_ model: AppModel) {
     m = model
     windows = Windows(model)
-    runner = T3Runner(path: model.config.t3Path)
+    cachedPath = model.config.t3Path
+    cachedProjects = model.config.projects
+    runner = T3Runner(path: cachedPath)
     cache = T3StatusCache(runner)
   }
   func start() {
     wireControl()
     if !m.config.driveEnabled && m.config.mode == .drive { m.config.mode = .dryRun }
+    m.refreshApps = { [weak self] in
+      self?.index = Task.detached(priority: .utility) { AppIndex() }
+    }
     m.save = { [weak self] in self?.settingsChanged() }
     m.stop = { [weak self] in self?.endTurn(clearSession: false) }
     m.endCall = { [weak self] in self?.endTurn(clearSession: true) }
@@ -177,15 +186,14 @@ import JarvisT3
     cfg.timeout = m.config.timeout
     audio.voiceProcessing = m.config.voiceProcessing
     // Both voices share the player. Apply the multiplier just once, including fallback.
-    let usePitch = m.config.voiceEngine == .gemini
+    let usePitch = m.config.effectiveVoice == .gemini
     audio.speechRate = usePitch ? m.config.speechRate : 1
     localSpeech.speechRate = usePitch ? 1 : m.config.speechRate
     audio.micUID = m.config.micUID
-    m.activeMic = audio.activeMicName
     studio.other = m.config.muteWhenOtherAppUsesMic
     localSpeech.voiceID = m.config.voiceID
-    if m.config.voiceEngine == .system { m.voiceWarning = "" }
-    sink.voiceEngine = m.config.voiceEngine
+    if m.config.effectiveVoice == .system { m.voiceWarning = "" }
+    sink.voiceEngine = m.config.effectiveVoice
     sink.geminiVoice = m.config.geminiVoice
     let ok = keys.configure(m.config.hotkeys)
     let selected = m.config.hotkeys[0]
@@ -210,19 +218,25 @@ import JarvisT3
     }
   }
   func settingsChanged() {
+    if m.config.strictLocalOnly { m.resetKeys() }
     if !m.config.driveEnabled && m.config.mode == .drive { m.config.mode = .dryRun }
     let restart =
       (audio.voiceProcessing != m.config.voiceProcessing || audio.micUID != m.config.micUID)
       && audio.engine.isRunning
-    event(.doubleEscape)
+    event(.doubleEscape, preserveCache: true)
     if restart { audio.stop() }
     configure()
     studio.update()
     configureControl?()
     if restart, case .listening = m.state { startEngine() }
     do { try ConfigStore.save(m.config) } catch { m.warning = "Could not save settings." }
-    Task {
-      await cache.clear()
+    if cachedProjects != m.config.projects || cachedPath != m.config.t3Path {
+      let old = cache
+      cachedProjects = m.config.projects
+      cachedPath = m.config.t3Path
+      runner = T3Runner(path: cachedPath)
+      cache = T3StatusCache(runner)
+      Task { await old.clear() }
       prefetch()
     }
   }
@@ -273,7 +287,7 @@ import JarvisT3
   func prefetch() {
     if case .muted = m.state { return }
     let projects = m.config.projects
-    Task { await cache.refresh(projects, lockFiles: m.config.lockFiles) }
+    Task { [cache, locks = m.config.lockFiles] in await cache.refresh(projects, lockFiles: locks) }
   }
   func showProblem(_ text: String) {
     m.caption = text
@@ -330,7 +344,7 @@ import JarvisT3
     }
   }
   func arm(_ value: Bool) { keys.arm(!tapActive && (value || m.config.mode != nil)) }
-  func event(_ e: AudioEvent) {
+  func event(_ e: AudioEvent, preserveCache: Bool = false) {
     let old = m.state
     if case .followUp = old, e == .vadStart { kill.reset() }
     let (new, effects) = reduce(old, e, now: .now, config: cfg)
@@ -374,7 +388,7 @@ import JarvisT3
         kill.engage()
         release?()
         stopSpeech()
-        purge()
+        purge(preserveCache: preserveCache)
         clock.record(.killDone)
       case .mark(let mark, _): clock.record(mark)
       }
@@ -405,7 +419,7 @@ import JarvisT3
     revealTask?.cancel()
     let words = chunk.split(whereSeparator: \.isWhitespace).map(String.init)
     guard !words.isEmpty else { return }
-    let speed = m.config.voiceEngine == .gemini ? max(0.85, m.config.speechRate) : 1.0
+    let speed = m.config.effectiveVoice == .gemini ? max(0.85, m.config.speechRate) : 1.0
     let total = max(0.25, (duration / speed) * 0.92)
     let stepMs = max(35, Int((total * 1000) / Double(words.count)))
     revealTask = Task { @MainActor [weak self] in
@@ -453,7 +467,7 @@ import JarvisT3
     cancelRecognition()
     Task { await brain.stop() }
   }
-  func purge() {
+  func purge(preserveCache: Bool = false) {
     abortTurn()
     onConfirmed?(false)
     onConfirmed = nil
@@ -462,7 +476,7 @@ import JarvisT3
     resetSession()
     audio.clear()
     partial = ""
-    Task { await cache.clear() }
+    if !preserveCache { Task { [cache] in await cache.clear() } }
   }
   func shutdown() {
     kill.engage()
@@ -629,7 +643,7 @@ import JarvisT3
     }
   }
   func enqueueSpeech(_ text: String, localOnly: Bool = false) {
-    sink.enqueue(text, turn: cfg.turn, localOnly: localOnly)
+    sink.enqueue(text, turn: cfg.turn, localOnly: localOnly || m.config.strictLocalOnly)
   }
   func say(_ raw: String, localOnly: Bool = false) {
     let text = TextCleaner.clean(raw)
@@ -642,7 +656,7 @@ import JarvisT3
     m.reply = ""
     event(.replyReady)
     clock.record(.ttsFirstChunkQueued)
-    if m.config.voiceEngine == .gemini && !localOnly {
+    if m.config.effectiveVoice == .gemini && !localOnly {
       var chunker = SentenceChunker()
       let parts = chunker.delta(text) + chunker.finish()
       for part in parts.isEmpty ? [text] : parts { enqueueSpeech(part) }
@@ -651,6 +665,14 @@ import JarvisT3
     }
   }
   func ask(_ kind: PendingAction.Kind) {
+    if m.config.strictLocalOnly {
+      switch kind {
+      case .t3Start, .t3Send:
+        say("Local-only mode is on. I can read T3, but I can't send to an agent.", localOnly: true)
+        return
+      case .ui: break
+      }
+    }
     let p = PendingAction(kind, timeout: cfg.timeout)
     stopSpeech()
     cancelRecognition()
@@ -681,7 +703,7 @@ import JarvisT3
       cb(allowed)
       return
     }
-    guard allowed else {
+    guard allowed, !m.config.strictLocalOnly else {
       audio.play(.cancel)
       return
     }
@@ -690,10 +712,28 @@ import JarvisT3
     job = Task {
       do {
         clock.record(.t3CliStart)
-        try await runner.dispatch(p, input: input, context: await cache.context(), kill: kill)
+        var context = await cache.context()
+        try Task.checkCancellation()
+        context.projects = checkedProjects
+        let threadID = try await runner.dispatch(p, input: input, context: context, kill: kill)
         clock.record(.t3CliEnd)
         try Task.checkCancellation()
-        say("Sent.")
+        switch p.kind {
+        case .t3Send(let plan):
+          try await remember(plan.thread)
+        case .t3Start(let plan):
+          conversation.activeProject = plan.project
+          conversation.activeThread = nil
+          conversation.lastThreads = []
+          if let threadID {
+            let thread = await cache.startedThread(threadID, in: plan.project)
+            try Task.checkCancellation()
+            conversation.activeThread = thread
+          }
+        case .ui: break
+        }
+        try Task.checkCancellation()
+        say("Sent.", localOnly: true)
         prefetch()
       } catch { if !Task.isCancelled { say("I couldn't verify delivery. Check T3.") } }
     }

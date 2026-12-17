@@ -132,12 +132,7 @@ public final class AudioPipeline: AudioInput {
   public var voiceProcessing = true, micUID = ""
   public var onFrames: ((UnsafeBufferPointer<Float>, Instant) -> Void)?,
     onEvent: ((AudioEvent, Instant) -> Void)?, onLevel: ((Float) -> Void)?
-  public var activeMicName: String {
-    if !micUID.isEmpty, let d = MicCatalog.devices().first(where: { $0.id == micUID }) {
-      return d.name
-    }
-    return MicCatalog.defaultInputName()
-  }
+  public private(set) var activeMicName = ""
   public var hang = 600
   public private(set) var usingVoiceProcessing = false
   private var vad = EnergyVAD(), echo = EchoGate(), explicitDevice = false
@@ -166,6 +161,7 @@ public final class AudioPipeline: AudioInput {
       if engine.isRunning { return }
       stop()
     }
+    var selectedName: String?
     let node = engine.inputNode
     if node.isVoiceProcessingEnabled { try node.setVoiceProcessingEnabled(false) }
     // Leave the system route untouched unless switching back from an explicit picker choice.
@@ -184,6 +180,7 @@ public final class AudioPipeline: AudioInput {
             &size, &devID) == noErr
         else { throw ErrorCode.audio }
       } else if let dev = MicCatalog.devices().first(where: { $0.id == micUID }) {
+        selectedName = dev.name
         devID = dev.deviceID
       } else {
         throw ErrorCode.audio
@@ -195,6 +192,7 @@ public final class AudioPipeline: AudioInput {
       else { throw ErrorCode.audio }
       explicitDevice = !micUID.isEmpty
     }
+    activeMicName = selectedName ?? MicCatalog.defaultInputName()
     // Apple VoiceProcessingIO on multi-channel USB audio interfaces (e.g. Scarlett 2i2) only reads
     // channel 1 and drops channel 2. Bypass VoiceProcessing when the selected input has 2+ channels
     // so stereo/dual-preamp studio mics work at full gain out of the box.

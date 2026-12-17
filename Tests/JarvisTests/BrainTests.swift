@@ -302,7 +302,22 @@ private final class CloudStub: URLProtocol, @unchecked Sendable {
       client?.urlProtocol(self, didLoad: try! JSONSerialization.data(withJSONObject: json))
     } else if status == 200 {
       let frames: [String]
-      if claude {
+      if value == "tool-stream" {
+        Self.bodies.withLock { $0["tool-" + url.host!] = data }
+        if claude {
+          frames = [
+            #"{"type":"message_start","message":{"usage":{"input_tokens":100}}}"#,
+            #"{"type":"content_block_delta","delta":{"type":"text_delta","text":"One change. "}}"#,
+            #"{"type":"content_block_delta","delta":{"type":"text_delta","text":"No conflicts."}}"#,
+            #"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":20}}"#,
+          ]
+        } else {
+          frames = [
+            #"{"candidates":[{"content":{"parts":[{"text":"One change. "}]}}]}"#,
+            #"{"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"No conflicts."}]}}],"usageMetadata":{"promptTokenCount":100,"totalTokenCount":120}}"#,
+          ]
+        }
+      } else if claude {
         frames = [
           #"{"type":"message_start","message":{"usage":{"input_tokens":100,"output_tokens":1}}}"#,
           #"{"type":"content_block_delta","delta":{"type":"text_delta","text":"{\"kind\":\"reply\",\"spokenReply\":\"Because "}}"#,
@@ -390,6 +405,10 @@ struct CloudBrainTests {
     for host in ["api.anthropic.com", "generativelanguage.googleapis.com"] {
       let data = try #require(bodies[host])
       let payload = String(decoding: data, as: UTF8.self)
+      let properties = try #require(payload.range(of: #""properties":{"kind":"#))
+      let speech = try #require(payload.range(of: #""spokenReply":"#, range: properties.upperBound..<payload.endIndex))
+      let message = try #require(payload.range(of: #""message":"#, range: properties.upperBound..<payload.endIndex))
+      #expect(speech.lowerBound < message.lowerBound)
       for forbidden in [
         "stub-credential", "Private App", "private-path", "private-project", "images", "inlineData",
       ] {
@@ -609,5 +628,260 @@ extension CloudBrainTests {
     #expect(parseTier0("open Chrome") == .command(.openApp("chrome")))
     let task = "open Launchpad and click Atlas"
     #expect(parseTier0(task) == .passThrough(task))
+  }
+}
+
+extension CloudBrainTests {
+  @MainActor @Test func localToolPrivacy() async throws {
+    let spend = SpendTracker()
+    let client = CloudBrainClient(spend: spend, stub: CloudStub.self) { _ in
+      Issue.record("Local answers must not even request a key")
+      return nil
+    }
+    let fake = FakeBrain()
+    let router = BrainRouter(fake, FakeServer(), cloud: client)
+    for allow in [false, true] {
+      var ctx = BrainContext()
+      let tool = try LocalTool(name: "notes", description: "Read notes", executable: "/bin/cat",
+                               allowCloud: allow)
+      ctx.tools = [tool]
+      let choice: BrainChoice = allow ? .appleOnDevice : .geminiFlash
+      func answer(_ output: String) async throws -> BrainRouter.ToolAnswer {
+        try await router.answerTool(tool, question: "Anything new?", output: output,
+                                    context: ctx, choice: choice, cap: 1) { _ in
+          Issue.record("Local output reached cloud speech")
+        }
+      }
+      fake.summary = "On device."
+      let short = String(repeating: "x", count: 320)
+      #expect(try await answer(short) == .local(short))
+      let long = "First. Second. Third. Fourth. " + short
+      #expect(try await answer(long) == .local("On device."))
+      fake.available = false
+      let fallback = try await answer(long)
+      #expect(fallback == .local("First. Second. Third."))
+      fake.available = true
+      if !allow {
+        await #expect(throws: ErrorCode.denied) {
+          try await client.summarizeTool(.geminiFlash, tool: "notes", question: "?", output: short,
+                                         context: ctx, cap: 1) { _ in }
+        }
+      }
+    }
+    #expect(await spend.today() == 0)
+  }
+
+  @MainActor @Test func toolSpeechAndSpend() async throws {
+    let tool = try LocalTool(name: "git", description: "Changes", executable: "/bin/cat",
+                             args: ["hidden-arg"], allowCloud: true)
+    var ctx = BrainContext()
+    ctx.tools = [tool]
+    for choice: BrainChoice in [.claudeHaiku, .geminiFlash] {
+      let spend = SpendTracker()
+      let client = CloudBrainClient(spend: spend, stub: CloudStub.self) { _ in "tool-stream" }
+      let router = BrainRouter(FakeBrain(), FakeServer(), cloud: client)
+      var chunks = [String]()
+      let answer = try await router.answerTool(tool, question: "What changed?", output: "file.txt",
+                                              context: ctx, choice: choice, cap: 1) {
+        chunks.append($0)
+      }
+      #expect(chunks == ["One change.", "No conflicts."])
+      #expect(answer == .cloud("One change. No conflicts."))
+      #expect(await spend.today() == SpendTracker.cost(choice, input: 100, output: 20))
+      let host = choice == .claudeHaiku ? "api.anthropic.com" : "generativelanguage.googleapis.com"
+      let data = try #require(CloudStub.bodies.withLock { $0["tool-" + host] })
+      let body = String(decoding: data, as: UTF8.self)
+      #expect(body.contains("What changed?") && body.contains("file.txt"))
+      #expect(!body.contains("hidden-arg") && !body.contains("cat"))
+      #expect(!body.contains("output_config") && !body.contains("responseJsonSchema"))
+      await #expect(throws: CloudError.cap) {
+        try await router.answerTool(tool, question: "?", output: "file.txt",
+                                    context: ctx, choice: choice, cap: 0) { _ in }
+      }
+    }
+    #expect(CloudStub.requests.withLock { $0["tool-stream"]?.count } == 2)
+  }
+}
+
+struct LocalRoutingTests {
+  @Test func strictModeOverridesAllSavedChoices() async throws {
+    var config = try JSONDecoder().decode(Config.self, from: Data("{}".utf8))
+    #expect(!config.strictLocalOnly && !config.localFirstRouting)
+    config.strictLocalOnly = true
+    config.localFirstRouting = true
+    config.voiceEngine = .gemini
+    config.cloudVisionEnabled = true
+    config.tools = [try LocalTool(name: "demo", description: "Demo", executable: "/bin/echo", allowCloud: true)]
+    let client = CloudBrainClient(spend: SpendTracker(), stub: CloudStub.self) { _ in
+      Issue.record("Strict mode requested a provider key")
+      return nil
+    }
+    let apple = FakeBrain(), server = FakeServer()
+    let router = BrainRouter(apple, server, cloud: client)
+    for choice in BrainChoice.allCases {
+      config.brainChoice = choice
+      #expect(config.effectiveBrain == .appleOnDevice && config.effectiveVoice == .system)
+      #expect(!config.useCloudVision && !config.useLocalFirst && !config.effectiveTools[0].allowCloud)
+      let reply = try await router.route("ask Qwen to debug this", context: .init(),
+        choice: choice, localFirst: true, strictLocalOnly: true)
+      #expect(reply == .reply("local"))
+    }
+    var ctx = BrainContext()
+    ctx.tools = config.effectiveTools
+    let result = try await router.answerTool(ctx.tools[0], question: "check", output: "private",
+      context: ctx, choice: config.effectiveBrain, cap: 1) { _ in Issue.record("Cloud speech") }
+    #expect(result == .local("private"))
+    #expect(await server.probes == 0)
+    #expect(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(config)) == config)
+    config.strictLocalOnly = false
+    #expect(config.useCloudVision && config.useLocalFirst && config.effectiveTools[0].allowCloud)
+    #expect(config.effectiveVoice == .gemini)
+  }
+
+  @MainActor @Test func appleFirstAndEscalation() async throws {
+    let apple = FakeBrain(), server = FakeServer()
+    let spend = SpendTracker()
+    let key = "routing-test"
+    let client = CloudBrainClient(spend: spend, stub: CloudStub.self) { _ in key }
+    let router = BrainRouter(apple, server, cloud: client)
+    var badges = [RouteBadge]()
+    var speech = [String]()
+    func ask(_ text: String) async throws -> Route {
+      try await router.route(text, context: .init(), choice: .claudeHaiku, localFirst: true,
+        badge: { badges.append($0) }, chunk: { speech.append($0) })
+    }
+    #expect(try await ask("What is two plus two?") == .reply("local"))
+    #expect(await spend.today() == 0)
+    #expect(CloudStub.requests.withLock { $0[key] } == nil)
+    #expect(badges == [.local])
+    let cloud = Route.reply("Because the render is running.")
+    apple.errors = [.overflow, .invalid, .guardrail]
+    #expect(try await ask("Compare both builds") == cloud)
+    #expect(apple.errors.count == 3)
+    for _ in 0..<3 { #expect(try await ask("Why?") == cloud) }
+    apple.available = false
+    #expect(try await ask("Why?") == cloud)
+    apple.available = true
+    apple.snapshot = .init("reply", "I’m not sure. I can't tell.")
+    #expect(try await ask("Why?") == cloud)
+    #expect(!speech.joined().contains("sure"))
+    #expect(badges.dropFirst().allSatisfy { $0 == .cloud })
+    #expect(CloudStub.requests.withLock { $0[key]?.count } == 6)
+    #expect(await server.probes == 0)
+  }
+
+  @Test func classifyComplexTurns() {
+    for text in [
+      "Spin up a new T3 thread", "reply to it", "tell it to go ahead", "run catch up on that thread",
+      "debug this", "explain in detail", "write a song", "draft a note", "click on the search box",
+      "drive my screen", "compare their architecture", String(repeating: "word ", count: 15),
+    ] { #expect(!BrainRouter.simpleTurn(text)) }
+    #expect(!BrainRouter.simpleTurn("Which of those matters?", lastToolName: "todos"))
+    #expect(BrainRouter.simpleTurn("What is a solar eclipse?"))
+  }
+
+  @Test func referencesPreserveSpokenOrderAndExpire() throws {
+    let list = try threads()
+    let now = try Date("2026-01-01T10:00:00Z", strategy: .iso8601)
+    var chat = Conversation()
+    let start = Instant.now
+    chat.touch(at: start)
+    #expect(chat.listed(0, fallback: list) == list[2])
+    chat.lastThreads = Status.report(list, now: now, query: .working).listed
+    #expect(chat.lastThreads == [list[0], list[1]])
+    #expect(chat.listed(1, fallback: list) == list[1])
+    #expect(chat.resolve("the second one", in: list.reversed()) == list[1])
+    #expect(chat.resolve("it", in: list) == nil)
+    chat.lastThreads = [list[0]]
+    #expect(chat.resolve("that thread", in: list) == list[0])
+    chat.activeThread = list[1]
+    chat.activeProject = demo
+    chat.lastToolName = "git"
+    #expect(chat.resolve("that one", in: list) == list[1])
+    #expect(chat.resolve("it", in: [list[0]]) == nil)
+    var ctx = BrainContext([demo], list)
+    ctx.references = chat
+    let prompt = RoutingPrompt.instructions(ctx, cloud: true)
+    #expect(prompt.contains("Active thread: Paper Kites 1"))
+    #expect(prompt.contains("Active project: demo"))
+    #expect(prompt.contains("Last listed threads: 1. Paper Kites 0"))
+    #expect(!prompt.contains(demo.path) && !prompt.contains(list[1].threadId))
+    chat.touch(at: start.advanced(by: .seconds(300)))
+    #expect(chat.activeProject == nil && chat.activeThread == nil && chat.lastThreads.isEmpty)
+    #expect(chat.lastToolName == nil)
+    for (index, word) in ["first", "second", "third"].enumerated() {
+      #expect(parseTier0("Read the \(word) one") == .command(.readWaitingQuestion(index: index)))
+    }
+  }
+
+  @Test func dictationAndPresets() async throws {
+    let list = try threads(), apple = FakeBrain()
+    let router = BrainRouter(apple, FakeServer())
+    var ctx = BrainContext([demo], list)
+    let text = "spin up a new T3 thread lets check tomorrow"
+    for (alias, preset): (String, Preset) in [
+      ("Gemini", .neon), ("Codex", .astra), ("Claude", .opus), ("sonnet", .sonnet),
+      ("Hydrogen", .hydrogen), ("", .neon),
+    ] {
+      apple.snapshot = .init("t3Start", nil, "", alias, nil, "Let's check tomorrow.")
+      let kind = PendingAction.Kind.t3Start(.init(demo, preset, "Let's check tomorrow."))
+      #expect(try await router.route(text, context: ctx) == .pending(kind))
+      #expect(PendingAction(kind).readback.contains(preset.rawValue.capitalized))
+    }
+    ctx.projects.append(.init("second", "/second"))
+    let result = try await router.route(text, context: ctx)
+    guard case .chooseProject(let preset, let message) = result else {
+      Issue.record("Expected project clarification")
+      return
+    }
+    var chat = Conversation()
+    #expect(chat.requestProject(preset, message: message) == "Which project should I start that thread in?")
+    #expect(chat.takeDraft("in Demo", projects: ctx.projects) == .init(demo, .neon, "Let's check tomorrow."))
+    #expect(chat.takeDraft("Demo", projects: ctx.projects) == nil)
+    ctx.references.activeProject = demo
+    #expect(try await router.route(text, context: ctx) == .pending(.t3Start(.init(demo, .neon, "Let's check tomorrow."))))
+    ctx.references.activeThread = list[1]
+    apple.snapshot = .init("t3Reply", nil, nil, nil, "it", "Run catch up.")
+    #expect(try await router.route("run catch up on that thread", context: ctx)
+      == .pending(.t3Send(.init(list[1], "Run catch up."))))
+    apple.snapshot.message = "one two three four five"
+    #expect(try await router.route("tell it to one two three", context: ctx)
+      == .pending(.t3Send(.init(list[1], "one two three four five"))))
+    for input in ["tell it to one two", "tell it one two three via API reviews"] {
+      await #expect(throws: ErrorCode.invalid) { try await router.route(input, context: ctx) }
+    }
+    apple.snapshot.message = String(repeating: "one ", count: 501)
+    await #expect(throws: ErrorCode.invalid) { try await router.route("one", context: ctx) }
+  }
+
+  @Test func dailyUsageRestoresCapAndResets() async throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appending(path: "usage.json")
+    let tracker = SpendTracker(file: file)
+    let midnight = Calendar.current.startOfDay(for: Date())
+    let before = midnight.addingTimeInterval(-1)
+    for badge in [RouteBadge.local, .cloud, .qwen] { await tracker.record(badge, at: before) }
+    let hold = try #require(await tracker.reserve(0.09, cap: 0.10, at: before))
+    await tracker.settle(hold, cost: 0.03, at: before)
+    let today = await tracker.usage(at: before)
+    #expect(today.summary == "Today: 2 local turns, 1 cloud turn, estimated $0.03.")
+    let bytes = try Data(contentsOf: file)
+    let json = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    #expect(Set(json.keys) == ["day", "usd", "localCount", "cloudCount"])
+    #expect(json.values.compactMap { $0 as? String } == [today.day])
+    let reopened = SpendTracker(file: file)
+    #expect(await reopened.usage(at: before) == today)
+    #expect(await reopened.reserve(0.08, cap: 0.10, at: before) == nil)
+    let next = await reopened.usage(at: midnight)
+    #expect(next.day != today.day && next.usd == 0 && next.cloudCount == 0 && next.localCount == 0)
+    #expect(await SpendTracker(file: file).usage(at: midnight) == next)
+  }
+
+  @Test func usagePhrases() {
+    for phrase in ["how much have we spent today", "whats my spend", "Jarvis usage",
+      "how much did we spend", "token usage", "Jarvis, what's my spend?"] {
+      #expect(parseTier0(phrase) == .command(.usageSummary))
+    }
   }
 }

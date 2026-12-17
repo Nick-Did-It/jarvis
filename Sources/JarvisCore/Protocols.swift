@@ -31,6 +31,7 @@ public protocol LanguageBrain: Sendable {  // FoundationModelBrain, FakeBrain in
   var isAvailable: Bool { get async }
   func decide(_ transcript: String, context: BrainContext)
     -> AsyncThrowingStream<RouterDecisionSnapshot, Error>
+  func summarizeTool(question: String, output: String) async throws -> String
   func resetSession()
 }
 // RouterDecisionSnapshot: plain struct copied from RouterDecision.PartiallyGenerated

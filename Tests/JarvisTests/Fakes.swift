@@ -55,6 +55,11 @@ final class FakeBrain: LanguageBrain, @unchecked Sendable {
   var available = true, errors = [ErrorCode](), resets = 0,
     snapshot = RouterDecisionSnapshot("reply", "local")
   var isAvailable: Bool { available }
+  var summary: String?
+  func summarizeTool(question: String, output: String) async throws -> String {
+    guard let summary else { throw ErrorCode.unavailable }
+    return summary
+  }
   func resetSession() { resets += 1 }
   func decide(_ transcript: String, context: BrainContext) -> AsyncThrowingStream<
     RouterDecisionSnapshot, Error
@@ -70,9 +75,9 @@ final class FakeBrain: LanguageBrain, @unchecked Sendable {
   }
 }
 actor FakeServer: LocalModelServer {
-  var unloads = 0
+  var unloads = 0, probes = 0
   func loadedModels() -> [LoadedModel] { [] }
-  func modelSize(_ name: String) -> UInt64 { 8 << 30 }
+  func modelSize(_ name: String) -> UInt64 { probes += 1; return 8 << 30 }
   func unload(_ name: String) { unloads += 1 }
   nonisolated func chat(_ req: OllamaChatRequest) -> AsyncThrowingStream<String, Error> {
     AsyncThrowingStream {

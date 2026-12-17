@@ -1,12 +1,51 @@
 import Foundation
 
+public enum RouteBadge: String, Sendable {
+  case local = "Local"
+  case qwen = "Qwen"
+  case cloud = "Cloud"
+}
+
+public struct DailyUsage: Codable, Equatable, Sendable {
+  public let day: String
+  public internal(set) var localCount = 0, cloudCount = 0, usd = 0.0
+  public var spendText: String { String(format: "$%.2f", usd) }
+  public var summary: String {
+    let local = localCount == 1 ? "local turn" : "local turns"
+    let cloud = cloudCount == 1 ? "cloud turn" : "cloud turns"
+    return "Today: \(localCount) \(local), \(cloudCount) \(cloud), estimated \(spendText)."
+  }
+}
+
 // Shared across providers. Reserve before suspension so cancelled or overlapping
 // turns can't reuse the same budget. Unknown usage keeps the conservative hold.
 public actor SpendTracker {
-  private var start: Date?
-  private var total = 0.0
+  private let file: URL?
+  private var daily: DailyUsage
   private var holds = [UUID: Double]()
-  public init() {}
+  // Tests and standalone clients stay in memory unless explicitly given a store.
+  public init(file: URL? = nil) {
+    self.file = file
+    daily = file.flatMap(ConfigStore.loadUsage) ?? DailyUsage(day: "")
+  }
+  private func persist() {
+    if let file { try? ConfigStore.saveUsage(daily, to: file) }
+  }
+  public func usage(at now: Date = Date()) -> DailyUsage {
+    let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
+    let key = String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!)
+    if daily.day != key {
+      daily = DailyUsage(day: key)
+      holds.removeAll()
+      persist()
+    }
+    return daily
+  }
+  public func record(_ route: RouteBadge, at now: Date = Date()) {
+    _ = usage(at: now)
+    if route == .cloud { daily.cloudCount += 1 } else { daily.localCount += 1 }
+    persist()
+  }
 
   // Standard text prices per million, Dec 2026. Include Gemini thinking tokens
   // in output. No batch, cache or free-tier discounts.
@@ -25,24 +64,20 @@ public actor SpendTracker {
     return (Double(input) * rates.0 + Double(output) * rates.1) / 1_000_000
   }
   public func today(at now: Date = Date()) -> Double {
-    let day = Calendar.current.startOfDay(for: now)
-    if start != day {
-      start = day
-      total = 0
-      holds.removeAll()
-    }
-    return total
+    usage(at: now).usd
   }
   public func reserve(_ amount: Double, cap: Double, at now: Date = Date()) -> UUID? {
     guard amount > 0, today(at: now) + amount <= cap else { return nil }
     let id = UUID()
     holds[id] = amount
-    total += amount
+    daily.usd += amount
+    persist()
     return id
   }
   public func settle(_ id: UUID, cost: Double?, at now: Date = Date()) {
     _ = today(at: now)
     guard let estimate = holds.removeValue(forKey: id), let cost, cost >= 0 else { return }
-    total = max(0, total - estimate) + cost
+    daily.usd = max(0, daily.usd - estimate) + cost
+    persist()
   }
 }

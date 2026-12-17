@@ -74,13 +74,28 @@ public func resolveFolder(
 }
 
 public func parseTier0(
-  _ text: String, context: Tier0Context = .init(), customFolders: [String: String] = [:]
+  _ text: String, context: Tier0Context = .init(), customFolders: [String: String] = [:],
+  tools: [LocalTool] = []
 ) -> Tier0Result {
   var s = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
   while let polite = ["please ", "can you ", "could you ", "would you "].first(where: {
     s.hasPrefix($0)
   }) {
     s = String(s.dropFirst(polite.count))
+  }
+  if !tools.isEmpty {
+    let name: String? = switch s {
+    case "what do i need to do", "whats on my plate", "morning brief", "my to dos", "my todos":
+      "todos"
+    case "recent handoffs", "what did the agents hand off", "whats been handed off", "agent handoffs":
+      "handoffs"
+    case "git status", "whats uncommitted", "recent commits", "what got committed":
+      "git"
+    default: nil
+    }
+    if let name, tools.contains(where: { $0.name == name }) {
+      return .command(.runTool(name: name, query: ""))
+    }
   }
   // Speech may split "T3" into two words. Strip the qualifier only on status questions.
   if s.hasPrefix("whats ") || s.hasPrefix("what is ") || s.hasPrefix("anything ")
@@ -94,6 +109,9 @@ public func parseTier0(
     if s.hasPrefix("what is ") { s = "whats " + s.dropFirst(8) }
   }
   switch s {
+  case "how much have we spent today", "whats my spend", "usage", "jarvis usage",
+    "how much did we spend", "how much did we spend today", "token usage":
+    return .command(.usageSummary)
   case "stop", "stop talking", "shut up", "thats enough": return .command(.stop)
   case "go quiet", "be quiet": return .command(.goQuiet)
   case "mute", "stop listening": return .command(.mute)
@@ -120,12 +138,16 @@ public func parseTier0(
     "whats the most recent finished":
     return .command(.t3Status(.finished))
   case "read question", "read the question": return .command(.readWaitingQuestion(index: nil))
-  case "read the first one", "read the second one":
-    return .command(.readWaitingQuestion(index: s.contains("first") ? 0 : 1))
+  case "read the first one", "the first one": return .command(.readWaitingQuestion(index: 0))
+  case "read the second one", "the second one": return .command(.readWaitingQuestion(index: 1))
+  case "read the third one", "the third one": return .command(.readWaitingQuestion(index: 2))
+  case "read it", "read that one", "read that thread": return .command(.t3Read("that thread"))
   case "computer use off", "stop computer use": return .command(.computerUse(nil))
   case "yes", "send it", "yes send it", "confirm": if context.pending { return .command(.confirm) }
   case "no", "cancel", "dont", "nope": if context.pending { return .command(.cancel) }
   default:
+    if ["open ", "launch "].contains(where: s.hasPrefix),
+      s.split(separator: " ").contains("thread") { return .passThrough(text) }
     let reads = [
       #"^what did (?:codex|claude|gemini|neo|astra|opus|sonnet|the agent) say (?:in|on) (?:the )?(.+?)(?: thread)?$"#,
       #"^read (?:me )?(?:the )?(?:latest|last)(?: message| reply| update)? (?:from|in|on) (?:the )?(.+?)(?: thread)?$"#,

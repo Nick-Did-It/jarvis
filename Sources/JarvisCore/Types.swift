@@ -69,6 +69,8 @@ public struct Msg: Encodable, Sendable {
   }
 }
 public struct BrainContext: Sendable {
+  public var references = Conversation()
+  public var tools: [LocalTool] = []
   public var apps = [String]()
   public var threadLines = [String]()
   public var exchanges = [Conversation.Exchange]()
@@ -80,11 +82,11 @@ public struct BrainContext: Sendable {
   }
 }
 public struct RouterDecisionSnapshot: Codable, Sendable {
-  public var kind, spokenReply, project, preset, threadRef, message, target: String?
+  public var kind, spokenReply, project, preset, threadRef, message, target, tool: String?
   public init(
     _ kind: String?, _ spokenReply: String? = nil, _ project: String? = nil,
     _ preset: String? = nil, _ threadRef: String? = nil, _ message: String? = nil,
-    _ target: String? = nil
+    _ target: String? = nil, _ tool: String? = nil
   ) {
     self.kind = kind
     self.spokenReply = spokenReply
@@ -93,6 +95,7 @@ public struct RouterDecisionSnapshot: Codable, Sendable {
     self.threadRef = threadRef
     self.message = message
     self.target = target
+    self.tool = tool
   }
 }
 public struct CGPointCodable: Codable, Equatable, Sendable {

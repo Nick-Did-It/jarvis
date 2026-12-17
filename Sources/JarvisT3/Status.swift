@@ -56,9 +56,10 @@ public enum Status {
     }
   }
 
-  public static func summary(
+  public static func report(
     _ threads: [ThreadSummary], now: Date = Date(), query: T3StatusQuery = .all
-  ) -> String {
+  ) -> (summary: String, listed: [ThreadSummary]) {
+    var listed = [ThreadSummary]()
     let sorted = threads.sorted { $0.updatedAt > $1.updatedAt }
     let groups = Dictionary(grouping: sorted) { bucket($0, now: now) }
     let working = groups[.working] ?? []
@@ -66,17 +67,20 @@ public enum Status {
     let finished = groups[.recentlyFinished] ?? []
     var lines = [String]()
     if query == .all || query == .working {
+      listed += working.prefix(3)
       lines.append(
         "\(working.count) working"
           + (working.isEmpty
             ? "." : ": " + working.prefix(3).map(\.title).joined(separator: ", ") + "."))
     }
     if query == .all || query == .waiting {
+      listed += wait.prefix(3)
       lines.append(
         "\(wait.count) waiting on you"
           + (wait.isEmpty ? "." : ": " + wait.prefix(3).map(\.title).joined(separator: ", ") + "."))
     }
     if query == .all || query == .finished {
+      listed += finished.prefix(query == .finished ? 3 : 2)
       lines.append(
         "\(finished.count) finished in the last six hours"
           + (finished.isEmpty
@@ -85,7 +89,13 @@ public enum Status {
               + finished.prefix(query == .finished ? 3 : 2).map(\.title).joined(
                 separator: ", ") + "."))
     }
-    return lines.joined(separator: " ")
+    return (lines.joined(separator: " "), listed)
+  }
+
+  public static func summary(
+    _ threads: [ThreadSummary], now: Date = Date(), query: T3StatusQuery = .all
+  ) -> String {
+    report(threads, now: now, query: query).summary
   }
 }
 public actor T3StatusCache {
@@ -102,6 +112,18 @@ public actor T3StatusCache {
     entries.removeAll()
     lastError = nil
     completedRefresh = false
+  }
+  // A refresh that began before dispatch cannot reliably include the new ID.
+  public func startedThread(_ id: String, in project: Project) async -> ThreadSummary? {
+    if let flight { await flight.value }
+    guard !Task.isCancelled else { return nil }
+    await refresh([project], background: false)
+    return entries[project.name]?.threads.first { $0.threadId == id && $0.parentThreadId == nil }
+  }
+  public func project(for thread: ThreadSummary) -> Project? {
+    entries.values.first { entry in
+      entry.threads.contains { $0.threadId == thread.threadId }
+    }?.project
   }
   public func context() -> BrainContext {
     .init(

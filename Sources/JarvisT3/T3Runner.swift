@@ -118,9 +118,9 @@ public actor T3Runner {
       await run(["thread", "show", "--messages", "1", "--json", thread.threadId], seconds: 5))
   }
   private var used = [UUID: Instant]()
-  public func dispatch(
+  @discardableResult public func dispatch(
     _ action: PendingAction, input: ConfirmInput, context: BrainContext, kill: KillSwitch
-  ) async throws {
+  ) async throws -> String? {
     let (args, data) = try T3CommandBuilder.build(action.kind, context: context)
     used = used.filter { $0.value > .now }
     guard resolve(action, input, reprompted: true) == .confirmed, !kill.isEngaged,
@@ -128,6 +128,10 @@ public actor T3Runner {
     else { throw ErrorCode.denied }
     try Task.checkCancellation()
     used[action.id] = action.createdAt.advanced(by: action.timeout)
-    _ = try await run(args, data, seconds: 15)
+    let receipt = try await run(args, data, seconds: 15)
+    if case .t3Send(let plan) = action.kind { return plan.thread.threadId }
+    // An unreadable receipt must never retry a successful write or guess the newest thread.
+    struct Receipt: Decodable { let threadId: String }
+    return try? JSONDecoder().decode(Receipt.self, from: receipt).threadId
   }
 }

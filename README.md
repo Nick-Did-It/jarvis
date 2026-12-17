@@ -57,16 +57,32 @@ Leave the app closed so I can grant permissions myself.
 My change: also recognize "Atlas" and "Hey Atlas" as wake phrases.
 ```
 
-You can also ask for an app nickname, a different shortcut or a CLI bridge. T3 is the included bridge. Adapting another CLI takes code and tests. You handle macOS permission prompts and enter optional keys directly in Settings.
+You can also ask for an app nickname, a different shortcut or a CLI bridge. T3 is the included bridge. For simple read-only queries, configure a local tool. A bridge that can write needs code and tests. You handle macOS permission prompts and enter optional keys directly in Settings.
 
 ## Connect only what you need
 
 - **Better local macOS voice (recommended)**. Default compact macOS voices sound robotic. For a natural, instant, free local voice (and cleaner confirmations and fallback speech), download **Lee (Premium)** or **Zoe (Premium)** on macOS 26+: open **System Settings → Accessibility → Read & Speak** (Voice), click the **ⓘ** button next to the voice styles, search **Premium** (or **Lee** / **Zoe**), and download it. Then restart Jarvis and pick it under **Settings → Speech**.
 - **T3 Code**. Start T3 Code and install its CLI at `~/.local/bin/t3`, or set `t3Path` to its absolute path. Under Settings → T3 projects, add an alias and the absolute path of a project already registered in T3 under your home directory. Say "Jarvis, what's waiting on me?" A fresh installation has no projects.
 - **Ollama**. Install Ollama, run `ollama pull qwen3.5:9b` and start the local service on `127.0.0.1:11434`. Say "ask Qwen" followed by your question. Jarvis checks memory, loaded models, job locks and running creative apps before loading Qwen.
-- **Cloud replies**. In Settings → Brain, save a provider key and select a model. Test checks the model list. The selected provider receives the request text, recent dialogue and T3 title summaries. Enabling Gemini Natural Voice also sends reply text to Google, even with a local brain. The estimated $1 daily cap covers replies, speech and vision and resets at local midnight or on quit. Check provider billing for actual charges.
+- **Cloud replies**. In Settings → Brain, save a provider key and select a model. Test checks the model list. The selected provider receives the request text, recent dialogue and T3 title summaries. Enabling Gemini Natural Voice also sends reply text to Google, even with a local brain. The estimated $1 daily cap covers replies, speech and vision and survives a restart and resets at local midnight. Check provider billing for actual charges.
 - **Computer Use**. Off by default; once enabled in Settings it persists across restarts until you turn it off. Dry-run and Guide use Screen Recording. Background and Drive also need Accessibility and a working input monitor. Drive requires a separate toggle and posts real mouse and keyboard events. Test in a scratch document first. “Open Chrome” launches the app directly. “Open Launchpad and click Atlas” asks Computer Use to plan steps. Drive can switch apps and click visible controls, with confirmation for risky steps.
-- **Cloud Vision** is off by default. Select Claude or Gemini, enable Computer Use, grant Screen Recording and Accessibility, then turn on **Allow cloud vision**. Each visual step sends a JPEG of the controlled app, control labels and your goal to that provider. Jarvis blacks out detected password fields. Other visible text, images and account details may be included. Close sensitive windows first. With Cloud Vision off, visual planning stays local and uses the Ollama resource checks.
+- **Cloud Vision** is off by default. Select Claude or Gemini, enable Computer Use, grant Screen Recording and Accessibility, then turn on **Allow cloud vision**. Each visual step sends a JPEG of the controlled app, control labels and your goal to that provider. Jarvis blacks out detected password fields. Other visible text, images and account details may be included. Close sensitive windows first. With Cloud Vision off, screenshot planning requires you to select Qwen or explicitly ask for it. Jarvis can still use Apple for text-only Accessibility steps.
+
+### Choose how Jarvis routes a turn
+
+Both switches in Settings → Brain start off. **Local-only mode** uses Apple on-device and the Mac voice. It disables provider key tests, cloud tool summaries, Cloud Vision and Qwen, even if you ask for Qwen by name. You can still read T3 status and messages. Turn local-only off to send work to an agent. Your previous brain and voice choices stay saved.
+
+With Claude or Gemini selected, **Local-first routing** tries Apple for simple requests of up to 14 words. If Apple is unavailable, fails or sounds unsure, Jarvis tries the selected provider. Longer questions, complex tasks, tool follow-ups and T3 dictation can go directly to that provider. Use local-only if the question must stay on your Mac.
+
+The HUD shows **Local**, **Qwen** or **Cloud** beside today's estimated spend. The label identifies the route used for the turn. Gemini speech is a separate setting and can add cost even when a command runs locally. Say “Jarvis, what's my spend?” to hear the counts and estimate in the Mac voice. Qwen counts as local. A turn counts once, regardless of how many speech chunks or vision steps it uses. The estimate covers Jarvis API calls and excludes work billed separately by T3 agents.
+
+### Follow up in T3
+
+Ask “What's working?” and then “Read the second one.” Jarvis uses the order you heard. Say “Tell it to run the tests” to reply to the thread you just read. Jarvis keeps these references in memory until End, New chat or five minutes of inactivity.
+
+Try “Spin up a new T3 thread in Demo with Codex to check the build.” Gemini selects Neon, Codex selects Astra and Claude selects Opus. You can also name Sonnet or Hydrogen. The default is Neon. If you omit the project, Jarvis uses the active project or the only configured project. Otherwise it asks which project to use.
+
+Check the target and full message on the HUD. Jarvis reads the preset for a new thread and shortens long messages for speech. Say “confirm” or click Confirm to dispatch once. Cancel or let the request expire to send nothing.
 
 ### Folder aliases and job locks
 
@@ -80,6 +96,27 @@ Quit Jarvis before editing `~/Library/Application Support/Jarvis/config.json`. M
 ```
 
 Folders must exist under your home directory, including after resolving symlinks. Use a home-relative path, a path starting with `~/`, or an absolute path. Downloads, Documents, Desktop and Repos are reserved. A job can write its live process ID as `{"pid":1234}` and empty or remove the file on exit. A held lock blocks heavy Ollama loads and pauses background T3 refreshes. Both settings default to empty.
+
+### Local tools
+
+With Jarvis closed, merge this example into the same config file. Replace the example directory with the absolute path to a trusted Git checkout. Reopen Jarvis and say "git status".
+
+```json
+{
+  "tools": [{
+    "name": "git",
+    "description": "Show the current branch and uncommitted changes",
+    "executable": "/usr/bin/git",
+    "args": ["--no-optional-locks", "-C", "/path/to/repo", "status", "--short", "--branch"],
+    "allowCloud": false,
+    "timeoutSeconds": 5
+  }]
+}
+```
+
+Tools default to an empty list. Use unique names of up to 32 lowercase letters, digits, underscores or hyphens, starting with a letter or digit. Keep descriptions short and free of paths or secrets. A malformed entry or duplicate name disables the list.
+
+Use only trusted read-only programs. A tool can read a short query from standard input and should print a plain-text answer. The shortcuts "git status", "morning brief" and "recent handoffs" call `git`, `todos` and `handoffs` with empty input. For other questions the selected brain can choose a tool by name and description. Only enable `allowCloud` if the provider may receive the tool's output. See [Security](SECURITY.md#local-tools).
 
 ## Architecture and safety
 

@@ -28,7 +28,9 @@ import SwiftUI
   private var tests = [BrainChoice: Task<Void, Never>]()
   lazy var cloud = CloudBrainClient(spend: spend)
   @Published var spent = 0.0
-  let spend = SpendTracker()
+  @Published var routeBadge = "Local"
+  @Published var todaySpendText = "$0.00"
+  let spend = SpendTracker(file: ConfigStore.usageFile)
   var stop: (() -> Void)?
   var endCall: (() -> Void)?
   var canEnd: Bool {
@@ -45,14 +47,18 @@ import SwiftUI
   }
   var newChat: (() -> Void)?
   var brainStatus: String {
-    let label = "Brain: " + config.brainChoice.name
-    guard config.brainChoice.provider != nil || config.voiceEngine == .gemini else {
+    let label = "Brain: " + config.effectiveBrain.name
+    guard config.effectiveBrain.provider != nil || config.effectiveVoice == .gemini else {
       return label + " · Local ($0)"
     }
     return label + String(format: " · Today: $%.4f / $%.2f", spent, config.dailyBudgetUSD)
   }
   func updateSpend() {
-    Task { spent = await spend.today() }
+    Task {
+      let usage = await spend.usage()
+      if spent != usage.usd { spent = usage.usd }
+      if todaySpendText != usage.spendText { todaySpendText = usage.spendText }
+    }
   }
   func resetKeys() {
     anthropicKeyDraft = ""
@@ -88,8 +94,10 @@ import SwiftUI
     } catch { testStatus[choice] = "Couldn't update Keychain. Check the key and Keychain access." }
   }
   func testKey(_ choice: BrainChoice) {
+    guard !config.strictLocalOnly else { return }
     testStatus[choice] = "Testing…"
     tests[choice] = Task {
+      guard !Task.isCancelled, !config.strictLocalOnly else { return }
       let result = await cloud.testKey(choice)
       guard !Task.isCancelled else { return }
       testStatus[choice] = result
@@ -98,7 +106,16 @@ import SwiftUI
   }
   @Published var grants = Set<Permission>()
   let voices = EnglishVoices().voices()
-  let mics = MicCatalog.devices()
+  @Published private(set) var mics = [MicDevice]()
+  var refreshApps: (() -> Void)?
+  func refreshDevices() {
+    Task {
+      let devices = await Task.detached(priority: .userInitiated) {
+        MicCatalog.devices()
+      }.value
+      if mics != devices { mics = devices }
+    }
+  }
   var toggleStudio: (() -> Void)?, mute: (() -> Void)?, talk: (() -> Void)?,
     testVoice: (() -> Void)?, settings: (() -> Void)?, save: (() -> Void)?,
     grant: ((Permission) -> Void)?, confirm: ((ConfirmInput) -> Void)?
@@ -179,7 +196,12 @@ struct HUD: View {
     VStack(spacing: 10) {
       HStack(spacing: 8) {
         Label("Jarvis · " + m.label, systemImage: m.symbol).font(.headline)
-        Spacer(minLength: 8)
+        let color: Color = m.routeBadge == "Cloud" ? .blue : m.routeBadge == "Qwen" ? .purple : .green
+        Text(m.routeBadge + " · " + m.todaySpendText)
+          .font(.caption.monospacedDigit()).foregroundStyle(color)
+          .padding(.horizontal, 7).padding(.vertical, 3)
+          .background(color.opacity(0.12), in: Capsule()).fixedSize()
+        Spacer(minLength: 4)
         if m.pending == nil && m.canEnd {
           if m.canStop {
             Button("Stop") { m.stop?() }
@@ -209,7 +231,10 @@ struct HUD: View {
         }.font(.callout).multilineTextAlignment(.center).frame(minHeight: 54, maxHeight: 76)
       }
       if let pending = m.pending {
-        Text(pending.readback).fixedSize(horizontal: false, vertical: true)
+        ViewThatFits(in: .vertical) {
+          Text(pending.confirmationText).fixedSize(horizontal: false, vertical: true)
+          ScrollView { Text(pending.confirmationText).fixedSize(horizontal: false, vertical: true) }
+        }.frame(maxHeight: 210)
         HStack {
           Button("Cancel") { m.confirm?(.escape) }.keyboardShortcut(.defaultAction)
           Button("Confirm") {
@@ -223,7 +248,7 @@ struct HUD: View {
           }
         }
       }
-    }.padding().frame(width: m.pending == nil ? 390 : 440).background(
+    }.padding().frame(width: m.pending == nil ? 430 : 440).background(
       .regularMaterial, in: RoundedRectangle(cornerRadius: 20))
   }
 }
@@ -232,9 +257,16 @@ struct SettingsView: View {
   var body: some View {
     Form {
       Section("Brain") {
+        Toggle("Local-only mode (Apple on-device + Mac voice, $0)", isOn: $m.config.strictLocalOnly)
+          .font(.headline)
+        Text("Uses Apple on-device model and Mac voice only. Never sends data to cloud APIs and never auto-starts Ollama.")
+          .font(.caption).fixedSize(horizontal: false, vertical: true)
+        Toggle("Local-first routing (Apple on-device for simple turns, cloud when needed)",
+          isOn: $m.config.localFirstRouting)
+          .disabled(m.config.effectiveBrain.provider == nil)
         Picker("Brain", selection: $m.config.brainChoice) {
           ForEach(BrainChoice.allCases, id: \.self) { choice in Text(choice.label).tag(choice) }
-        }
+        }.disabled(m.config.strictLocalOnly)
         Text(
           "Cloud brains receive conversation text and T3 titles, status and age. Mic audio stays local. Screenshots require a separate Cloud Vision opt-in."
         )
@@ -245,7 +277,7 @@ struct SettingsView: View {
           String(format: "Daily cloud cap · $%.2f", m.config.dailyBudgetUSD),
           value: $m.config.dailyBudgetUSD, in: 0.10...20, step: 0.10)
         Text(
-          "Estimated across both brains and Gemini speech. Resets at local midnight or when Jarvis quits."
+          "Estimated across both brains and Gemini speech. Resets at local midnight."
         )
         .font(.caption).fixedSize(horizontal: false, vertical: true)
       }
@@ -257,8 +289,8 @@ struct SettingsView: View {
         Picker("Voice engine", selection: $m.config.voiceEngine) {
           Text("macOS System Voice (Local, Free)").tag(VoiceEngine.system)
           Text("Gemini Natural Voice (uses Gemini key)").tag(VoiceEngine.gemini)
-        }
-        if m.config.voiceEngine == .gemini {
+        }.disabled(m.config.strictLocalOnly)
+        if m.config.effectiveVoice == .gemini {
           Picker("Gemini voice", selection: $m.config.geminiVoice) {
             ForEach(VoiceEngine.voices, id: \.self) { Text($0).tag($0) }
           }
@@ -270,7 +302,7 @@ struct SettingsView: View {
           .font(.caption).fixedSize(horizontal: false, vertical: true)
         }
         Picker(
-          m.config.voiceEngine == .gemini ? "Fallback voice" : "Voice", selection: $m.config.voiceID
+          m.config.effectiveVoice == .gemini ? "Fallback voice" : "Voice", selection: $m.config.voiceID
         ) {
           Text("Best available").tag("")
           ForEach(m.voices) { v in Text(v.name).tag(v.id) }
@@ -313,7 +345,7 @@ struct SettingsView: View {
           }
           Toggle(
             "Allow cloud vision (sends masked screenshots to selected cloud brain)",
-            isOn: $m.config.cloudVisionEnabled)
+            isOn: $m.config.cloudVisionEnabled).disabled(m.config.strictLocalOnly)
           Text(
             "Jarvis masks detected password fields in black. Other visible content and control labels go to the provider. Each step counts toward the daily cap."
           )
@@ -364,7 +396,7 @@ struct SettingsView: View {
         }.disabled(!saved)
         Button("Test") { m.testKey(choice) }
           .disabled(
-            !draft.wrappedValue.isEmpty || m.testStatus[choice] == "Testing…"
+            m.config.strictLocalOnly || !draft.wrappedValue.isEmpty || m.testStatus[choice] == "Testing…"
               || (!saved && m.keyStatus[choice] != "Using environment key")
           )
           .help("Check the saved key without generating a reply.")
@@ -440,6 +472,8 @@ private final class ConfirmationPanel: NSPanel {
         self.settings.center()
       }
       NSApp.activate(ignoringOtherApps: true)
+      self.model.refreshDevices()
+      self.model.refreshApps?()
       self.model.refreshKeys()
       self.settings.makeKeyAndOrderFront(nil)
     }

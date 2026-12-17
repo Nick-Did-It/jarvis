@@ -3,8 +3,9 @@ import JarvisBrain
 import JarvisCore
 import JarvisT3
 
-struct AppIndex {
+struct AppIndex: Sendable {
   private var apps = [String: URL]()
+  let names: [String]
   init() {
     apps["finder"] = URL(filePath: "/System/Library/CoreServices/Finder.app")
     for dir in [
@@ -46,9 +47,7 @@ struct AppIndex {
         if name.contains("unreal") { apps["unreal"] = file }
       }
     }
-  }
-  var names: [String] {
-    Array(Set(apps.values.map { $0.deletingPathExtension().lastPathComponent })).sorted()
+    names = Array(Set(apps.values.map { $0.deletingPathExtension().lastPathComponent })).sorted()
   }
   func open(_ name: String, controlled: Bool = false) async throws {
     let key = TextCleaner.normalize(name)
@@ -63,17 +62,48 @@ struct AppIndex {
   }
 }
 extension Orchestrator {
+  var checkedProjects: [Project] {
+    m.config.projects.compactMap { try? ProjectRegistry.checked($0) }
+  }
+
+  func remember(_ thread: ThreadSummary) async throws {
+    let project = await cache.project(for: thread)
+    try Task.checkCancellation()
+    conversation.activeThread = thread
+    if let project { conversation.activeProject = project }
+  }
+
   func route(_ text: String) {
+    routeUsed = .local
     sessionStart = .now
     conversation.touch()
     let continuation = ["yes", "continue", "read the rest"].contains(TextCleaner.normalize(text))
     if !continuation { tail = [] }
-    let result = parseTier0(text, customFolders: m.config.customFolders)
+    let result = parseTier0(text, customFolders: m.config.customFolders, tools: m.config.effectiveTools)
     clock.record(.tier0Done)
     let id = cfg.turn
     job = Task {
+      defer {
+        if Task.isCancelled {
+          m.updateSpend()
+        } else if id == cfg.turn {
+          let route = routeUsed
+          Task { [m] in
+            await m.spend.record(route)
+            m.updateSpend()
+          }
+        }
+      }
       do {
         try Task.checkCancellation()
+        if conversation.hasDraft {
+          let draft = conversation.takeDraft(text, projects: checkedProjects)
+          if case .passThrough = result, let draft {
+            conversation.activeProject = draft.project
+            ask(.t3Start(draft))
+            return
+          }
+        }
         switch result {
         case .command(let cmd): try await command(cmd, request: text)
         case .passThrough:
@@ -91,21 +121,29 @@ extension Orchestrator {
             return
           }
           if TextCleaner.normalize(text) == "continue", m.config.mode != nil {
-            control("continue")
+            await control("continue")
             return
           }
           var ctx = await cache.context()
-          let choice = m.config.brainChoice
-          let override = BrainRouter.explicitLocalPrompt(text) != nil && choice != .ollamaQwen
-          ctx.apps = index.names
+          let choice = m.config.effectiveBrain
+          let override = !m.config.strictLocalOnly && BrainRouter.explicitLocalPrompt(text) != nil
+            && choice != .ollamaQwen
+          ctx.projects = checkedProjects
+          ctx.apps = await index.value.names
+          ctx.tools = m.config.effectiveTools
           ctx.threadLines = Status.promptLines(ctx.threads)
           ctx.exchanges = override ? [] : conversation.history()
+          ctx.references = conversation
           try Task.checkCancellation()
           generating = true
           clock.record(.tier1Start)
-          defer { m.updateSpend() }
           let result = try await brain.route(
             text, context: ctx, choice: choice, cap: m.config.dailyBudgetUSD,
+            localFirst: m.config.useLocalFirst, strictLocalOnly: m.config.strictLocalOnly,
+            badge: { [weak self = self] route in
+              guard let self, id == self.cfg.turn, !Task.isCancelled else { return }
+              self.routeUsed = route
+            },
             preview: { [weak self = self] _ in
               guard let self, id == self.cfg.turn, self.generating else { return }
               if !self.firstTokenRecorded {
@@ -114,32 +152,30 @@ extension Orchestrator {
               }
             }
           ) { [weak self = self] part in
-            guard let self, id == self.cfg.turn, self.generating else { return }
-            if !self.streamed {
-              self.event(.replyReady)
-              self.clock.record(.ttsFirstChunkQueued)
-            }
-            self.streamed = true
-            self.enqueueSpeech(part)
+            self?.stream(part, turn: id)
           }
           try Task.checkCancellation()
           generating = false
           clock.record(.tier1Done)
           switch result {
+          case .tool(let name, let query):
+            try await command(.runTool(name: name, query: query), request: text)
           case .read(let ref): try await command(.t3Read(ref))
           case .reply(let reply):
             if !override { conversation.append(text, reply) }
-            if streamed {
-              lastReply = reply
-              lastReplyLocal = false
-              if !sink.isSpeaking { finished(id) }
+            finishReply(reply, turn: id)
+          case .chooseProject(let preset, let message):
+            if m.config.strictLocalOnly {
+              say("Local-only mode is on. I can't send to an agent.", localOnly: true)
             } else {
-              say(reply)
+              say(conversation.requestProject(preset, message: message), localOnly: true)
             }
-          case .pending(let kind): ask(kind)
+          case .pending(let kind):
+            if case .t3Start(let plan) = kind { conversation.activeProject = plan.project }
+            ask(kind)
           case .open(let name): try await command(.openApp(name), request: override ? nil : text)
           case .status: try await command(.t3Status(.all), request: override ? nil : text)
-          case .computer(let goal): control(goal)
+          case .computer(let goal): await control(goal)
           }
         }
       } catch {
@@ -149,6 +185,7 @@ extension Orchestrator {
         DiagnosticsLog.error(id, error as? ErrorCode ?? .invalid)
         let explanation: String
         switch error {
+        case let error as CloudError: explanation = error.spoken
         case ErrorCode.t3ServerDown: explanation = "T3 isn't running."
         case ErrorCode.t3ProjectUnknown: explanation = "I couldn't match that project or preset."
         case ErrorCode.ollamaUnreachable: explanation = "The local model isn't available."
@@ -172,12 +209,75 @@ extension Orchestrator {
       }
     }
   }
-  func control(_ goal: String, _ action: UIAction? = nil) {
-    guard m.config.mode != nil, let computer else {
+  private func stream(_ part: String, turn: UInt32) {
+    guard turn == cfg.turn, generating, !Task.isCancelled else { return }
+    if !streamed {
+      event(.replyReady)
+      clock.record(.ttsFirstChunkQueued)
+      streamed = true
+    }
+    enqueueSpeech(part)
+  }
+
+  private func finishReply(_ reply: String, turn: UInt32) {
+    if streamed {
+      lastReply = reply
+      lastReplyLocal = false
+      if !sink.isSpeaking { finished(turn) }
+    } else {
+      say(reply, localOnly: m.config.useLocalFirst && routeUsed == .local)
+    }
+  }
+
+  private func runTool(_ name: String, query: String, request: String) async throws {
+    guard let tool = m.config.effectiveTools.first(where: { $0.name == name }) else {
+      throw ErrorCode.invalid
+    }
+    let turn = cfg.turn
+    let choice = routeUsed == .qwen && !m.config.strictLocalOnly ? .ollamaQwen : m.config.effectiveBrain
+    var context = BrainContext()
+    context.tools = m.config.effectiveTools
+    context.exchanges = conversation.history()
+    let output: String
+    do {
+      output = try await ToolRunner().run(tool, query: query, kill: kill)
+    } catch {
+      try Task.checkCancellation()
+      guard !kill.isEngaged else { return }
+      DiagnosticsLog.error(turn, error as? ErrorCode ?? .unavailable)
+      let explanation = switch error {
+      case ErrorCode.timeout: "The local tool timed out."
+      case ErrorCode.invalid: "The local tool returned no usable answer."
+      default: "The local tool is unavailable."
+      }
+      say(explanation, localOnly: true)
+      return
+    }
+    try Task.checkCancellation()
+    generating = true
+    conversation.lastToolName = name
+    if tool.allowCloud && choice.provider != nil { routeUsed = .cloud }
+    let answer = try await brain.answerTool(
+      tool, question: request, output: output, context: context, choice: choice,
+      cap: m.config.dailyBudgetUSD
+    ) { [weak self] part in self?.stream(part, turn: turn) }
+    try Task.checkCancellation()
+    generating = false
+    switch answer {
+    case .local(let reply):
+      say(reply, localOnly: true)
+    case .cloud(let reply):
+      conversation.append(request, reply)
+      finishReply(reply, turn: turn)
+    }
+  }
+
+  func control(_ goal: String, _ action: UIAction? = nil) async {
+    guard m.config.mode != nil else {
       say("Computer Use is off.")
       return
     }
-    computer(goal, action)
+    await runComputer(goal, action)
   }
   func command(_ cmd: Command, request: String? = nil) async throws {
     func acknowledge(_ reply: String) {
@@ -185,6 +285,12 @@ extension Orchestrator {
       say(reply)
     }
     switch cmd {
+    case .runTool(let name, let query):
+      try await runTool(name, query: query, request: request ?? query)
+    case .usageSummary:
+      let usage = await m.spend.usage()
+      try Task.checkCancellation()
+      say(usage.summary, localOnly: true)
     case .stop, .goQuiet: event(.escape)
     case .mute: event(.muteToggled)
     case .studio(let on):
@@ -195,7 +301,7 @@ extension Orchestrator {
       m.config.driveEnabled = false
       settingsChanged()
     case .openApp(let app):
-      try await index.open(app)
+      try await index.value.open(app)
       try Task.checkCancellation()
       acknowledge("Opened " + app + ".")
     case .openFolder(let name):
@@ -203,26 +309,28 @@ extension Orchestrator {
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
       else { throw ErrorCode.invalid }
       acknowledge("Opened " + name + ".")
-    case .scroll(let dir, let n): control("scroll", .scroll(dx: 0, dy: dir == .up ? n : -n))
+    case .scroll(let dir, let n): await control("scroll", .scroll(dx: 0, dy: dir == .up ? n : -n))
     case .tab(let op):
       let key: KeyName = op == .new ? .t : op == .close ? .w : .tab
       let mods: Set<Modifier> =
         op == .next ? [.control] : op == .previous ? [.control, .shift] : [.command]
-      control(
+      await control(
         op == .close ? "close window" : String(describing: op) + " tab",
         .keyCombo(key: key, modifiers: mods))
     case .zoom(let plus):
-      control(
+      await control(
         plus ? "zoom in" : "zoom out", .keyCombo(key: plus ? .plus : .minus, modifiers: [.command]))
     case .t3Status(let query):
       let (ctx, stale) = try await cache.read(m.config.projects)
       try Task.checkCancellation()
       clock.record(.t3CacheRead)
-      acknowledge((stale ? "Last known status. " : "") + Status.summary(ctx.threads, query: query))
+      let report = Status.report(ctx.threads, query: query)
+      conversation.lastThreads = report.listed
+      acknowledge((stale ? "Last known status. " : "") + report.summary)
     case .readWaitingQuestion(let index):
       let (ctx, _) = try await cache.read(m.config.projects)
-      let waiting = ctx.threads.filter { $0.waitingForInput }
-      guard let t = waiting.dropFirst(index ?? 0).first else {
+      try Task.checkCancellation()
+      guard let t = conversation.listed(index ?? 0, fallback: ctx.threads) else {
         say("No matching question in the projects I could read.")
         return
       }
@@ -230,7 +338,7 @@ extension Orchestrator {
     case .t3Read(let ref):
       let (ctx, _) = try await cache.read(m.config.projects)
       try Task.checkCancellation()
-      guard let thread = ThreadMatcher.forRead(ref, ctx.threads) else {
+      guard let thread = conversation.resolve(ref, in: ctx.threads, read: true) else {
         let names = ThreadMatcher.ranked(ref, ctx.threads).prefix(2).filter { $0.1 > 0 }.map {
           $0.0.title
         }
@@ -251,6 +359,7 @@ extension Orchestrator {
       let parts = try await runner.question(t)
       try Task.checkCancellation()
       clock.record(.t3CliEnd)
+      try await remember(t)
       tail = Array(parts.dropFirst(2))
       say(
         parts.prefix(2).joined(separator: " ") + (tail.isEmpty ? "" : " Want the rest?"),

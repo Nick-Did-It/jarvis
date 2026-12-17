@@ -187,3 +187,29 @@ extension T3RunnerTests {
     #expect(!stale)
   }
 }
+
+extension T3RunnerTests {
+  @Test func followUpUsesConfirmedReceipt() async throws {
+    struct ReceiptLauncher: ProcessLauncher {
+      func run(executable: URL, args: [String], stdin: Data?, env: [String: String],
+        timeout: Duration) async throws -> ProcessResult {
+        if args.prefix(2) == ["thread", "start"] {
+          return .init(0, Data(#"{"threadId":"id-1"}"#.utf8))
+        }
+        return try .init(0, fixture("t3-thread-list.json"))
+      }
+    }
+    let runner = T3Runner(launcher: ReceiptLauncher())
+    let cache = T3StatusCache(runner)
+    let message = String(repeating: "word ", count: 26) + "last word"
+    let action = PendingAction(.t3Start(.init(demo, .neon, message)))
+    #expect(action.confirmationText.contains(message))
+    #expect(!action.readback.contains("last word"))
+    let id = try #require(try await runner.dispatch(action, input: .transcript("confirm"),
+      context: .init([demo]), kill: KillSwitch()))
+    let started = try #require(await cache.startedThread(id, in: demo))
+    #expect(started.threadId == "id-1")
+    #expect(await cache.project(for: started) == demo)
+    #expect(await cache.startedThread("missing", in: demo) == nil)
+  }
+}

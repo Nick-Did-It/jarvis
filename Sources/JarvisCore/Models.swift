@@ -1,7 +1,52 @@
 import Foundation
 
+public struct LocalTool: Codable, Equatable, Sendable {
+  public let name: String
+  public let description: String
+  public let executable: String
+  public let args: [String]
+  public private(set) var allowCloud: Bool
+  var localOnly: Self {
+    var copy = self
+    copy.allowCloud = false
+    return copy
+  }
+  public let timeoutSeconds: Int
+
+  public init(
+    name: String, description: String, executable: String, args: [String] = [],
+    allowCloud: Bool = false, timeoutSeconds: Int = 5
+  ) throws {
+    let id = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let hint = description.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    guard id.range(of: #"^[a-z0-9][a-z0-9_-]{0,31}\z"#, options: .regularExpression) != nil,
+      !hint.isEmpty, !hint.contains("/"), !hint.contains("\\"),
+      hint.rangeOfCharacter(from: .controlCharacters) == nil,
+      executable.hasPrefix("/"), !executable.contains(".."), !executable.utf8.contains(0),
+      !args.contains(where: { $0.utf8.contains(0) })
+    else { throw ErrorCode.invalid }
+    self.name = id
+    self.description = String(hint.prefix(160))
+    self.executable = executable
+    self.args = args
+    self.allowCloud = allowCloud
+    self.timeoutSeconds = min(15, max(1, timeoutSeconds))
+  }
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    try self.init(
+      name: c.decode(String.self, forKey: .name),
+      description: c.decode(String.self, forKey: .description),
+      executable: c.decode(String.self, forKey: .executable),
+      args: c.decodeIfPresent([String].self, forKey: .args) ?? [],
+      allowCloud: c.decodeIfPresent(Bool.self, forKey: .allowCloud) ?? false,
+      timeoutSeconds: c.decodeIfPresent(Int.self, forKey: .timeoutSeconds) ?? 5)
+  }
+}
+
 public enum Command: Equatable, Sendable {
-  case stop, mute, repeatLast, goQuiet
+  case stop, mute, repeatLast, goQuiet, usageSummary
   case studio(on: Bool)
   case openApp(String)
   case openFolder(String)
@@ -9,6 +54,7 @@ public enum Command: Equatable, Sendable {
   case zoom(in: Bool)
   case tab(TabOp)
   case shortcut(String)
+  case runTool(name: String, query: String)
   case t3Read(String)
   case t3Status(T3StatusQuery)
   case readWaitingQuestion(index: Int?)
@@ -82,8 +128,19 @@ public enum Preset: String, CaseIterable, Sendable {
     }
   }
   public var spokenAliases: [String] {
-    [rawValue] + (self == .astra ? ["codex"] : self == .neon ? ["gemini"] : [])
-  }  // "opus", "sonnet", "astra"/"codex", "neon"/"gemini", "hydrogen"
+    switch self {
+    case .astra: [rawValue, "codex"]
+    case .neon: [rawValue, "gemini"]
+    case .opus: [rawValue, "claude"]
+    default: [rawValue]
+    }
+  }
+  public init?(spoken: String) {
+    let name = TextCleaner.normalize(spoken)
+    guard let preset = Self.allCases.first(where: { $0.spokenAliases.contains(name) })
+    else { return nil }
+    self = preset
+  }
 }
 public let allowedProviders: Set<String> = ["claudeAgent", "codex", "antigravity"]
 
