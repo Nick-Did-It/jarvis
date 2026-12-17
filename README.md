@@ -1,6 +1,6 @@
 # Jarvis
 
-Talk to your Mac while your hands are busy. Say **"Jarvis, open TextEdit"** or hold **Control–Space**. Jarvis lives in the menu bar, recognizes speech on your Mac and speaks the answer. Common commands skip the language model.
+Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-free from anywhere on your Mac. Jarvis lives in the menu bar, listens on-device, and connects your voice to local tools, your coding agents, and your screen once you turn them on. Common commands skip the language model.
 
 | | What runs |
 |---|---|
@@ -26,7 +26,7 @@ open /Applications/Jarvis.app
 
 `make install` builds and signs `/Applications/Jarvis.app`. You can find Jarvis in Spotlight or open it from Applications. To choose another folder, run `JARVIS_INSTALL_DIR="$HOME/Applications" make install`.
 
-**First run.** Look for Jarvis in the menu bar. Allow Microphone and Speech Recognition when prompted. If you missed a prompt, open System Settings → Privacy & Security and enable Jarvis under each permission. Say "Jarvis, open TextEdit" to test a local command. The orange microphone indicator stays on while Jarvis listens.
+**First run.** Look for Jarvis in the menu bar. Allow Microphone and Speech Recognition when prompted. If you missed a prompt, open System Settings → Privacy & Security and enable Jarvis under each permission. Say **"Hey Jarvis"** and tell him what you want to start working on — or ask what time it is for an instant local test. The orange microphone indicator stays on while Jarvis listens.
 
 **Open at login.** This starts off. Enable it in Jarvis Settings → General. If macOS asks for approval, click **Open Login Items…** and allow Jarvis. To request registration on launch, quit Jarvis and run `open /Applications/Jarvis.app --args --enable-login-item` once.
 
