@@ -19,8 +19,22 @@ import SwiftUI
   @Published var warning = ""
   @Published var voiceWarning = ""
   @Published var countdown = 0
+  @Published var confirmingQuit = false
   @Published var pending: PendingAction?
+  @Published var loginItemState = LoginItemState.notFound
+  @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
+  let installedVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.0")!
+  @Published var checkingUpdates = false
+  @Published var updateStatus: UpdateStatus?
+  var checkUpdates: (() -> Void)?
+
+  func openReleases() {
+    guard !config.strictLocalOnly, case .available = updateStatus else { return }
+    NSWorkspace.shared.open(CloudBrainClient.releasesPageURL)
+  }
+
   @Published var anthropicKeyDraft = ""
   @Published var geminiKeyDraft = ""
   @Published var keyStatus = [BrainChoice: String]()
@@ -33,12 +47,7 @@ import SwiftUI
   let spend = SpendTracker(file: ConfigStore.usageFile)
   var stop: (() -> Void)?
   var endCall: (() -> Void)?
-  var canEnd: Bool {
-    switch state {
-    case .muted, .listening: false
-    default: true
-    }
-  }
+  var canEnd: Bool { state.hasActiveTurn }
   var canStop: Bool {
     switch state {
     case .thinking, .speaking, .acting: true
@@ -153,9 +162,16 @@ struct StatusView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       Label("Jarvis · " + m.label, systemImage: m.symbol).font(.headline)
+      if !m.config.strictLocalOnly, case .available(let version) = m.updateStatus {
+        HStack {
+          Text("Jarvis v\(version.description) available").font(.caption)
+          Button("Open Releases…") { m.openReleases() }.controlSize(.small)
+        }
+      }
       Text(m.brainStatus).font(.caption).fixedSize(horizontal: false, vertical: true)
       Text(m.caption).font(.callout).foregroundStyle(.secondary)
-      if !m.activeMic.isEmpty {
+        .fixedSize(horizontal: false, vertical: true)
+      if !m.state.isMuted && !m.activeMic.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
           Text("Mic: " + m.activeMic).font(.caption).foregroundStyle(.secondary)
           MicMeterBar(meter: m.micMeter)
@@ -168,24 +184,26 @@ struct StatusView: View {
         Text(m.voiceWarning).font(.caption).foregroundStyle(.orange)
       }
       Divider()
+      Button(m.state.listeningActionTitle) { m.mute?() }
+        .buttonStyle(.borderedProminent)
+        .disabled(m.state == .muted(.permissionMissing))
+      Button("Talk now") { m.talk?() }.disabled(m.state.isMuted || m.pending != nil)
       Button("End call") { m.endCall?() }.disabled(!m.canEnd)
       Button("New chat") { m.newChat?() }
-      Button("Talk now") { m.talk?() }.disabled(
-        {
-          if case .muted = m.state { return true }
-          return m.pending != nil
-        }())
-      Button("Test voice") { m.testVoice?() }.disabled(
-        {
-          if case .muted = m.state { return true }
-          return m.pending != nil
-        }())
-      Button("Mute or unmute (⌥M)") { m.mute?() }
+      Button("Test voice") { m.testVoice?() }.disabled(m.state.isMuted || m.pending != nil)
       Button("Toggle Studio mode (⌥S)") { m.toggleStudio?() }
-      HStack {
-        Button("Settings…") { m.settings?() }
-        Spacer()
-        Button("Quit") { NSApp.terminate(nil) }
+      Button("Settings…") { m.settings?() }
+      Divider()
+      if m.confirmingQuit {
+        Text("Quit Jarvis (reopen from Applications or Spotlight)")
+          .font(.callout).fixedSize(horizontal: false, vertical: true)
+        HStack {
+          Button("Cancel") { m.confirmingQuit = false }
+          Spacer()
+          Button("Quit Jarvis", role: .destructive) { NSApp.terminate(nil) }
+        }
+      } else {
+        Button("Quit Jarvis…") { m.confirmingQuit = true }
       }
     }.padding().frame(width: 290)
   }
@@ -256,6 +274,26 @@ struct SettingsView: View {
   @ObservedObject var m: AppModel
   var body: some View {
     Form {
+      Section("General") {
+        Toggle("Open at login", isOn: Binding(
+          get: { m.loginItemState == .enabled }, set: m.setLoginItem))
+          .disabled(m.loginItemState == .notFound)
+        if let caption = m.loginItemState.caption {
+          Text(caption).font(.caption)
+        }
+        if m.loginItemState == .requiresApproval {
+          Button("Open Login Items…") { m.openLoginItems() }
+        }
+        if let error = m.loginItemError {
+          Text(error).font(.caption).foregroundStyle(.orange)
+        }
+        Text("Version \(m.installedVersion.description)")
+        Toggle("Check for updates weekly", isOn: $m.config.checkUpdatesWeekly)
+          .disabled(m.config.strictLocalOnly)
+        Button("Check for updates") { m.checkUpdates?() }
+          .disabled(m.config.strictLocalOnly || m.checkingUpdates)
+        updateDetails
+      }
       Section("Brain") {
         Toggle("Local-only mode (Apple on-device + Mac voice, $0)", isOn: $m.config.strictLocalOnly)
           .font(.headline)
@@ -397,7 +435,35 @@ struct SettingsView: View {
         Button("Add project") { m.config.projects.append(.init("", "")) }
       }
     }.formStyle(.grouped).frame(minWidth: 520, idealWidth: 580, minHeight: 420, idealHeight: 680)
-      .onChange(of: m.config) { _, _ in m.save?() }
+      .onChange(of: m.config) { old, new in
+        // A background timestamp save must not interrupt an active voice turn.
+        var previous = old
+        previous.lastUpdateCheck = new.lastUpdateCheck
+        if previous != new { m.save?() }
+      }
+  }
+
+  @ViewBuilder private var updateDetails: some View {
+    if m.config.strictLocalOnly {
+      Text("Disabled in Local-only mode.").font(.caption)
+    } else if m.checkingUpdates {
+      Text("Checking for updates…").font(.caption)
+    } else {
+      switch m.updateStatus {
+      case .upToDate:
+        Text("Up to date (v\(m.installedVersion.description))").font(.caption)
+      case .noRelease:
+        Text("No published release found.").font(.caption)
+      case .available(let version):
+        Text("Update available: v\(version.description) — run make update or open Releases.")
+          .font(.caption).fixedSize(horizontal: false, vertical: true)
+        Button("Open Releases…") { m.openReleases() }
+      case .failed:
+        Text("Could not check for updates. Try again later.").font(.caption)
+      case nil:
+        EmptyView()
+      }
+    }
   }
   func keyCard(_ choice: BrainChoice, draft: Binding<String>) -> some View {
     let label = (choice.provider ?? "") + " API key"
@@ -462,7 +528,7 @@ private final class ConfirmationPanel: NSPanel {
   }
   var cancel: (() -> Void)?
 }
-@MainActor final class Windows: NSObject {
+@MainActor final class Windows: NSObject, NSPopoverDelegate {
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength),
     popover = NSPopover()
   private let panel = ConfirmationPanel(
@@ -475,10 +541,12 @@ private final class ConfirmationPanel: NSPanel {
   init(_ m: AppModel) {
     model = m
     super.init()
+    item.isVisible = true
     item.button?.target = self
     item.button?.action = #selector(show)
-    let controller = NSViewController()
-    controller.view = NSHostingView(rootView: StatusView(m: m))
+    let controller = NSHostingController(rootView: StatusView(m: m))
+    controller.sizingOptions = [.preferredContentSize, .intrinsicContentSize]
+    popover.delegate = self
     popover.contentViewController = controller
     popover.behavior = .transient
     settings.onClose = { [weak self] in
@@ -490,6 +558,7 @@ private final class ConfirmationPanel: NSPanel {
     m.settings = { [weak self] in
       guard let self else { return }
       self.popover.performClose(nil)
+      self.model.refreshLoginItem()
       if self.settings.contentViewController == nil {
         self.settings.contentViewController = NSHostingController(
           rootView: SettingsView(m: self.model))
@@ -511,7 +580,11 @@ private final class ConfirmationPanel: NSPanel {
     panel.contentView = NSHostingView(rootView: HUD(m: m))
     refresh()
   }
+  func popoverDidClose(_ notification: Notification) {
+    model.confirmingQuit = false
+  }
   @objc func show() {
+    model.confirmingQuit = false
     model.updateSpend()
     if let b = item.button { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
   }
@@ -520,7 +593,9 @@ private final class ConfirmationPanel: NSPanel {
     item.button?.image = NSImage(
       systemSymbolName: model.symbol, accessibilityDescription: model.label)
     switch model.state {
-    case .listening where model.problem.isEmpty, .muted: panel.orderOut(nil)
+    case .listening where !panel.confirming && model.problem.isEmpty,
+      .muted where !panel.confirming:
+      panel.orderOut(nil)
     default:
       guard let screen = NSScreen.main else { return }
       let size = panel.contentView?.fittingSize ?? .zero

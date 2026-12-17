@@ -5,13 +5,14 @@ import ScreenCaptureKit
 
 @MainActor enum ScreenCapturer {
   static func capture(
-    _ broker: PermissionsBroker, pid: pid_t, id: String, ax: Bool, single: Bool, before: AXInspector
+    _ broker: PermissionsBroker, pid: pid_t, id: String, ax: Bool, single: Bool, cloud: Bool,
+    before: AXInspector
   )
     async throws -> (String, CGRect)
   {
     let content = try await broker.content()
     try Task.checkCancellation()
-    try verify(before, id, pid, ax)
+    try verify(before, id, pid, ax, cloud)
     let windows = content.windows.filter {
       $0.owningApplication?.processID == pid && $0.isOnScreen
     }
@@ -60,7 +61,7 @@ import ScreenCaptureKit
     let image = try await SCScreenshotManager.captureImage(
       contentFilter: filter, configuration: cfg)
     let after = try await Task.detached { try AXInspector(pid, enabled: ax) }.value
-    try verify(after, id, pid, ax)
+    try verify(after, id, pid, ax, cloud)
     guard before.title == after.title, before.frame == after.frame, before.secure == after.secure,
       (before.window == nil) == (after.window == nil)
     else { throw ErrorCode.denied }
@@ -73,18 +74,27 @@ import ScreenCaptureKit
     else { throw ErrorCode.invalid }
     return (data.base64EncodedString(), bounds)
   }
-  static func verify(_ info: AXInspector, _ id: String, _ pid: pid_t, _ ax: Bool) throws {
-    let authTitle = matches(
-      info.title ?? "",
-      ["sign in", "log in", "login", "password", "passcode", "auth", "2fa", "account"])
+  nonisolated static func inspectionAllowsCapture(
+    id: String, title: String?, complete: Bool, truncated: Bool, cloud: Bool
+  ) -> Bool {
+    guard complete else { return false }
+    if !truncated { return true }
+    return !cloud && isBrowser(id) && !matches(
+      title ?? "", ["sign in", "log in", "login", "password", "passcode", "auth", "2fa", "account"])
+  }
+
+  static func verify(
+    _ info: AXInspector, _ id: String, _ pid: pid_t, _ ax: Bool, _ cloud: Bool
+  ) throws {
     guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
       !IsSecureEventInputEnabled(), !denied(id),
       ax
-        ? info.complete && (!info.truncated || (!authTitle && browsers.contains(id)))
+        ? inspectionAllowsCapture(id: id, title: info.title, complete: info.complete,
+          truncated: info.truncated, cloud: cloud)
           && (info.frame != nil || info.window == nil)
-        : heavyApps.contains(id),
+        : !cloud && heavyApps.contains(id),
       info.focused?.facts.isSecure != true,
-      !browsers.contains(id) || (!(info.title ?? "").isEmpty && !matches(info.title ?? "", money))
+      !isBrowser(id) || (!(info.title ?? "").isEmpty && !matches(info.title ?? "", money))
     else { throw ErrorCode.denied }
   }
 }

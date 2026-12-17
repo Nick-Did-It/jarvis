@@ -52,7 +52,7 @@ struct AppIndex: Sendable {
   func open(_ name: String, controlled: Bool = false) async throws {
     let key = TextCleaner.normalize(name)
     let matches = Set(apps.filter { $0.key.contains(key) }.values)
-    let url = apps[key] ?? (matches.count == 1 ? matches.first : nil)
+    let url = apps[key] ?? (!controlled && matches.count == 1 ? matches.first : nil)
     guard let url, !key.isEmpty else { throw ErrorCode.invalid }
     if controlled {
       guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else { throw ErrorCode.denied }

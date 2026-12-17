@@ -81,10 +81,10 @@ extension Orchestrator {
           guard apple.isAvailable else { throw ErrorCode.unavailable }
           return try await apple.plan(prompt)
         },
-        confirm: { [self] action, risk in
+        confirm: { [self] pending in
           let accepted = await withCheckedContinuation { continuation in
             onConfirmed = { continuation.resume(returning: $0) }
-            ask(.ui(action, risk))
+            ask(pending)
           }
           if !Task.isCancelled { event(.actingStarted) }
           return accepted

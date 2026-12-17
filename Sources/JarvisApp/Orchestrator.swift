@@ -9,8 +9,21 @@ import JarvisT3
   let model = AppModel()
   var coordinator: Orchestrator!
   func applicationDidFinishLaunching(_ notification: Notification) {
+    model.configureLoginItem(arguments: CommandLine.arguments)
     coordinator = Orchestrator(model)
     coordinator.start()
+  }
+  func applicationDidBecomeActive(_ notification: Notification) {
+    if coordinator?.windows.settings.isVisible == true { model.refreshLoginItem() }
+  }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+    sender.activate(ignoringOtherApps: true)
+    if model.state.shouldReopenHUD(hasPendingAction: model.pending != nil) {
+      coordinator.windows.refresh()
+    } else {
+      model.settings?()
+    }
+    return false
   }
   func applicationWillTerminate(_ notification: Notification) { coordinator.shutdown() }
   func applicationShouldSaveApplicationState(_ sender: NSApplication) -> Bool { false }
@@ -48,6 +61,8 @@ import JarvisT3
   var conversation = Conversation()
   var runner: MultiHarnessRunner, cache: T3StatusCache
   private var harnessConfig: Config
+  private var updateTask: Task<Void, Never>?
+  private var lastUpdateAttempt: Date?
   var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget()
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
@@ -79,6 +94,8 @@ import JarvisT3
       self?.index = Task.detached(priority: .utility) { AppIndex() }
     }
     m.save = { [weak self] in self?.settingsChanged() }
+    m.checkUpdates = { [weak self] in self?.checkUpdates(manual: true) }
+    checkUpdates()
     m.stop = { [weak self] in self?.endTurn(clearSession: false) }
     m.endCall = { [weak self] in self?.endTurn(clearSession: true) }
     m.newChat = { [weak self] in self?.event(.doubleEscape) }
@@ -216,8 +233,40 @@ import JarvisT3
       m.warning = ok ? "" : "Couldn’t register the mute or Studio shortcut."
     }
   }
+  private func checkUpdates(manual: Bool = false) {
+    guard !m.config.strictLocalOnly, updateTask == nil else { return }
+    guard manual || UpdateSchedule.isDue(m.config, lastAttempt: lastUpdateAttempt) else { return }
+    m.checkingUpdates = true
+    updateTask = Task(priority: .utility) {
+      defer {
+        if !Task.isCancelled {
+          updateTask = nil
+          m.checkingUpdates = false
+        }
+      }
+      guard !Task.isCancelled, !m.config.strictLocalOnly, manual || m.config.checkUpdatesWeekly
+      else { return }
+      lastUpdateAttempt = Date()
+      let result = try? await m.cloud.checkForUpdate(currentVersion: m.installedVersion)
+      guard !Task.isCancelled, !m.config.strictLocalOnly else { return }
+      guard let result else {
+        m.updateStatus = .failed
+        return
+      }
+      m.updateStatus = result
+      m.config.lastUpdateCheck = Date()
+      do { try ConfigStore.save(m.config) } catch { m.warning = "Could not save settings." }
+    }
+  }
+
   func settingsChanged() {
-    if m.config.strictLocalOnly { m.resetKeys() }
+    if m.config.strictLocalOnly {
+      updateTask?.cancel()
+      updateTask = nil
+      m.checkingUpdates = false
+      m.updateStatus = nil
+      m.resetKeys()
+    }
     if !m.config.driveEnabled && m.config.mode == .drive { m.config.mode = .dryRun }
     let restart =
       (audio.voiceProcessing != m.config.voiceProcessing || audio.micUID != m.config.micUID)
@@ -245,6 +294,7 @@ import JarvisT3
     }
     if lastRefresh.duration(to: now) >= .seconds(60) {
       lastRefresh = now
+      checkUpdates()
       m.updateSpend()
       prefetch()
     }
@@ -396,7 +446,7 @@ import JarvisT3
       } else if case .muted(.studioManual) = new {
         m.caption = "Studio mode on (press ⌥S to resume)."
       } else if case .muted(.manual) = new {
-        m.caption = "Muted (press ⌥M to resume)."
+        m.caption = "Listening paused (press ⌥M to resume). Icon stays in the menu bar."
       }
       windows.refresh()
     }
@@ -480,6 +530,7 @@ import JarvisT3
     partial = ""
   }
   func shutdown() {
+    updateTask?.cancel()
     kill.engage()
     release?()
     purge()
@@ -608,6 +659,9 @@ import JarvisT3
     cancelRecognition()
     clock.record(.asrFinal)
     if case .confirming = m.state {
+      // Keep the HUD open for review. Voice can still cancel a long message.
+      if m.pending?.requiresClick == true,
+        confirmation(.transcript(text), reprompted: false) != .cancelled { return }
       pendingInput = .transcript(text)
       event(.transcriptFinal(text, audioStart: time))
       return

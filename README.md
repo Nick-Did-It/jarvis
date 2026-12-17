@@ -20,21 +20,33 @@ Use an Apple Silicon Mac running macOS 26 or later. If you need Command Line Too
 
 ```sh
 git clone https://github.com/Nick-Did-It/jarvis.git && cd jarvis
-make doctor && make app
-make open
+make doctor && make install
+open /Applications/Jarvis.app
 ```
+
+`make install` builds and signs `/Applications/Jarvis.app`. You can find Jarvis in Spotlight or open it from Applications. To choose another folder, run `JARVIS_INSTALL_DIR="$HOME/Applications" make install`.
 
 **First run.** Look for Jarvis in the menu bar. Allow Microphone and Speech Recognition when prompted. If you missed a prompt, open System Settings → Privacy & Security and enable Jarvis under each permission. Say "Jarvis, open TextEdit" to test a local command. The orange microphone indicator stays on while Jarvis listens.
 
-**Shortcuts.** Hold Control–Space to talk or tap it and pause when done. If macOS switches input sources, pick Control–J or Option–J in Jarvis Settings. Option–M mutes the mic. Option–S toggles Studio mode. Esc cancels a turn.
+**Open at login.** This starts off. Enable it in Jarvis Settings → General. If macOS asks for approval, click **Open Login Items…** and allow Jarvis. To request registration on launch, quit Jarvis and run `open /Applications/Jarvis.app --args --enable-login-item` once.
 
-**On screen.** Stop cancels the current reply or computer task and keeps the conversation. End clears the conversation and follow-up timer, then hides the HUD. The menu bar has the same End call control. Jarvis stays open and listens for its wake word.
+**Shortcuts.** Hold Control–Space to talk or tap it and pause when done. If macOS switches input sources, pick Control–J or Option–J in Jarvis Settings. Option–M pauses or resumes listening. Pausing stops the mic and keeps the menu bar icon visible. Option–S toggles Studio mode. Esc cancels a turn.
+
+**On screen.** Stop cancels the current reply or computer task and keeps the conversation. End clears the conversation and follow-up timer, then hides the HUD. The menu bar has the same End call control. Jarvis stays open and listens for its wake word. Reopen Jarvis from Applications or Spotlight to see the current turn or confirmation. When idle, Jarvis opens Settings instead.
 
 **Speech.** Claude and Gemini stream replies over server-sent events (SSE) so speech starts with the first sentence or long clause while captions print word by word in sync with playback. Gemini Natural Voice can prepare up to three chunks at once and plays them in order. Settings → Speech offers speeds from 1.0x to 1.3x.
 
 **Interruptions.** Speak over a reply to take another turn. On inputs without echo cancellation, including multi-channel USB interfaces, Jarvis measures speaker bleed and listens for 360 ms of sustained louder sound so brief phone beeps do not cut him off. It keeps 400 ms of mic audio in memory to catch the start of your words. If loud speakers trigger interruptions, turn off **Interrupt Jarvis by speaking** and use push-to-talk or Stop.
 
-**Rebuild.** Quit Jarvis before running `make app`. Open the signed bundle with `make open`. Running the executable through `swift run` skips the bundle's privacy declarations.
+**Rebuild.** Quit Jarvis, run `make install` again and reopen it from Applications. To try a build without installing it, run `make app` and then `make open`. Running the executable through `swift run` skips the bundle's privacy declarations.
+
+**Disk image.** Run `make dmg` to create and verify `build/Jarvis.dmg` for local installation or sharing. Open the image and drag Jarvis onto Applications. The app is signed locally and has no Apple notarization. Gatekeeper may block it on another Mac.
+
+### Updates
+
+In **Settings → General**, click **Check for updates** to check once. **Check for updates weekly** starts off. Local-only mode blocks both checks. Jarvis reads the latest release tag from `https://api.github.com/repos/Nick-Did-It/jarvis/releases/latest`. If a newer version is available, choose **Open Releases…** in Settings or the menu bar to read the release notes. Jarvis never downloads an update or runs code from a release.
+
+To update from source, quit Jarvis and commit or stash any local changes. Run `make update` in your Jarvis checkout, then reopen Jarvis from Applications. This fast-forwards your current branch from its configured upstream, which can include changes since the release. It rebuilds and installs the app with your local signing certificate. Keep the same bundle ID and signing identity to preserve macOS permissions. If you chose a custom install folder, pass the same `JARVIS_INSTALL_DIR` again.
 
 ### Signing without an Apple Developer account
 
@@ -65,8 +77,8 @@ You can also ask for an app nickname, a different shortcut or a CLI bridge. Use 
 - **Coding agents**. Choose one under Settings → Coding agents and add a project alias and path. See [setup and follow-ups](#coding-agents).
 - **Ollama**. Install Ollama, run `ollama pull qwen3.5:9b` and start the local service on `127.0.0.1:11434`. Say "ask Qwen" followed by your question. Jarvis checks memory, loaded models, job locks and running creative apps before loading Qwen.
 - **Cloud replies**. In Settings → Brain, save a provider key and select a model. Test checks the model list. The selected provider receives the request text, recent dialogue and coding session titles and status. Enabling Gemini Natural Voice also sends reply text to Google, even with a local brain. The estimated $1 daily cap covers replies, speech and vision and survives a restart and resets at local midnight. Check provider billing for actual charges.
-- **Computer Use**. Off by default; once enabled in Settings it persists across restarts until you turn it off. Dry-run and Guide use Screen Recording. Background and Drive also need Accessibility and a working input monitor. Drive requires a separate toggle and posts real mouse and keyboard events. Test in a scratch document first. “Open Chrome” launches the app directly. “Open Launchpad and click Atlas” asks Computer Use to plan steps. Drive can switch apps and click visible controls, with confirmation for risky steps.
-- **Cloud Vision** is off by default. Select Claude or Gemini, enable Computer Use, grant Screen Recording and Accessibility, then turn on **Allow cloud vision**. Each visual step sends a JPEG of the controlled app, control labels and your goal to that provider. Jarvis blacks out detected password fields. Other visible text, images and account details may be included. Close sensitive windows first. With Cloud Vision off, screenshot planning requires you to select Qwen or explicitly ask for it. Jarvis can still use Apple for text-only Accessibility steps.
+- **Computer Use**. Off by default; once enabled in Settings it persists across restarts until you turn it off. Dry-run and Guide use Screen Recording. Background and Drive also need Accessibility and a working input monitor. Drive requires a separate toggle and posts real mouse and keyboard events. Test in a scratch document first. “Open Chrome” launches the app directly. “Open Launchpad and click Atlas” asks Computer Use to plan steps. Drive asks before opening an app you did not name, right-clicking, double-clicking or taking other risky steps. Use the app name or a configured alias. The prompt identifies the active app, the live control when available and the reason for confirmation.
+- **Cloud Vision** is off by default. Select Claude or Gemini, enable Computer Use, grant Screen Recording and Accessibility, then turn on **Allow cloud vision**. Each visual step sends a JPEG of the controlled app, control labels and your goal to that provider. Jarvis blacks out detected password fields and blocks uploads if Accessibility inspection fails or reaches its traversal limit before finishing. Other visible text, images and account details may be included. Close sensitive windows first. With Cloud Vision off, screenshot planning requires you to select Qwen or explicitly ask for it. Jarvis can still use Apple for text-only Accessibility steps.
 
 ### Choose how Jarvis routes a turn
 
@@ -92,7 +104,7 @@ For `claude`, `codex` and `agy`, Jarvis checks `~/.local/bin`, `/opt/homebrew/bi
 
 Say “Start a task in Demo to check the build.” If you omit the project, Jarvis uses the active project or the only configured project. Otherwise it asks which one. Naming an agent by voice leaves the picker unchanged. T3 also accepts “Spin up a new T3 thread in Demo with Codex to check the build.” T3 maps Codex to Astra, Claude to Opus and Gemini to Neon, the default. You can also name Sonnet or Hydrogen.
 
-Check the target and full message on the HUD. Say “confirm” or click Confirm to dispatch once. Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
+Check the target and full message on the HUD. Say “confirm” or click Confirm to dispatch once. If the message exceeds 25 words, Jarvis reads only the first 25 and requires you to click Confirm on the HUD. Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
 
 Ask “Agent status” or “What's working?” and then “Read the second one.” Jarvis uses the order you heard. Say “Read the latest reply” or “What did the agent say?” for the active session or the most recent one. “Reply to that session, run the tests” asks for a new confirmation. Agent replies use the Mac voice.
 

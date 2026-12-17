@@ -122,7 +122,14 @@ public enum SyntheticEvent: Sendable {
   case text(String)
   case scroll(Int, Int)
 }
-public enum RiskReason: Sendable { case sensitive, unknown, shortcut, terminal }
+public enum RiskReason: String, Sendable {
+  case sensitive = "sensitive action"
+  case unknown = "unidentified control"
+  case shortcut = "keyboard shortcut"
+  case terminal = "terminal or editor input"
+  case launch = "app outside the request"
+  case specialClick = "right or double click"
+}
 public enum DenyReason: Sendable { case killed, mode, blocked, secure, rate, invalid }
 public struct TargetFacts: Equatable, Sendable {
   public var role, subrole, title, identifier, label: String?

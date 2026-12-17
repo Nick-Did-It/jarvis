@@ -28,7 +28,12 @@ public struct DoubleEscDetector: Sendable {
 }
 extension PendingAction {
   // The HUD shows every word, even when the spoken preview has to be brief.
-  public var confirmationText: String { Self.confirmationText(kind, harness: harnessKind) { $0 } }
+  public var confirmationText: String {
+    Self.confirmationText(kind, harness: harnessKind) { $0 } + Self.prompt(requiresClick)
+  }
+  private static func prompt(_ click: Bool) -> String {
+    click ? " Review the full message and click Confirm or Cancel." : " Confirm or cancel?"
+  }
   private static func confirmationText(_ kind: Kind, harness: HarnessKind, format: (String) -> String) -> String {
     let s: String
     switch kind {
@@ -39,9 +44,24 @@ extension PendingAction {
       s =
         "Reply to '\(p.thread.title)'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
         + ": '\(format(p.message))'."
-    case .ui(let a, _): s = "Allow \(a.description)?"
+    case .ui(let action, let risk, let app, let target):
+      // A planner's TargetSpec is a selector, never the identity shown to the user.
+      let name = [target?.title, target?.label, target?.identifier].compactMap { $0 }
+        .first { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+      let control = [target?.role, name].compactMap { $0 }.joined(separator: " ")
+      let operation: String
+      switch action {
+      case .click(_, let button, let count):
+        operation = (count == 2 ? "double " : "") + button.rawValue + " click"
+      case .axPress: operation = "press"
+      case .axFocus: operation = "focus"
+      case .scroll(let dx, let dy): operation = "scroll \(dx), \(dy)"
+      case .keyCombo, .typeText, .axSetValue, .openApp: operation = action.description
+      default: operation = "interact"
+      }
+      s = "In \(app), \(risk.rawValue). Allow \(operation) on \(control.isEmpty ? "unknown control" : control)?"
     }
-    return s + " Confirm or cancel?"
+    return s
   }
 
   public init(_ kind: Kind, now: Instant = .now, timeout: Int = 12, harnessKind: HarnessKind = .t3) {
@@ -50,13 +70,18 @@ extension PendingAction {
     id = UUID()
     createdAt = now
     self.timeout = .seconds(min(20, max(8, timeout)))
+    var truncated = false
     func brief(_ m: String) -> String {
       let w = m.split(whereSeparator: \.isWhitespace)
+      truncated = w.count > 25
       return w.prefix(25).joined(separator: " ")
         + (w.count > 25 ? " …and \(w.count-25) more words" : "")
     }
-    readback = Self.confirmationText(kind, harness: harnessKind, format: brief).replacingOccurrences(
-      of: #"\byes\b"#, with: "affirmative", options: [.caseInsensitive, .regularExpression])
+    let payload = Self.confirmationText(kind, harness: harnessKind, format: brief)
+    requiresClick = truncated
+    readback = payload.replacingOccurrences(
+      of: #"\b(?:yes|confirm|send[\W_]+it)\b"#, with: "affirmative",
+      options: [.caseInsensitive, .regularExpression]) + Self.prompt(truncated)
   }
 }
 public func confirmation(_ input: ConfirmInput, reprompted: Bool) -> ConfirmOutcome {
@@ -74,11 +99,14 @@ public func confirmation(_ input: ConfirmInput, reprompted: Bool) -> ConfirmOutc
 public func resolve(
   _ p: PendingAction, _ input: ConfirmInput, reprompted: Bool, now: Instant = .now
 ) -> ConfirmOutcome {
-  now >= p.createdAt.advanced(by: p.timeout)
-    ? .cancelled : confirmation(input, reprompted: reprompted)
+  guard now < p.createdAt.advanced(by: p.timeout) else { return .cancelled }
+  if p.requiresClick, case .transcript = input { return .cancelled }
+  return confirmation(input, reprompted: reprompted)
 }
 public let deniedApps: Set<String> = [
   "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
+  "com.apple.ScriptEditor2", "com.apple.Automator", "com.apple.shortcuts", "com.apple.installer",
+  "com.apple.LocalAuthentication.UIAgent", "com.apple.CoreServices.UIAgent", "com.apple.AuthKitUI",
   "com.apple.Passwords", "com.apple.keychainaccess",
   "com.apple.systempreferences", "com.apple.SecurityAgent", "net.nickdidit.jarvis",
   Bundle.main.bundleIdentifier ?? "net.nickdidit.jarvis",
@@ -94,12 +122,16 @@ public let browsers: Set<String> = [
   "com.apple.Safari", "com.google.Chrome", "company.thebrowser.Browser", "org.mozilla.firefox",
   "com.openai.atlas", "com.openai.atlas.browser", "com.brave.Browser", "com.microsoft.edgemac",
 ]
+public func isBrowser(_ id: String) -> Bool {
+  browsers.contains { $0.caseInsensitiveCompare(id) == .orderedSame }
+}
 public let money = [
   "bank", "chase", "paypal", "venmo", "stripe", "coinbase", "robinhood", "schwab", "fidelity",
   "public.com", "checkout", "wallet", "upwork connects",
 ]
 public let secrets = ["password", "passcode", "cvv", "card number", "ssn", "one-time code", "2fa"]
 public let risks = [
+  "run", "execute", "install", "approve", "authorize", "allow", "grant", "accept",
   "send", "post", "reply", "forward", "submit", "publish", "deploy", "merge", "push", "delete",
   "remove", "trash", "erase", "empty", "pay", "buy", "purchase", "order", "checkout", "subscribe",
   "transfer", "sign in", "log in", "quit", "close", "discard", "don't save", "dont save",
@@ -145,6 +177,9 @@ extension UIAction {
   }
   public func validate(bundle: String? = nil) throws {
     if let t = target {
+      if t.point != nil && (t.title != nil || t.identifier != nil || t.role != nil) {
+        throw ErrorCode.invalid
+      }
       guard !t.bundleID.isEmpty, bundle == nil || t.bundleID == bundle,
         (t.axPath ?? []).allSatisfy({ $0 >= 0 }), t.point?.x.isFinite != false,
         t.point?.y.isFinite != false
@@ -155,7 +190,10 @@ extension UIAction {
       guard s.count <= 200 else { throw ErrorCode.invalid }
     case .typeText(let s), .axSetValue(_, let s):
       guard s.count <= 500,
-        !s.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+        !s.unicodeScalars.contains(where: {
+          CharacterSet.controlCharacters.contains($0) || CharacterSet.newlines.contains($0)
+            || $0.properties.isBidiControl
+        })
       else { throw ErrorCode.invalid }
     case .openApp(let name):
       guard !TextCleaner.normalize(name).isEmpty, name.count <= 100,
@@ -195,7 +233,7 @@ extension ActionStep: Decodable {
     try action.validate()
   }
 }
-public func evaluate(_ a: UIAction, _ c: GateContext) -> GateDecision {
+public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> GateDecision {
   if c.killEngaged { return .deny(.killed) }
   if a.posts && c.mode != .drive {
     guard c.mode == .background else { return .deny(.mode) }
@@ -207,7 +245,7 @@ public func evaluate(_ a: UIAction, _ c: GateContext) -> GateDecision {
   let id = c.frontmostBundleID
   guard (try? a.validate(bundle: id)) != nil else { return .deny(.invalid) }
   if denied(id)
-    || (browsers.contains(id)
+    || (isBrowser(id)
       && ((c.windowTitle ?? "").isEmpty || matches(c.windowTitle ?? "", money)))
   {
     return .deny(.blocked)
@@ -223,13 +261,20 @@ public func evaluate(_ a: UIAction, _ c: GateContext) -> GateDecision {
   }
   if case .openApp(let name) = a {
     let blocked = [
-      "passwords", "1password", "bitwarden", "keychain access", "system settings",
+      "script editor", "automator", "shortcuts", "installer", "localauthentication uiagent",
+      "coreservices uiagent", "authkitui", "local authentication ui agent", "core services ui agent",
+      "auth kit ui", "passwords", "1password", "bitwarden", "keychain access", "system settings",
       "system preferences", "securityagent", "jarvis", "proton pass",
     ]
     if blocked.contains(TextCleaner.normalize(name)) || denied(name) { return .deny(.blocked) }
-    return c.actionsInLastSecond >= 4 ? .deny(.rate) : .allow
+    if c.actionsInLastSecond >= 4 { return .deny(.rate) }
+    return " \(TextCleaner.normalize(goal)) ".contains(" \(TextCleaner.normalize(name)) ")
+      ? .allow : .confirm(.launch)
   }
-  let shell = ["terminal", "iterm", "ghostty", "warp", "t3"].contains {
+  let shell = [
+    "terminal", "iterm", "ghostty", "warp", "t3", "xcode", "vscode", "cursor", "todesktop.230313mzl4w4u92",
+    "dev.zed", "alacritty", "kitty", "wezterm",
+  ].contains {
     id.lowercased().contains($0)
   }
   switch a {
@@ -254,22 +299,24 @@ public func evaluate(_ a: UIAction, _ c: GateContext) -> GateDecision {
     }
     if k == .return || (k == .space && t?.role == "AXButton") { return .confirm(.shortcut) }
   case .click, .axPress:
-    if browsers.contains(id), ["AXTab", "AXRadioButton"].contains(t?.role ?? ""),
+    if isBrowser(id), ["AXTab", "AXRadioButton"].contains(t?.role ?? ""),
       matches(info, money)
     {
       return .deny(.blocked)
     }
     if matches(info, risks) { return .confirm(.sensitive) }
+    if case .click(_, let button, let count) = a, button == .right || count == 2 {
+      return .confirm(.specialClick)
+    }
     if case .click(let target, _, _) = a, target.point != nil, c.mode == .drive,
       let role = t?.role,
       [
         "AXTab", "AXRadioButton", "AXSearchField", "AXTextField",
-        "AXLink", "AXDockItem", "AXApplicationDockItem",
       ].contains(role)
     {
       return c.actionsInLastSecond >= 4 ? .deny(.rate) : .allow
     }
-    if [t?.title, t?.identifier, t?.label].compactMap({ $0 }).joined().isEmpty {
+    if [t?.title, t?.identifier, t?.label].compactMap({ $0 }).joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return .confirm(.unknown)
     }
   default: break

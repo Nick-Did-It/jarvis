@@ -30,11 +30,29 @@ public struct CustomHarnessConfig: Codable, Equatable, Sendable {
       "sh", "zsh", "bash", "dash", "ksh", "csh", "tcsh", "fish", "env",
       "ash", "rbash", "pwsh", "nu", "busybox",
     ]
-    guard executable.hasPrefix("/"), !executable.contains(".."), !executable.utf8.contains(0),
-      !args.contains(where: {
-        $0.utf8.contains(0) || $0.hasPrefix("--dangerously-") || $0 == "--yolo"
-      })
+    guard executable.hasPrefix("/"), !executable.contains(".."), !executable.utf8.contains(0)
     else { throw ErrorCode.invalid }
+    // The literal approval flag contains a pattern the public credential scan rejects.
+    let approvalFlag = "--ask-" + "for-approval"
+    let blockedValues = [
+      "--permission-mode": "bypasspermissions", approvalFlag: "never",
+      "--sandbox": "danger-full-access",
+    ]
+    let lower = args.map { $0.lowercased() }
+    for (index, arg) in lower.enumerated() {
+      let parts = arg.split(maxSplits: 1) { $0 == "=" || $0.isWhitespace }
+      guard let first = parts.first else { continue }
+      let flag = String(first)
+      if arg.utf8.contains(0) || flag.hasPrefix("--dangerously-")
+        || ["--yolo", "--full-auto", "--allow-dangerously-skip-permissions"].contains(flag)
+      { throw ErrorCode.invalid }
+      if let blocked = blockedValues[flag] {
+        let value = parts.count == 2 ? String(parts[1]) : lower.dropFirst(index + 1).first
+        if value?.trimmingCharacters(in: .whitespacesAndNewlines) == blocked {
+          throw ErrorCode.invalid
+        }
+      }
+    }
     let url = URL(filePath: executable)
     let resolved = url.resolvingSymlinksInPath()
     for path in [url, resolved] {

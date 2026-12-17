@@ -35,6 +35,7 @@ Use Swift 6 and the macOS 26 SDK or newer. Keep the language modes in [Package.s
 Keep [PrivacyLintTests](Tests/JarvisTests/PrivacyTests.swift) enabled. Test behavior separately from source lint.
 
 - Keep speech recognition on-device. No clipboard access or string logging. Only `ConfigStore` and `DiagnosticsLog` write app files. Store provider keys through `KeychainStore`.
-- Keep URL sessions in `LoopbackHTTPClient` and `CloudBrainClient`. Restrict destinations to literal loopback or the approved HTTPS hosts. Keep screen data and coding agent message bodies out of cloud requests.
+- Keep URL sessions in `LoopbackHTTPClient` and `CloudBrainClient`. Restrict destinations to literal loopback or the approved HTTPS hosts. Keep screen data local unless the user turns on Cloud Vision. Keep coding agent message bodies out of cloud requests.
+- **Check for updates** and the weekly option use a read-only GET to `https://api.github.com/repos/Nick-Did-It/jarvis/releases/latest`. Weekly checks default to off. Local-only mode blocks both. Test with a stub. Never download or run an update from the app. The user runs `make update` after quitting Jarvis to fast-forward a clean checkout, rebuild and install with the same local signing certificate and bundle ID to preserve macOS permissions.
 - Keep permission APIs in `PermissionsBroker`, `EventTapMonitor` and `ScreenCapturer`. Computer Use starts off. Preserve double-Esc, secure-field masking, denied apps, single-use confirmation and cancellation on timeout.
 - Inspect job files without taking locks. Do not add `flock` calls.

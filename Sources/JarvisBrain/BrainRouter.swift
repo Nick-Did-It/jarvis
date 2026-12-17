@@ -62,7 +62,8 @@ public actor BrainRouter {
   ) async throws -> String {
     try await checkResources()
     try Task.checkCancellation()
-    return try await generate(.init([Msg(text, image: image)], session: session), delta: delta)
+    let messages = RoutingPrompt.stepMessages(text, image: image)
+    return try await generate(.init(messages, session: session), delta: delta)
   }
   public func checkResources() async throws {
     let size = try await server.modelSize(model)
@@ -315,8 +316,15 @@ public actor BrainRouter {
   }
   private static func matchesDictation(_ message: String, _ text: String) -> Bool {
     let words = TextCleaner.normalize(message).split(separator: " ")
-    let spoken = Set(TextCleaner.normalize(text).split(separator: " "))
-    return !words.isEmpty && words.filter(spoken.contains).count * 5 >= words.count * 3
+    let spoken = TextCleaner.normalize(text).split(separator: " ")
+    guard !words.isEmpty, words.count <= spoken.count + 4 else { return false }
+    var counts = spoken.reduce(into: [Substring: Int]()) { $0[$1, default: 0] += 1 }
+    var matched = 0
+    for word in words where counts[word, default: 0] > 0 {
+      counts[word, default: 0] -= 1
+      matched += 1
+    }
+    return matched * 5 >= words.count * 3
   }
 
   private func validate(_ d: RouterDecisionSnapshot, _ text: String, _ context: BrainContext) throws

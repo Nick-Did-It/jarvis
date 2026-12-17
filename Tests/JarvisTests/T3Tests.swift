@@ -205,11 +205,49 @@ extension T3RunnerTests {
     let action = PendingAction(.t3Start(.init(demo, .neon, message)))
     #expect(action.confirmationText.contains(message))
     #expect(!action.readback.contains("last word"))
-    let id = try #require(try await runner.dispatch(action, input: .transcript("confirm"),
+    #expect(action.requiresClick)
+    await #expect(throws: ErrorCode.denied) {
+      try await runner.dispatch(action, input: .transcript("confirm"),
+        context: .init([demo]), kill: KillSwitch())
+    }
+    let id = try #require(try await runner.dispatch(action, input: .click(isSynthetic: false),
       context: .init([demo]), kill: KillSwitch()).threadId)
     let started = try #require(await cache.startedThread(id, in: demo))
     #expect(started.threadId == "id-1")
     #expect(await cache.project(for: started) == demo)
     #expect(await cache.startedThread("missing", in: demo) == nil)
+  }
+}
+
+extension T3RunnerTests {
+  @Test func listRejectsInvalidProjectBeforeLaunch() async {
+    let fake = FakeLauncher()
+    let runner = T3Runner(launcher: fake)
+    await #expect(throws: ErrorCode.t3ProjectUnknown) { try await runner.list(.init("bad", "/")) }
+    #expect(await fake.count == 0)
+  }
+
+  @Test func inheritedPipesRespectDeadline() async {
+    let start = Instant.now
+    // A fixed local fixture exits immediately, leaving a short-lived child holding both pipes.
+    await #expect(throws: ErrorCode.timeout) {
+      try await LocalLauncher().run(executable: URL(filePath: "/bin/sh"),
+        args: ["-c", "/bin/sleep 2 & echo ok"], stdin: nil, env: [:], timeout: .milliseconds(200))
+    }
+    #expect(start.duration(to: .now) < .seconds(1))
+  }
+
+  @Test func boundedProcessIO() async throws {
+    let launcher = LocalLauncher()
+    let input = Data(repeating: 65, count: 256 * 1024)
+    let result = try await launcher.run(executable: URL(filePath: "/bin/cat"),
+      args: [], stdin: input, env: [:], timeout: .seconds(5))
+    #expect(result.stdout == input)
+    for redirect in ["", " >&2"] {
+      await #expect(throws: ErrorCode.overflow) {
+        try await launcher.run(executable: URL(filePath: "/bin/sh"),
+          args: ["-c", "/usr/bin/head -c 4194305 /dev/zero" + redirect], stdin: nil, env: [:], timeout: .seconds(5))
+      }
+    }
   }
 }

@@ -2,6 +2,7 @@ import Foundation
 import JarvisCore
 
 public struct LocalLauncher: ProcessLauncher {
+  static let outputLimit = 4 * 1024 * 1024
   public init() {}
   public func run(
     executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil
@@ -17,28 +18,60 @@ public struct LocalLauncher: ProcessLauncher {
     p.standardOutput = out
     p.standardError = err
     p.standardInput = input
-    try Task.checkCancellation()
-    try p.run()
-    async let stdout = Task.detached { try out.fileHandleForReading.readToEnd() ?? Data() }.value
-    async let stderr = Task.detached { try err.fileHandleForReading.readToEnd() ?? Data() }.value
-    let writer = Task.detached {
-      defer { try? input.fileHandleForWriting.close() }
-      if let stdin { try input.fileHandleForWriting.write(contentsOf: stdin) }
-    }
-    let end = Instant.now.advanced(by: timeout)
-    while p.isRunning {
-      if Task.isCancelled || Instant.now >= end {
-        p.terminate()
-        await Task.detached {
-          try? await Task.sleep(for: .seconds(1))
-          if p.isRunning { kill(p.processIdentifier, SIGKILL) }
-        }.value
-        throw ErrorCode.timeout
+    let writer = input.fileHandleForWriting
+    let readers = [out.fileHandleForReading, err.fileHandleForReading]
+    for handle in readers + [writer] {
+      guard fcntl(handle.fileDescriptor, F_SETFL, O_NONBLOCK) == 0 else {
+        throw ErrorCode.unavailable
       }
-      try? await Task.sleep(for: .milliseconds(20))
     }
-    try await writer.value
-    return try await ProcessResult(p.terminationStatus, stdout, stderr)
+    guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw ErrorCode.unavailable }
+    try Task.checkCancellation()
+    let deadline = Instant.now.advanced(by: timeout)
+    try p.run()
+    defer {
+      if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+    }
+    // One deadline covers input, exit and both pipes, even if a descendant holds a writer.
+    let body = stdin ?? Data()
+    var offset = 0
+    var inputClosed = false
+    var buffers = [Data(), Data()]
+    var eof = [false, false]
+    var chunk = [UInt8](repeating: 0, count: 64 * 1024)
+    while true {
+      try Task.checkCancellation()
+      guard Instant.now < deadline else { throw ErrorCode.timeout }
+      var progressed = false
+      if offset < body.count {
+        let n = body.withUnsafeBytes { bytes in
+          Darwin.write(writer.fileDescriptor, bytes.baseAddress!.advanced(by: offset), body.count - offset)
+        }
+        if n > 0 {
+          offset += n
+          progressed = true
+        } else if n < 0 && errno != EAGAIN && errno != EINTR { throw ErrorCode.unavailable }
+      }
+      if !inputClosed && offset == body.count {
+        try writer.close()
+        inputClosed = true
+      }
+      for i in readers.indices where !eof[i] {
+        let n = read(readers[i].fileDescriptor, &chunk, chunk.count)
+        if n > 0 {
+          // Never parse a truncated JSON receipt as a successful dispatch.
+          guard buffers[i].count + n <= Self.outputLimit else { throw ErrorCode.overflow }
+          buffers[i].append(contentsOf: chunk.prefix(n))
+          progressed = true
+        } else if n == 0 {
+          eof[i] = true
+        } else if errno != EAGAIN && errno != EINTR { throw ErrorCode.unavailable }
+      }
+      if inputClosed && eof[0] && eof[1] && !p.isRunning {
+        return ProcessResult(p.terminationStatus, buffers[0], buffers[1])
+      }
+      if !progressed { try await Task.sleep(for: .milliseconds(10)) }
+    }
   }
 }
 public enum ProjectRegistry {
@@ -115,7 +148,8 @@ public actor T3Runner: AgentHarness {
     return result.stdout
   }
   public func list(_ project: Project) async throws -> [ThreadSummary] {
-    try Status.decode(
+    let project = try ProjectRegistry.checked(project)
+    return try Status.decode(
       await run(["thread", "list", "--json", "--project", project.path], seconds: 20))
   }
   public func question(_ thread: ThreadSummary) async throws -> [String] {

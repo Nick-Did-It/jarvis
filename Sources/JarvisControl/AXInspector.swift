@@ -4,10 +4,13 @@ import JarvisCore
 
 struct Node {
   let element: AXUIElement, path: [Int], facts: TargetFacts, frame: CGRect?
+  static func field(_ value: String?) -> String {
+    (value ?? "").prefix(80).split(whereSeparator: \.isNewline).joined(separator: " ")
+  }
   var summary: String {
     if facts.isSecure { return "AXSecureTextField" }
     return
-      "\(path) \(facts.role ?? "") \(facts.title ?? "") \(facts.identifier ?? "") \(frame?.debugDescription ?? "")"
+      "\(path) \(Self.field(facts.role)) \(Self.field(facts.title)) \(Self.field(facts.identifier)) \(frame?.debugDescription ?? "")"
   }
 }
 struct AXInspector {

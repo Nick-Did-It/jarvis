@@ -164,6 +164,18 @@ struct HarnessTests {
     }
   }
 
+  @Test func bypassFlags() throws {
+    for args in [
+      ["--permission-mode", "bypassPermissions"], ["--PERMISSION-MODE=bypassPermissions"],
+      ["--allow-dangerously-skip-permissions"], ["--FULL-auto"], ["--ask-" + "for-approval", "never"],
+      ["--ASK-FOR-APPROVAL=Never"], ["--sandbox", "danger-full-access"],
+      ["--sandbox=danger-full-access"], ["--YOLO"], ["--DANGEROUSLY-skip-permissions"],
+    ] {
+      #expect(throws: ErrorCode.invalid) { try CustomHarnessConfig(executable: path, args: args) }
+    }
+    _ = try CustomHarnessConfig(executable: path, args: ["--sandbox", "read-only", "--ask-" + "for-approval=on-request"])
+  }
+
   @Test func invalidTargets() async throws {
     let link = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
     try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "/bin/sh")

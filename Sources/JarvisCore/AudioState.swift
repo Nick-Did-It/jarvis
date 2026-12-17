@@ -39,6 +39,26 @@ public enum AudioState: Equatable, Sendable {
 }
 
 extension AudioState {
+  public var hasActiveTurn: Bool {
+    switch self {
+    case .muted, .listening: false
+    default: true
+    }
+  }
+
+  public func shouldReopenHUD(hasPendingAction: Bool) -> Bool {
+    hasPendingAction || hasActiveTurn
+  }
+
+  public var isMuted: Bool {
+    if case .muted = self { return true }
+    return false
+  }
+
+  public var listeningActionTitle: String {
+    self == .muted(.manual) ? "Resume listening (⌥M)" : "Pause listening (⌥M)"
+  }
+
   // A partial may rescue a command, but can never approve a pending action.
   public func transcript(final: String?, partial: String) -> String? {
     if let text = final?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {

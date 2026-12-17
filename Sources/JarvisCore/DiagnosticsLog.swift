@@ -27,6 +27,17 @@ public struct TurnClock: Sendable {
 }
 public enum DiagnosticsLog {
   private static let queue = DispatchQueue(label: "jarvis.metrics", qos: .utility)
+  static func openLog(_ file: URL) throws -> FileHandle {
+    try ConfigStore.privateDirectory(file.deletingLastPathComponent())
+    let fd = open(file.path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { throw ErrorCode.unavailable }
+    guard fchmod(fd, 0o600) == 0 else {
+      close(fd)
+      throw ErrorCode.unavailable
+    }
+    return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+  }
+
   private final class Writer: @unchecked Sendable {
     let dir = URL(filePath: NSHomeDirectory() + "/Library/Logs/Jarvis")
     let fmt: DateFormatter = {
@@ -46,8 +57,9 @@ public enum DiagnosticsLog {
         if day != today || handle == nil || !fm.fileExists(atPath: file.path) {
           try? handle?.close()
           handle = nil
-          if !fm.fileExists(atPath: file.path) {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+          let newDay = !fm.fileExists(atPath: file.path)
+          handle = try DiagnosticsLog.openLog(file)
+          if newDay {
             let cutoff =
               "latency-"
               + fmt.string(
@@ -57,11 +69,7 @@ public enum DiagnosticsLog {
               of: #"^latency-\d{4}-\d{2}-\d{2}\.csv$"#, options: .regularExpression) != nil
               && f.lastPathComponent < cutoff
             { try? fm.removeItem(at: f) }
-            try Data().write(to: file, options: .withoutOverwriting)
           }
-          let h = try FileHandle(forWritingTo: file)
-          try h.seekToEnd()
-          handle = h
           day = today
         }
         try handle?.write(contentsOf: Data(line.utf8))

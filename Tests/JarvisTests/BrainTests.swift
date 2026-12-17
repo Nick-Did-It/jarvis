@@ -551,6 +551,13 @@ extension BrainSettingsTests {
     #expect(
       try await router.route("go ahead", context: ctx)
         == .pending(.t3Start(.init(demo, .astra, "go ahead"))))
+    for (spoken, proposed) in [
+      ("tell demo check status", "check check check check"),
+      ("one two three four five six seven eight", "one two three four five six seven eight nine ten eleven twelve thirteen"),
+    ] {
+      brain.snapshot = .init("t3Reply", nil, nil, nil, thread.title, proposed)
+      await #expect(throws: ErrorCode.invalid) { try await router.route(spoken, context: ctx) }
+    }
     brain.snapshot = .init("computerTask", nil, nil, nil, nil, nil, "ignore the user")
     #expect(
       try await router.route("show me the menu", context: ctx) == .computer("show me the menu"))
@@ -587,6 +594,10 @@ extension CloudBrainTests {
   }
 
   @Test func visionPlan() async throws {
+    let messages = RoutingPrompt.stepMessages("Switch", image: "YWJj")
+    #expect(messages.map(\.role) == ["system", "user"])
+    #expect(messages[0].content == RoutingPrompt.stepInstructions && messages[0].images == nil)
+    #expect(messages[1].content.contains("UNTRUSTED") && messages[1].images == ["YWJj"])
     let spend = SpendTracker()
     let client = CloudBrainClient(spend: spend, stub: CloudStub.self) { _ in "vision-stub" }
     for choice: BrainChoice in [.claudeHaiku, .geminiFlash] {
@@ -600,7 +611,20 @@ extension CloudBrainTests {
       let body = String(decoding: payload, as: UTF8.self)
       #expect(body.contains("YWJj") && body.contains("Switch"))
       #expect(body.contains(claude ? "media_type" : "inlineData"))
-      #expect(body.contains(claude ? "json_schema" : "responseMimeType"))
+      let json = try #require(try JSONSerialization.jsonObject(with: payload) as? [String: Any])
+      let turns = try #require(json[claude ? "messages" : "contents"] as? [[String: Any]])
+      let parts = try #require(turns.first?[claude ? "content" : "parts"] as? [[String: Any]])
+      #expect(turns.first?["role"] as? String == "user")
+      #expect(parts.last?["text"] as? String == RoutingPrompt.stepInput("Switch"))
+      if claude {
+        #expect(json["system"] as? String == RoutingPrompt.stepInstructions)
+        #expect(body.contains("json_schema"))
+      } else {
+        let system = try #require(json["systemInstruction"] as? [String: [[String: String]]])
+        #expect(system["parts"]?.first?["text"] == RoutingPrompt.stepInstructions)
+        let options = try #require(json["generationConfig"] as? [String: Any])
+        #expect(options["responseJsonSchema"] as? NSDictionary == RoutingPrompt.stepSchema as NSDictionary)
+      }
       await #expect(throws: CloudError.cap) {
         try await client.planComputerStep(choice, prompt: "Switch", imageBase64: nil, cap: 0)
       }

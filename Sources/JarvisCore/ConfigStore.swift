@@ -29,6 +29,8 @@ public enum VoiceEngine: String, Codable, CaseIterable, Sendable {
 public struct Config: Codable, Equatable, Sendable {
   public var localFirstRouting = false
   public var strictLocalOnly = false
+  public var checkUpdatesWeekly = false
+  public var lastUpdateCheck: Date?
   public var effectiveBrain: BrainChoice { strictLocalOnly ? .appleOnDevice : brainChoice }
   public var effectiveVoice: VoiceEngine { strictLocalOnly ? .system : voiceEngine }
   public var effectiveTools: [LocalTool] { strictLocalOnly ? tools.map(\.localOnly) : tools }
@@ -62,6 +64,7 @@ public struct Config: Codable, Equatable, Sendable {
   public var customFolders: [String: String] = [:]
   public var lockFiles: [String] = []
   enum CodingKeys: String, CodingKey {
+    case checkUpdatesWeekly, lastUpdateCheck
     case harnessKind, harnessPath, customHarness
     case localFirstRouting, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
     case brainChoice, dailyBudgetUSD, voiceEngine, geminiVoice, voiceID, micUID, driveEnabled, mode,
@@ -74,6 +77,8 @@ public struct Config: Codable, Equatable, Sendable {
     let def = Config()
     localFirstRouting = (try? c.decodeIfPresent(Bool.self, forKey: .localFirstRouting)) ?? false
     strictLocalOnly = (try? c.decodeIfPresent(Bool.self, forKey: .strictLocalOnly)) ?? false
+    checkUpdatesWeekly = (try? c.decodeIfPresent(Bool.self, forKey: .checkUpdatesWeekly)) ?? false
+    lastUpdateCheck = try? c.decodeIfPresent(Date.self, forKey: .lastUpdateCheck)
     speechRate = Self.rate((try? c.decodeIfPresent(Double.self, forKey: .speechRate)) ?? 1)
     bargeInEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .bargeInEnabled)) ?? true
     cloudVisionEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .cloudVisionEnabled)) ?? false
@@ -85,26 +90,26 @@ public struct Config: Codable, Equatable, Sendable {
     {
       geminiVoice = voice
     }
-    voiceID = try c.decodeIfPresent(String.self, forKey: .voiceID) ?? def.voiceID
-    micUID = try c.decodeIfPresent(String.self, forKey: .micUID) ?? def.micUID
-    driveEnabled = try c.decodeIfPresent(Bool.self, forKey: .driveEnabled) ?? def.driveEnabled
-    mode = try c.decodeIfPresent(ComputerUseMode.self, forKey: .mode)
-    singleApp = try c.decodeIfPresent(Bool.self, forKey: .singleApp) ?? def.singleApp
-    timeout = try c.decodeIfPresent(Int.self, forKey: .timeout) ?? def.timeout
+    voiceID = (try? c.decodeIfPresent(String.self, forKey: .voiceID)) ?? def.voiceID
+    micUID = (try? c.decodeIfPresent(String.self, forKey: .micUID)) ?? def.micUID
+    driveEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .driveEnabled)) ?? def.driveEnabled
+    mode = try? c.decodeIfPresent(ComputerUseMode.self, forKey: .mode)
+    singleApp = (try? c.decodeIfPresent(Bool.self, forKey: .singleApp)) ?? def.singleApp
+    timeout = (try? c.decodeIfPresent(Int.self, forKey: .timeout)) ?? def.timeout
     voiceProcessing =
-      try c.decodeIfPresent(Bool.self, forKey: .voiceProcessing) ?? def.voiceProcessing
+      (try? c.decodeIfPresent(Bool.self, forKey: .voiceProcessing)) ?? def.voiceProcessing
     muteWhenOtherAppUsesMic =
-      try c.decodeIfPresent(Bool.self, forKey: .muteWhenOtherAppUsesMic)
+      (try? c.decodeIfPresent(Bool.self, forKey: .muteWhenOtherAppUsesMic))
       ?? def.muteWhenOtherAppUsesMic
-    hotkeys = try c.decodeIfPresent([Hotkey].self, forKey: .hotkeys) ?? def.hotkeys
-    t3Path = try c.decodeIfPresent(String.self, forKey: .t3Path) ?? def.t3Path
-    harnessKind = try c.decodeIfPresent(HarnessKind.self, forKey: .harnessKind) ?? .t3
-    harnessPath = try c.decodeIfPresent(String.self, forKey: .harnessPath) ?? ""
+    hotkeys = (try? c.decodeIfPresent([Hotkey].self, forKey: .hotkeys)) ?? def.hotkeys
+    t3Path = (try? c.decodeIfPresent(String.self, forKey: .t3Path)) ?? def.t3Path
+    harnessKind = (try? c.decodeIfPresent(HarnessKind.self, forKey: .harnessKind)) ?? .t3
+    harnessPath = (try? c.decodeIfPresent(String.self, forKey: .harnessPath)) ?? ""
     customHarness = try? c.decodeIfPresent(CustomHarnessConfig.self, forKey: .customHarness)
     let configured = (try? c.decodeIfPresent([LocalTool].self, forKey: .tools)) ?? []
     // Ambiguous names could select a different executable or cloud permission.
     tools = Set(configured.map(\.name)).count == configured.count ? configured : []
-    projects = try c.decodeIfPresent([Project].self, forKey: .projects) ?? def.projects
+    projects = (try? c.decodeIfPresent([Project].self, forKey: .projects)) ?? def.projects
     customFolders = (try? c.decodeIfPresent([String: String].self, forKey: .customFolders)) ?? [:]
     lockFiles = (try? c.decodeIfPresent([String].self, forKey: .lockFiles)) ?? []
   }
@@ -121,10 +126,41 @@ public enum ConfigStore {
     else { return nil }
     return usage
   }
+  static func privateDirectory(_ dir: URL) throws {
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
+    // Repair earlier Jarvis directories without changing arbitrary caller-supplied parents.
+    if dir.lastPathComponent == "Jarvis" {
+      let fd = open(dir.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+      guard fd >= 0 else { throw ErrorCode.unavailable }
+      defer { close(fd) }
+      guard fchmod(fd, 0o700) == 0 else { throw ErrorCode.unavailable }
+    }
+  }
+
+  private static func writeJSON(_ value: some Encodable, to url: URL) throws {
+    let dir = url.deletingLastPathComponent()
+    try privateDirectory(dir)
+    // Set permissions before writing any bytes, then replace the old file atomically.
+    let temp = dir.appending(path: UUID().uuidString)
+    let fd = open(temp.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    guard fd >= 0 else { throw ErrorCode.unavailable }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    do {
+      try handle.write(contentsOf: JSONEncoder().encode(value))
+      try handle.close()
+      guard rename(temp.path, url.path) == 0 else { throw ErrorCode.unavailable }
+    } catch {
+      try? FileManager.default.removeItem(at: temp)
+      throw error
+    }
+  }
+
   static func saveUsage(_ usage: DailyUsage, to url: URL) throws {
-    try FileManager.default.createDirectory(
-      at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try JSONEncoder().encode(usage).write(to: url, options: .atomic)
+    try writeJSON(usage, to: url)
+  }
+  static func save(_ config: Config, to url: URL) throws {
+    try writeJSON(config, to: url)
   }
   public static func load() -> Config {
     guard let data = try? Data(contentsOf: file),
@@ -139,8 +175,6 @@ public enum ConfigStore {
     return c
   }
   public static func save(_ config: Config) throws {
-    try FileManager.default.createDirectory(
-      at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try JSONEncoder().encode(config).write(to: file, options: .atomic)
+    try save(config, to: file)
   }
 }

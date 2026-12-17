@@ -35,7 +35,7 @@ struct PrivacyLintTests {
         forbid("URLSession")
       }
       if name == "CloudBrainClient.swift" {
-        forbid(#""http(?!s"|s://(?:api\.anthropic\.com|generativelanguage\.googleapis\.com)/)"#)
+        forbid(#""http(?!s"|s://(?:api\.anthropic\.com|generativelanguage\.googleapis\.com)/|s://(?:api\.github\.com/repos|github\.com)/Nick-Did-It/jarvis/releases/latest")"#)
       } else {
         forbid(#""http(?!://127\.0\.0\.1:)|https://"#)
       }
@@ -119,7 +119,7 @@ struct ComputerStepTests {
       windowTitle: "Search", target: .init(role: "AXTextField"),
       secureInputActive: false, actionsInLastSecond: 0)
     #expect(evaluate(click, gate) == .allow)
-    #expect(evaluate(.openApp("Finder"), gate) == .allow)
+    #expect(evaluate(.openApp("Finder"), gate, goal: "Open Finder") == .allow)
     #expect(evaluate(.openApp("System Settings"), gate) == .deny(.blocked))
     for label in risks {
       gate.target = .init(role: "AXButton", label: label)
@@ -156,5 +156,88 @@ struct ComputerStepTests {
     #expect(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(config)) == config)
     let data = Data(#"{"speechRate":0.1}"#.utf8)
     #expect(try JSONDecoder().decode(Config.self, from: data).speechRate == 0.85)
+  }
+}
+
+extension ComputerStepTests {
+  @Test func controlledAppLaunches() {
+    var gate = GateContext(mode: .drive, killEngaged: false, frontmostBundleID: "app",
+      target: .init(role: "AXTextArea"), secureInputActive: false, actionsInLastSecond: 0)
+    for (name, id) in [
+      ("Script Editor", "ScriptEditor2"), ("Automator", "Automator"), ("Shortcuts", "Shortcuts"),
+      ("Installer", "installer"), ("LocalAuthentication.UIAgent", "LocalAuthentication.UIAgent"),
+      ("CoreServices.UIAgent", "CoreServices.UIAgent"), ("AuthKitUI", "AuthKitUI"),
+    ] {
+      #expect(evaluate(.openApp(name), gate, goal: name) == .deny(.blocked))
+      #expect(throws: ErrorCode.denied) {
+        try StepTarget.destination(.drive, after: .openApp(name), pid: 42, bundle: "com.apple." + id)
+      }
+    }
+    #expect(evaluate(.openApp("Mail"), gate, goal: "check email") == .confirm(.launch))
+    #expect(evaluate(.openApp("Mail"), gate, goal: "open mail please") == .allow)
+    for id in ["com.apple.dt.Xcode", "com.microsoft.VSCode", "com.todesktop.230313mzl4w4u92",
+      "dev.zed.Zed", "org.alacritty", "net.kovidgoyal.kitty", "com.github.wez.wezterm"] {
+      gate.frontmostBundleID = id
+      #expect(evaluate(.typeText("hi"), gate) == .confirm(.terminal))
+      #expect(evaluate(.keyCombo(key: .return, modifiers: []), gate) == .confirm(.terminal))
+    }
+  }
+
+  @Test func clickConfirmationUsesLiveFacts() throws {
+    var gate = GateContext(mode: .drive, killEngaged: false, frontmostBundleID: "app",
+      target: .init(role: "AXButton", title: "Delete all"), secureInputActive: false,
+      actionsInLastSecond: 0)
+    let point = TargetSpec(bundleID: "app", point: .init(12, 24))
+    var spoof = point
+    spoof.title = "Next page"
+    #expect(throws: ErrorCode.invalid) {
+      try UIAction.click(spoof, button: .left, count: 1).validate()
+    }
+    let pending = PendingAction(.ui(.axPress(.init(bundleID: "app", title: "Next page")),
+      .sensitive, app: "Mail", target: gate.target))
+    for text in [pending.readback, pending.confirmationText] {
+      #expect(!text.contains("Next page"))
+      for fact in ["Delete all", "AXButton", "Mail", "sensitive"] { #expect(text.contains(fact)) }
+    }
+    let click = UIAction.click(point, button: .left, count: 1)
+    for role in ["AXLink", "AXDockItem", "AXApplicationDockItem"] {
+      gate.target = .init(role: role, title: " ")
+      #expect(evaluate(click, gate) == .confirm(.unknown))
+      gate.target?.label = "Notes"
+      #expect(evaluate(click, gate) == .allow)
+    }
+    #expect(evaluate(.click(point, button: .right, count: 1), gate) == .confirm(.specialClick))
+    #expect(evaluate(.click(point, button: .left, count: 2), gate) == .confirm(.specialClick))
+    for verb in ["Run", "Execute", "Install", "Approve", "Authorize", "Allow", "Grant", "Accept"] {
+      gate.target = .init(role: "AXButton", title: verb)
+      #expect(evaluate(click, gate) == .confirm(.sensitive))
+    }
+  }
+}
+
+extension ComputerStepTests {
+  @Test func nodeFieldsStayOnOneLine() {
+    #expect(Node.field("a\nb\r\nc\u{2028}d") == "a b c d")
+    #expect(Node.field(String(repeating: "a", count: 99)).count == 80)
+  }
+}
+
+extension ComputerStepTests {
+  @Test func cloudRequiresCompleteInspection() {
+    for id in ["com.google.chrome", "COM.APPLE.SAFARI", "org.mozilla.firefox"] {
+      let gate = GateContext(mode: .drive, killEngaged: false, frontmostBundleID: id,
+        windowTitle: "Bank", secureInputActive: false, actionsInLastSecond: 0)
+      #expect(evaluate(.say("hi"), gate) == .deny(.blocked))
+      for complete in [true, false] {
+        for truncated in [true, false] {
+          #expect(ScreenCapturer.inspectionAllowsCapture(id: id, title: "Docs",
+            complete: complete, truncated: truncated, cloud: true) == (complete && !truncated))
+        }
+      }
+      #expect(ScreenCapturer.inspectionAllowsCapture(id: id, title: "Docs",
+        complete: true, truncated: true, cloud: false))
+      #expect(!ScreenCapturer.inspectionAllowsCapture(id: id, title: "Login",
+        complete: true, truncated: true, cloud: false))
+    }
   }
 }

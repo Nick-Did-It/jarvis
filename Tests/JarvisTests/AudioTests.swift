@@ -6,6 +6,35 @@ import Testing
 @testable import JarvisCore
 
 struct AudioReducerTests {
+  @Test func manualPauseStopsAndRestartsTheMic() {
+    let (paused, stop) = reduce(.listening, .muteToggled, now: .now, config: AudioConfig())
+    #expect(paused == .muted(.manual))
+    #expect(paused.isMuted)
+    #expect(stop.contains(.stopEngine))
+    #expect(paused.listeningActionTitle == "Resume listening (⌥M)")
+    let (ready, restart) = reduce(paused, .muteToggled, now: .now, config: AudioConfig())
+    #expect(ready == .listening)
+    #expect(!ready.isMuted)
+    #expect(restart == [.startEngine])
+    for state in [ready, .muted(.studioManual), .muted(.studioAuto(.abletonInput)),
+      .muted(.permissionMissing)] {
+      #expect(state.listeningActionTitle == "Pause listening (⌥M)")
+    }
+  }
+
+  @Test func reopenPrioritizesPendingActionsAndActiveTurns() {
+    for state: AudioState in [.listening, .muted(.manual), .muted(.studioManual),
+      .muted(.permissionMissing)] {
+      #expect(!state.shouldReopenHUD(hasPendingAction: false))
+      #expect(state.shouldReopenHUD(hasPendingAction: true))
+    }
+    for state: AudioState in [.capturing(.wake, turn: 1), .thinking(turn: 1), .acting(turn: 1),
+      .speaking(turn: 1, followUpAfter: true), .followUp(deadline: .now),
+      .confirming(UUID(), deadline: .now)] {
+      #expect(state.shouldReopenHUD(hasPendingAction: false))
+    }
+  }
+
   @Test func transitions() {
     let t = Instant.now
     let s = AudioState.speaking(turn: 1, followUpAfter: true)

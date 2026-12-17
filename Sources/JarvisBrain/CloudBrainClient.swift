@@ -42,7 +42,11 @@ public final class CloudBrainClient: Sendable {
   }
   deinit { session.invalidateAndCancel() }
 
+  private static let releaseAPI = "https://api.github.com/repos/Nick-Did-It/jarvis/releases/latest"
+  public static let releasesPageURL = URL(string: "https://github.com/Nick-Did-It/jarvis/releases/latest")!
+
   static func validate(_ raw: String) throws -> URL {
+    if raw == releaseAPI, let url = URL(string: raw) { return url }
     guard let u = URLComponents(string: raw), u.scheme == "https",
       ["api.anthropic.com", "generativelanguage.googleapis.com"].contains(u.percentEncodedHost),
       u.user == nil, u.password == nil, u.port == nil, u.fragment == nil,
@@ -53,6 +57,34 @@ public final class CloudBrainClient: Sendable {
       let url = u.url
     else { throw ErrorCode.denied }
     return url
+  }
+
+  public func checkForUpdate(currentVersion: AppVersion) async throws -> UpdateStatus {
+    struct Release: Decodable { let tag_name: String }
+    var req = URLRequest(url: try Self.validate(Self.releaseAPI), timeoutInterval: 10)
+    req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+    req.setValue("Jarvis/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+    try Task.checkCancellation()
+    let (bytes, response) = try await session.bytes(for: req)
+    defer { bytes.task.cancel() }
+    guard let http = response as? HTTPURLResponse, http.url == req.url else {
+      throw CloudError.unavailable
+    }
+    if http.statusCode == 404 { return .noRelease }
+    guard http.statusCode == 200 else { throw CloudError.http(http.statusCode) }
+    let limit = 64 * 1024
+    guard response.expectedContentLength <= limit else { throw CloudError.unavailable }
+    var data = Data()
+    for try await byte in bytes {
+      try Task.checkCancellation()
+      guard data.count < limit else { throw CloudError.unavailable }
+      data.append(byte)
+    }
+    try Task.checkCancellation()
+    guard let release = try? JSONDecoder().decode(Release.self, from: data),
+      let latest = AppVersion(release.tag_name)
+    else { throw CloudError.unavailable }
+    return latest > currentVersion ? .available(latest) : .upToDate
   }
 
   private func request(
@@ -248,9 +280,10 @@ public final class CloudBrainClient: Sendable {
           ],
         ])
       }
-      parts.append(["type": "text", "text": prompt])
+      parts.append(["type": "text", "text": RoutingPrompt.stepInput(prompt)])
       body = [
         "model": "claude-haiku-5-5", "max_tokens": maxOutput,
+        "system": RoutingPrompt.stepInstructions,
         "messages": [["role": "user", "content": parts]],
         "output_config": ["format": ["type": "json_schema", "schema": RoutingPrompt.stepSchema]],
       ]
@@ -263,10 +296,14 @@ public final class CloudBrainClient: Sendable {
       if let imageBase64 {
         parts.append(["inlineData": ["mimeType": "image/jpeg", "data": imageBase64]])
       }
-      parts.append(["text": prompt])
+      parts.append(["text": RoutingPrompt.stepInput(prompt)])
       body = [
+        "systemInstruction": ["parts": [["text": RoutingPrompt.stepInstructions]]],
         "contents": [["role": "user", "parts": parts]],
-        "generationConfig": ["responseMimeType": "application/json", "maxOutputTokens": maxOutput],
+        "generationConfig": [
+          "responseMimeType": "application/json", "maxOutputTokens": maxOutput,
+          "responseJsonSchema": RoutingPrompt.stepSchema,
+        ],
       ]
     default: throw ErrorCode.denied
     }
