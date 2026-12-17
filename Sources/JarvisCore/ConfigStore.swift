@@ -54,11 +54,15 @@ public struct Config: Codable, Equatable, Sendable {
   public var voiceID = "", micUID = "", driveEnabled = false, mode: ComputerUseMode?,
     singleApp = true, timeout = 12, voiceProcessing = true, muteWhenOtherAppUsesMic = true
   public var hotkeys = HotkeyPolicy.defaults, t3Path = NSHomeDirectory() + "/.local/bin/t3"
+  public var harnessKind = HarnessKind.t3
+  public var harnessPath = ""
+  public var customHarness: CustomHarnessConfig?
   public var tools: [LocalTool] = []
   public var projects: [Project] = []
   public var customFolders: [String: String] = [:]
   public var lockFiles: [String] = []
   enum CodingKeys: String, CodingKey {
+    case harnessKind, harnessPath, customHarness
     case localFirstRouting, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
     case brainChoice, dailyBudgetUSD, voiceEngine, geminiVoice, voiceID, micUID, driveEnabled, mode,
       singleApp, timeout,
@@ -94,6 +98,9 @@ public struct Config: Codable, Equatable, Sendable {
       ?? def.muteWhenOtherAppUsesMic
     hotkeys = try c.decodeIfPresent([Hotkey].self, forKey: .hotkeys) ?? def.hotkeys
     t3Path = try c.decodeIfPresent(String.self, forKey: .t3Path) ?? def.t3Path
+    harnessKind = try c.decodeIfPresent(HarnessKind.self, forKey: .harnessKind) ?? .t3
+    harnessPath = try c.decodeIfPresent(String.self, forKey: .harnessPath) ?? ""
+    customHarness = try? c.decodeIfPresent(CustomHarnessConfig.self, forKey: .customHarness)
     let configured = (try? c.decodeIfPresent([LocalTool].self, forKey: .tools)) ?? []
     // Ambiguous names could select a different executable or cloud permission.
     tools = Set(configured.map(\.name)).count == configured.count ? configured : []

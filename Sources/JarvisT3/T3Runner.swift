@@ -4,12 +4,13 @@ import JarvisCore
 public struct LocalLauncher: ProcessLauncher {
   public init() {}
   public func run(
-    executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration
+    executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil
   ) async throws -> ProcessResult {
     let p = Process()
     let out = Pipe()
     let err = Pipe()
     let input = Pipe()
+    p.currentDirectoryURL = cwd
     p.executableURL = executable
     p.arguments = args
     p.environment = env
@@ -42,7 +43,10 @@ public struct LocalLauncher: ProcessLauncher {
 }
 public enum ProjectRegistry {
   public static func checked(_ p: Project, home: String = NSHomeDirectory()) throws -> Project {
-    guard let real = realpath(p.path, nil) else { throw ErrorCode.t3ProjectUnknown }
+    var directory: ObjCBool = false
+    guard !p.path.utf8.contains(0),
+      FileManager.default.fileExists(atPath: p.path, isDirectory: &directory), directory.boolValue,
+      let real = realpath(p.path, nil) else { throw ErrorCode.t3ProjectUnknown }
     defer { free(real) }
     let path = String(cString: real)
     guard path.hasPrefix(URL(filePath: home).resolvingSymlinksInPath().path + "/") else {
@@ -73,7 +77,7 @@ enum T3CommandBuilder {
     case .t3Send(let p):
       let t = p.thread
       guard context.threads.contains(t), !t.settled, t.parentThreadId == nil, !t.threadId.isEmpty,
-        !t.threadId.hasPrefix("-")
+        !t.threadId.hasPrefix("-"), !t.threadId.utf8.contains(0)
       else { throw ErrorCode.denied }
       try provider(t.providerInstanceId)
       args = ["thread", "send", "--json", t.threadId, "-"]
@@ -85,20 +89,22 @@ enum T3CommandBuilder {
     return (args, Data(body.utf8))
   }
 }
-public actor T3Runner {
-  let launcher: any ProcessLauncher, path: URL
+public actor T3Runner: AgentHarness {
+  let launcher: any ProcessLauncher, path: String
+  private let strictLocalOnly: Bool
   public init(
     path: String = NSHomeDirectory() + "/.local/bin/t3",
-    launcher: any ProcessLauncher = LocalLauncher()
+    launcher: any ProcessLauncher = LocalLauncher(), strictLocalOnly: Bool = false
   ) {
     self.launcher = launcher
-    self.path = URL(filePath: path)
+    self.path = path
+    self.strictLocalOnly = strictLocalOnly
   }
   func run(_ args: [String], _ input: Data? = nil, seconds: Int) async throws -> Data {
     let result = try await launcher.run(
-      executable: path, args: args, stdin: input,
+      executable: try CustomHarnessConfig.checkedExecutable(path, args: args), args: args, stdin: input,
       env: ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"],
-      timeout: .seconds(seconds))
+      timeout: .seconds(seconds), cwd: nil)
     let err = String(decoding: result.stderr, as: UTF8.self)
     if result.code != 0 || err.contains("No T3 Code project matches") {
       if ["connect", "server", "ECONN"].contains(where: err.contains) {
@@ -108,30 +114,25 @@ public actor T3Runner {
     }
     return result.stdout
   }
-  func list(_ project: Project) async throws -> [ThreadSummary] {
+  public func list(_ project: Project) async throws -> [ThreadSummary] {
     try Status.decode(
       await run(["thread", "list", "--json", "--project", project.path], seconds: 20))
   }
   public func question(_ thread: ThreadSummary) async throws -> [String] {
-    guard !thread.threadId.hasPrefix("-") else { throw ErrorCode.invalid }
+    guard !thread.threadId.hasPrefix("-"), !thread.threadId.utf8.contains(0) else { throw ErrorCode.invalid }
     return try Status.question(
       await run(["thread", "show", "--messages", "1", "--json", thread.threadId], seconds: 5))
   }
-  private var used = [UUID: Instant]()
+  private var gate = DispatchGate()
   @discardableResult public func dispatch(
     _ action: PendingAction, input: ConfirmInput, context: BrainContext, kill: KillSwitch
-  ) async throws -> String? {
+  ) async throws -> DispatchReceipt {
     let (args, data) = try T3CommandBuilder.build(action.kind, context: context)
-    used = used.filter { $0.value > .now }
-    guard resolve(action, input, reprompted: true) == .confirmed, !kill.isEngaged,
-      used[action.id] == nil
-    else { throw ErrorCode.denied }
-    try Task.checkCancellation()
-    used[action.id] = action.createdAt.advanced(by: action.timeout)
+    try gate.consume(action, input, kill, strictLocalOnly)
     let receipt = try await run(args, data, seconds: 15)
-    if case .t3Send(let plan) = action.kind { return plan.thread.threadId }
-    // An unreadable receipt must never retry a successful write or guess the newest thread.
+    if case .t3Send(let plan) = action.kind { return .init(threadId: plan.thread.threadId) }
+    // Never retry a successful write or guess the newest thread.
     struct Receipt: Decodable { let threadId: String }
-    return try? JSONDecoder().decode(Receipt.self, from: receipt).threadId
+    return .init(threadId: try? JSONDecoder().decode(Receipt.self, from: receipt).threadId)
   }
 }

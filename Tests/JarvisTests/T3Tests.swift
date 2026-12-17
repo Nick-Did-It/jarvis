@@ -168,7 +168,7 @@ extension T3StatusTests {
 }
 
 private actor DelayedList: ProcessLauncher {
-  func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration)
+  func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil)
     async throws -> ProcessResult {
     if args.last == demo.path {
       try await Task.sleep(for: .milliseconds(150))
@@ -192,7 +192,7 @@ extension T3RunnerTests {
   @Test func followUpUsesConfirmedReceipt() async throws {
     struct ReceiptLauncher: ProcessLauncher {
       func run(executable: URL, args: [String], stdin: Data?, env: [String: String],
-        timeout: Duration) async throws -> ProcessResult {
+        timeout: Duration, cwd: URL? = nil) async throws -> ProcessResult {
         if args.prefix(2) == ["thread", "start"] {
           return .init(0, Data(#"{"threadId":"id-1"}"#.utf8))
         }
@@ -206,7 +206,7 @@ extension T3RunnerTests {
     #expect(action.confirmationText.contains(message))
     #expect(!action.readback.contains("last word"))
     let id = try #require(try await runner.dispatch(action, input: .transcript("confirm"),
-      context: .init([demo]), kill: KillSwitch()))
+      context: .init([demo]), kill: KillSwitch()).threadId)
     let started = try #require(await cache.startedThread(id, in: demo))
     #expect(started.threadId == "id-1")
     #expect(await cache.project(for: started) == demo)

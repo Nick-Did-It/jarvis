@@ -129,6 +129,7 @@ extension Orchestrator {
           let override = !m.config.strictLocalOnly && BrainRouter.explicitLocalPrompt(text) != nil
             && choice != .ollamaQwen
           ctx.projects = checkedProjects
+          ctx.harnessKind = m.config.harnessKind
           ctx.apps = await index.value.names
           ctx.tools = m.config.effectiveTools
           ctx.threadLines = Status.promptLines(ctx.threads)
@@ -195,7 +196,7 @@ extension Orchestrator {
           case .command(.openApp): explanation = "I couldn't find that app in Applications."
           case .command(.openFolder): explanation = "I couldn't open that folder."
           case .command(.t3Read), .command(.readWaitingQuestion):
-            explanation = "I couldn't read the latest assistant message in T3."
+            explanation = "I couldn't read the agent's latest reply."
           default: explanation = "I couldn't understand that request. Try saying it another way."
           }
         case ErrorCode.overflow:
@@ -366,7 +367,7 @@ extension Orchestrator {
         localOnly: true)
     } catch ErrorCode.invalid {
       try Task.checkCancellation()
-      say("I couldn't read the latest assistant message in T3.")
+      say("I couldn't read the agent's latest reply.")
     }
   }
 }

@@ -1,6 +1,6 @@
 import Foundation
 
-// Only coordinator dialogue belongs here. T3 message bodies and Computer Use
+// Only coordinator dialogue belongs here. Coding agent message bodies and Computer Use
 // output have a separate, local-only speech buffer.
 public struct Conversation: Sendable {
   public struct Exchange: Sendable, Equatable {
@@ -40,7 +40,12 @@ public struct Conversation: Sendable {
   {
     let target: ThreadSummary?
     switch TextCleaner.normalize(reference) {
-    case "it", "that", "that thread", "that one", "this thread", "this one":
+    case "latest reply" where read:
+      let available = threads.filter { !$0.settled && $0.parentThreadId == nil }
+      return available.first {
+        $0.threadId == activeThread?.threadId && $0.projectId == activeThread?.projectId
+      } ?? available.max { $0.updatedAt < $1.updatedAt }
+    case "it", "that", "that session", "this session", "that thread", "that one", "this thread", "this one":
       target = activeThread ?? (lastThreads.count == 1 ? lastThreads.first : nil)
     case "first", "first one", "the first one", "1": target = listed(0, fallback: threads)
     case "second", "second one", "the second one", "2": target = listed(1, fallback: threads)
@@ -51,7 +56,7 @@ public struct Conversation: Sendable {
     }
     guard let target else { return nil }
     return threads.first {
-      $0.threadId == target.threadId && !$0.settled && $0.parentThreadId == nil
+      $0.threadId == target.threadId && $0.projectId == target.projectId && !$0.settled && $0.parentThreadId == nil
     }
   }
 

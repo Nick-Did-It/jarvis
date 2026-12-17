@@ -268,7 +268,7 @@ struct SettingsView: View {
           ForEach(BrainChoice.allCases, id: \.self) { choice in Text(choice.label).tag(choice) }
         }.disabled(m.config.strictLocalOnly)
         Text(
-          "Cloud brains receive conversation text and T3 titles, status and age. Mic audio stays local. Screenshots require a separate Cloud Vision opt-in."
+          "Cloud brains receive conversation text and coding session titles, status and age. Mic audio stays local. Screenshots require a separate Cloud Vision opt-in."
         )
         .font(.caption).fixedSize(horizontal: false, vertical: true)
         keyCard(.claudeHaiku, draft: $m.anthropicKeyDraft)
@@ -362,7 +362,32 @@ struct SettingsView: View {
           permission(.accessibility, "System & App Protection Override")
         }
       }
-      Section("T3 projects") {
+      Section("Coding agents") {
+        Picker("Harness", selection: Binding(
+          get: { m.config.harnessKind },
+          set: { kind in
+            if kind != m.config.harnessKind {
+              m.config.harnessPath = ""
+              m.config.harnessKind = kind
+            }
+          })) {
+          ForEach(HarnessKind.allCases, id: \.self) { kind in
+            Text(kind.label).tag(kind)
+          }
+        }
+        switch m.config.harnessKind {
+        case .t3:
+          TextField("CLI path", text: $m.config.t3Path)
+        case .custom:
+          LabeledContent("CLI path", value: m.config.customHarness?.executable ?? "Not configured")
+          Text("See Custom JSON Harness in README.md to connect Hermes, Cursor, OpenCode or another CLI.")
+            .font(.caption).fixedSize(horizontal: false, vertical: true)
+        default:
+          TextField("CLI path", text: $m.config.harnessPath, prompt: Text("Automatic"))
+          Text("Leave blank to find the CLI automatically. Switching harnesses clears this override.")
+            .font(.caption).fixedSize(horizontal: false, vertical: true)
+        }
+        Text("Projects").font(.headline)
         ForEach(m.config.projects.indices, id: \.self) { i in
           HStack {
             TextField("Alias", text: $m.config.projects[i].name)

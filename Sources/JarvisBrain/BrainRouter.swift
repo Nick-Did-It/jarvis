@@ -175,7 +175,8 @@ public actor BrainRouter {
       "compare", "debug", "architecture", "write", "draft", "explain in detail",
       "step by step", "analyze", "and then", "screen", "click", "drive", "type", "navigate",
       "thread", "threads", "reply", "tell it", "tell that", "tell them", "send", "dictate",
-      "spin up", "catch up", "t3", "t 3", "t three",
+      "spin up", "catch up", "start a task", "ask claude code", "ask codex", "ask antigravity",
+      "tell hermes", "t3", "t 3", "t three",
     ]
     if complex.contains(where: { padded.contains(" " + $0 + " ") }) { return false }
     if lastToolName != nil {
@@ -367,12 +368,14 @@ public actor BrainRouter {
       }
       let spoken = TextCleaner.normalize(text)
       let implicit = [
-        "tell it ", "tell that one ", "reply to that thread ", "reply to it ",
+        "tell it ", "tell that one ", "reply to that session ", "reply to that thread ", "reply to it ",
         "reply to that one ", "run catch up on that thread",
       ].contains(where: spoken.hasPrefix)
       let ref = implicit ? "that thread" : (d.threadRef ?? "")
       guard let t = context.references.resolve(ref, in: context.threads),
-        allowedProviders.contains(t.providerInstanceId)
+        context.harnessKind == .t3
+          ? allowedProviders.contains(t.providerInstanceId)
+          : t.providerInstanceId == context.harnessKind.rawValue
       else {
         let names = ThreadMatcher.ranked(d.threadRef ?? "", context.threads).prefix(2).map {
           $0.0.title

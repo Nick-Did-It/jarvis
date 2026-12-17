@@ -98,6 +98,23 @@ public struct ThreadSummary: Decodable, Equatable, Sendable {
   public let pendingBackgroundTaskCount: Int  // custom init(from:): count of `pendingBackgroundTasks`
   public let parentThreadId: String?
   public let updatedAt: Date
+
+  public init(id: String, project: Project, title: String, harness: HarnessKind,
+    source: ThreadSummary? = nil, now: Date = Date()) {
+    threadId = id
+    projectId = project.name
+    self.title = title
+    providerInstanceId = harness.rawValue
+    model = source?.model ?? ""
+    let state = source?.status ?? ""
+    status = state.isEmpty ? "completed" : state
+    updatedAt = source?.updatedAt == .distantPast ? now : source?.updatedAt ?? now
+    waitingForInput = source?.waitingForInput ?? false
+    settled = source?.settled ?? false
+    blockedOnThreadWait = source?.blockedOnThreadWait ?? false
+    pendingBackgroundTaskCount = source?.pendingBackgroundTaskCount ?? 0
+    parentThreadId = source?.parentThreadId
+  }
 }
 
 public enum Preset: String, CaseIterable, Sendable {
@@ -152,6 +169,7 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
   }
   public let id: UUID
   public let kind: Kind  // .t3Start(T3StartPlan), .t3Send(T3SendPlan), .ui(UIAction, RiskReason)
+  public let harnessKind: HarnessKind
   public let readback: String
   public let createdAt: ContinuousClock.Instant
   public let timeout: Duration  // default 12 s, config 8–20 s

@@ -36,12 +36,20 @@ func fixture(_ name: String) throws -> Data {
   try Data(contentsOf: Bundle.module.resourceURL!.appending(path: "Fixtures/" + name))
 }
 actor FakeLauncher: ProcessLauncher {
+  struct Call: Sendable {
+    let executable: URL, args: [String], stdin: Data?, cwd: URL?
+  }
+  private(set) var calls = [Call]()
+  private var results: [ProcessResult]
+  init(_ results: [ProcessResult] = []) { self.results = results }
   var count = 0, terminated = [Int](), env = [String: String]()
-  func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration)
+  func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil)
     async throws -> ProcessResult
   {
     count += 1
     self.env = env
+    calls.append(.init(executable: executable, args: args, stdin: stdin, cwd: cwd))
+    if !results.isEmpty { return results.removeFirst() }
     if args == ["unknown"] { return .init(1, Data(), Data("No T3 Code project matches".utf8)) }
     if args == ["timeout"] {
       terminated.append(count)

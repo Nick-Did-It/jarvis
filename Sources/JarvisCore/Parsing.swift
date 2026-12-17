@@ -8,7 +8,7 @@ public enum TextCleaner {
   public static func clean(_ s: String) -> String {
     var x = s
     for (pattern, replacement) in [
-      (#"\x60{3}[\s\S]*?(?:\x60{3}|$)"#, " code in T3 "), (#"\bhttps?://[^\s)]+"#, "link"),
+      (#"\x60{3}[\s\S]*?(?:\x60{3}|$)"#, " code omitted "), (#"\bhttps?://[^\s)]+"#, "link"),
       (#"[*_#\x60~>\[\]()]"#, " "),
     ] {
       x = x.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
@@ -127,7 +127,10 @@ public func parseTier0(
   case "next tab": return .command(.tab(.next))
   case "previous tab": return .command(.tab(.previous))
   case "close tab", "close window", "close this window": return .command(.tab(.close))
-  case "t3 status", "t 3 status", "t three status": return .command(.t3Status(.all))
+  case "t3 status", "t 3 status", "t three status", "agent status", "coding agent status",
+    "harness status": return .command(.t3Status(.all))
+  case "read the latest reply", "read the reply", "what did the agent say":
+    return .command(.t3Read("latest reply"))
   case "whats working", "whats running", "what is working", "which ones are working",
     "what are the ones working", "whats the two that are working", "what are the two working",
     "whats the most recent one thats working", "which threads are working":
@@ -198,7 +201,7 @@ public struct SentenceChunker {
           fenced = false
         } else {
           pending.removeLast(3)
-          pending += " code in T3 "
+          pending += " code omitted "
           chunks += finish()
           fenced = true
         }

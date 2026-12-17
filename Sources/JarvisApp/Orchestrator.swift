@@ -46,8 +46,8 @@ import JarvisT3
     await SystemResourceProbe.snapshot(lockFiles: locks)
   }
   var conversation = Conversation()
-  var runner: T3Runner, cache: T3StatusCache
-  private var cachedProjects: [Project], cachedPath: String
+  var runner: MultiHarnessRunner, cache: T3StatusCache
+  private var harnessConfig: Config
   var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget()
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
@@ -68,9 +68,8 @@ import JarvisT3
   init(_ model: AppModel) {
     m = model
     windows = Windows(model)
-    cachedPath = model.config.t3Path
-    cachedProjects = model.config.projects
-    runner = T3Runner(path: cachedPath)
+    harnessConfig = model.config
+    runner = MultiHarnessRunner(config: model.config)
     cache = T3StatusCache(runner)
   }
   func start() {
@@ -223,22 +222,17 @@ import JarvisT3
     let restart =
       (audio.voiceProcessing != m.config.voiceProcessing || audio.micUID != m.config.micUID)
       && audio.engine.isRunning
-    event(.doubleEscape, preserveCache: true)
+    let keepCache = harnessConfig.harnessKind == .t3 && m.config.harnessKind == .t3
+      && harnessConfig.projects == m.config.projects && harnessConfig.t3Path == m.config.t3Path
+      && harnessConfig.strictLocalOnly == m.config.strictLocalOnly
+    event(.doubleEscape, preserveCache: keepCache)
     if restart { audio.stop() }
     configure()
     studio.update()
     configureControl?()
     if restart, case .listening = m.state { startEngine() }
     do { try ConfigStore.save(m.config) } catch { m.warning = "Could not save settings." }
-    if cachedProjects != m.config.projects || cachedPath != m.config.t3Path {
-      let old = cache
-      cachedProjects = m.config.projects
-      cachedPath = m.config.t3Path
-      runner = T3Runner(path: cachedPath)
-      cache = T3StatusCache(runner)
-      Task { await old.clear() }
-      prefetch()
-    }
+    if !keepCache { prefetch() }
   }
   func tick() {
     let now = Instant.now
@@ -407,10 +401,18 @@ import JarvisT3
       windows.refresh()
     }
   }
-  func resetSession() {
+  func resetSession(clearCache: Bool = false) {
     sessionStart = nil
     apple.resetSession()
     conversation.clear()
+    // Drop session bodies and handles together. An old refresh can only update its old cache.
+    if clearCache || harnessConfig.harnessKind != .t3 {
+      let old = cache
+      harnessConfig = m.config
+      runner = MultiHarnessRunner(config: m.config)
+      cache = T3StatusCache(runner)
+      Task { await old.clear() }
+    }
     m.reply = ""
     lastReply = nil
     tail = []
@@ -473,10 +475,9 @@ import JarvisT3
     onConfirmed = nil
     m.pending = nil
     pendingInput = nil
-    resetSession()
+    resetSession(clearCache: !preserveCache)
     audio.clear()
     partial = ""
-    if !preserveCache { Task { [cache] in await cache.clear() } }
   }
   func shutdown() {
     kill.engage()
@@ -668,12 +669,12 @@ import JarvisT3
     if m.config.strictLocalOnly {
       switch kind {
       case .t3Start, .t3Send:
-        say("Local-only mode is on. I can read T3, but I can't send to an agent.", localOnly: true)
+        say("Local-only mode is on. I can't send to an agent.", localOnly: true)
         return
       case .ui: break
       }
     }
-    let p = PendingAction(kind, timeout: cfg.timeout)
+    let p = PendingAction(kind, timeout: cfg.timeout, harnessKind: m.config.harnessKind)
     stopSpeech()
     cancelRecognition()
     cfg.readbackEnd = nil
@@ -703,7 +704,7 @@ import JarvisT3
       cb(allowed)
       return
     }
-    guard allowed, !m.config.strictLocalOnly else {
+    guard allowed, !m.config.strictLocalOnly, p.harnessKind == m.config.harnessKind else {
       audio.play(.cancel)
       return
     }
@@ -715,17 +716,22 @@ import JarvisT3
         var context = await cache.context()
         try Task.checkCancellation()
         context.projects = checkedProjects
-        let threadID = try await runner.dispatch(p, input: input, context: context, kill: kill)
+        let receipt = try await runner.dispatch(p, input: input, context: context, kill: kill)
         clock.record(.t3CliEnd)
         try Task.checkCancellation()
         switch p.kind {
         case .t3Send(let plan):
-          try await remember(plan.thread)
+          if m.config.harnessKind != .t3, let project = await cache.project(for: plan.thread),
+            let updated = await cache.startedThread(plan.thread.threadId, in: project) {
+            try await remember(updated)
+          } else {
+            try await remember(plan.thread)
+          }
         case .t3Start(let plan):
           conversation.activeProject = plan.project
           conversation.activeThread = nil
           conversation.lastThreads = []
-          if let threadID {
+          if let threadID = receipt.threadId {
             let thread = await cache.startedThread(threadID, in: plan.project)
             try Task.checkCancellation()
             conversation.activeThread = thread
@@ -733,9 +739,11 @@ import JarvisT3
         case .ui: break
         }
         try Task.checkCancellation()
-        say("Sent.", localOnly: true)
+        let reply = receipt.reply.map(TextCleaner.clean) ?? ""
+        say(reply.isEmpty ? "Sent." : reply.count <= 180 ? reply : "Done. Ask me to read the reply.",
+          localOnly: true)
         prefetch()
-      } catch { if !Task.isCancelled { say("I couldn't verify delivery. Check T3.") } }
+      } catch { if !Task.isCancelled { say("I couldn't verify delivery. Check \(m.config.harnessKind.label).") } }
     }
   }
 }

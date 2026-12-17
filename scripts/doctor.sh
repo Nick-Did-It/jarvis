@@ -37,9 +37,16 @@ else
   fix "Check signing access with security find-identity -v -p codesigning"
 fi
 
-if [[ -x "$HOME/.local/bin/t3" ]]; then ok "T3 CLI at ~/.local/bin/t3"
-elif command -v t3 >/dev/null; then warn "Set t3Path to the absolute path from command -v t3"
-else warn "Optional T3 CLI absent. Install the CLI from T3 Code for thread commands"; fi
+for cli in t3 claude codex agy; do
+  if [[ -x "$HOME/.local/bin/$cli" ]] ||
+    [[ "$cli" != t3 && ( -x "/opt/homebrew/bin/$cli" || -x "/usr/local/bin/$cli" ) ]]; then
+    ok "Optional coding agent installed: $cli"
+  elif type -P "$cli" >/dev/null; then
+    warn "$cli found outside default locations. Set CLI path in Settings > Coding agents"
+  else
+    warn "Optional coding agent absent: $cli"
+  fi
+done
 if command -v ollama >/dev/null; then
   ok "Ollama CLI installed"
   manifests="${OLLAMA_MODELS:-$HOME/.ollama/models}/manifests/registry.ollama.ai/library"

@@ -69,6 +69,7 @@ public struct Msg: Encodable, Sendable {
   }
 }
 public struct BrainContext: Sendable {
+  public var harnessKind = HarnessKind.t3
   public var references = Conversation()
   public var tools: [LocalTool] = []
   public var apps = [String]()

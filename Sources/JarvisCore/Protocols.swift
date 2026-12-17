@@ -60,8 +60,15 @@ public struct OllamaChatRequest: Encodable, Sendable {
 public protocol ProcessLauncher: Sendable {  // real: Foundation.Process; tests: FakeLauncher
   func run(
     executable: URL, args: [String], stdin: Data?, env: [String: String],
-    timeout: Duration
+    timeout: Duration, cwd: URL?
   ) async throws -> ProcessResult  // exit code, stdout, stderr (RAM)
+}
+
+extension ProcessLauncher {
+  public func run(executable: URL, args: [String], stdin: Data?, env: [String: String],
+    timeout: Duration) async throws -> ProcessResult {
+    try await run(executable: executable, args: args, stdin: stdin, env: env, timeout: timeout, cwd: nil)
+  }
 }
 
 public protocol InputPoster: AnyObject {  // CGEventActuator; FakeInputPoster in tests

@@ -10,7 +10,7 @@ Talk to your Mac while your hands are busy. Say **"Jarvis, open TextEdit"** or h
 | Reasoning | Apple FoundationModels by default. Optional local Ollama Qwen, Claude Haiku 5.5 or Gemini 3.5 Flash-Lite. |
 | Speech | macOS voices by default. Gemini Natural Voice is a separate opt-in. |
 | Studio audio | Multi-channel USB inputs bypass voice processing so a mic on channel 2 still works. Studio mode mutes Jarvis during recording. |
-| Coding agents | Optional T3 Code status and readbacks. You confirm each new thread or reply. |
+| **Coding agents (pluggable)** | T3 Code, Claude Code, Codex CLI and Antigravity. Connect Hermes, Cursor, OpenCode or any CLI through the Custom JSON Harness. You confirm every start and reply. |
 | Computer Use | Off by default; persists once enabled in Settings. Start with Dry-run or Guide. Press Esc twice within one second to stop active work. |
 | Privacy checks | `PrivacyLintTests` checks source code for unexpected logging, writes, network calls and permission requests. |
 
@@ -44,7 +44,7 @@ For a fork, run `JARVIS_BUNDLE_ID=org.example.jarvis make app` on every build. T
 
 ## Install and customize with your AI coding agent
 
-Open the clone in Claude Code, Codex, Cursor or Gemini CLI. Paste this prompt and replace the last line with your change.
+Open the clone in Claude Code, Codex, Cursor, Antigravity, Hermes or Gemini CLI. Paste this prompt and replace the last line with your change.
 
 ```text
 Read AGENTS.md. Run make doctor and explain any [FIX] lines.
@@ -57,32 +57,72 @@ Leave the app closed so I can grant permissions myself.
 My change: also recognize "Atlas" and "Hey Atlas" as wake phrases.
 ```
 
-You can also ask for an app nickname, a different shortcut or a CLI bridge. T3 is the included bridge. For simple read-only queries, configure a local tool. A bridge that can write needs code and tests. You handle macOS permission prompts and enter optional keys directly in Settings.
+You can also ask for an app nickname, a different shortcut or a CLI bridge. Use a [coding agent](#coding-agents) for tasks and a local tool for simple read-only queries. You handle macOS permission prompts and enter optional keys directly in Settings.
 
 ## Connect only what you need
 
 - **Better local macOS voice (recommended)**. Default compact macOS voices sound robotic. For a natural, instant, free local voice (and cleaner confirmations and fallback speech), download **Lee (Premium)** or **Zoe (Premium)** on macOS 26+: open **System Settings → Accessibility → Read & Speak** (Voice), click the **ⓘ** button next to the voice styles, search **Premium** (or **Lee** / **Zoe**), and download it. Then restart Jarvis and pick it under **Settings → Speech**.
-- **T3 Code**. Start T3 Code and install its CLI at `~/.local/bin/t3`, or set `t3Path` to its absolute path. Under Settings → T3 projects, add an alias and the absolute path of a project already registered in T3 under your home directory. Say "Jarvis, what's waiting on me?" A fresh installation has no projects.
+- **Coding agents**. Choose one under Settings → Coding agents and add a project alias and path. See [setup and follow-ups](#coding-agents).
 - **Ollama**. Install Ollama, run `ollama pull qwen3.5:9b` and start the local service on `127.0.0.1:11434`. Say "ask Qwen" followed by your question. Jarvis checks memory, loaded models, job locks and running creative apps before loading Qwen.
-- **Cloud replies**. In Settings → Brain, save a provider key and select a model. Test checks the model list. The selected provider receives the request text, recent dialogue and T3 title summaries. Enabling Gemini Natural Voice also sends reply text to Google, even with a local brain. The estimated $1 daily cap covers replies, speech and vision and survives a restart and resets at local midnight. Check provider billing for actual charges.
+- **Cloud replies**. In Settings → Brain, save a provider key and select a model. Test checks the model list. The selected provider receives the request text, recent dialogue and coding session titles and status. Enabling Gemini Natural Voice also sends reply text to Google, even with a local brain. The estimated $1 daily cap covers replies, speech and vision and survives a restart and resets at local midnight. Check provider billing for actual charges.
 - **Computer Use**. Off by default; once enabled in Settings it persists across restarts until you turn it off. Dry-run and Guide use Screen Recording. Background and Drive also need Accessibility and a working input monitor. Drive requires a separate toggle and posts real mouse and keyboard events. Test in a scratch document first. “Open Chrome” launches the app directly. “Open Launchpad and click Atlas” asks Computer Use to plan steps. Drive can switch apps and click visible controls, with confirmation for risky steps.
 - **Cloud Vision** is off by default. Select Claude or Gemini, enable Computer Use, grant Screen Recording and Accessibility, then turn on **Allow cloud vision**. Each visual step sends a JPEG of the controlled app, control labels and your goal to that provider. Jarvis blacks out detected password fields. Other visible text, images and account details may be included. Close sensitive windows first. With Cloud Vision off, screenshot planning requires you to select Qwen or explicitly ask for it. Jarvis can still use Apple for text-only Accessibility steps.
 
 ### Choose how Jarvis routes a turn
 
-Both switches in Settings → Brain start off. **Local-only mode** uses Apple on-device and the Mac voice. It disables provider key tests, cloud tool summaries, Cloud Vision and Qwen, even if you ask for Qwen by name. You can still read T3 status and messages. Turn local-only off to send work to an agent. Your previous brain and voice choices stay saved.
+Both switches in Settings → Brain start off. **Local-only mode** uses Apple on-device and the Mac voice. It disables provider key tests, cloud tool summaries, Cloud Vision and Qwen, even if you ask for Qwen by name. You can still read agent status and replies. Turn local-only off to send work to an agent. Your previous brain and voice choices stay saved.
 
-With Claude or Gemini selected, **Local-first routing** tries Apple for simple requests of up to 14 words. If Apple is unavailable, fails or sounds unsure, Jarvis tries the selected provider. Longer questions, complex tasks, tool follow-ups and T3 dictation can go directly to that provider. Use local-only if the question must stay on your Mac.
+With Claude or Gemini selected, **Local-first routing** tries Apple for simple requests of up to 14 words. If Apple is unavailable, fails or sounds unsure, Jarvis tries the selected provider. Longer questions, complex tasks, tool follow-ups and agent dictation can go directly to that provider. Use local-only if the question must stay on your Mac.
 
-The HUD shows **Local**, **Qwen** or **Cloud** beside today's estimated spend. The label identifies the route used for the turn. Gemini speech is a separate setting and can add cost even when a command runs locally. Say “Jarvis, what's my spend?” to hear the counts and estimate in the Mac voice. Qwen counts as local. A turn counts once, regardless of how many speech chunks or vision steps it uses. The estimate covers Jarvis API calls and excludes work billed separately by T3 agents.
+The HUD shows **Local**, **Qwen** or **Cloud** beside today's estimated spend. The label identifies the route used for the turn. Gemini speech is a separate setting and can add cost even when a command runs locally. Say “Jarvis, what's my spend?” to hear the counts and estimate in the Mac voice. Qwen counts as local. A turn counts once, regardless of how many speech chunks or vision steps it uses. The estimate covers Jarvis API calls and excludes work billed separately by coding agents.
 
-### Follow up in T3
+## Coding agents
 
-Ask “What's working?” and then “Read the second one.” Jarvis uses the order you heard. Say “Tell it to run the tests” to reply to the thread you just read. Jarvis keeps these references in memory until End, New chat or five minutes of inactivity.
+Install and sign in to your chosen CLI first. Run `make doctor` to check which CLIs Jarvis can find. In **Settings → Coding agents**, pick a harness and add a unique project alias such as Demo and the absolute path of an existing directory under your home folder. Jarvis checks the resolved path. A fresh installation has no projects.
 
-Try “Spin up a new T3 thread in Demo with Codex to check the build.” Gemini selects Neon, Codex selects Astra and Claude selects Opus. You can also name Sonnet or Hydrogen. The default is Neon. If you omit the project, Jarvis uses the active project or the only configured project. Otherwise it asks which project to use.
+| Harness | Setup and session behavior |
+|---|---|
+| T3 Code | The default for existing settings. Start T3 Code and register the project there. Jarvis uses `t3Path`, initially `~/.local/bin/t3`, and lists T3 threads. |
+| Claude Code | Runs `claude` in the project and resumes by session ID. |
+| Codex CLI | Runs `codex exec` in the project. Without a session ID, Jarvis can only resume the latest session there with `--last`. A newer session opened outside Jarvis can change that target. |
+| Antigravity | Runs `agy` in the project and resumes by conversation ID. |
+| Custom JSON CLI | Connect an executable adapter using the [four operations below](#custom-json-harness). |
 
-Check the target and full message on the HUD. Jarvis reads the preset for a new thread and shortens long messages for speech. Say “confirm” or click Confirm to dispatch once. Cancel or let the request expire to send nothing.
+For `claude`, `codex` and `agy`, Jarvis checks `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` in order. Enter an absolute **CLI path** to override discovery. Changing the picker clears this override. These three adapters show only sessions started in this chat. Jarvis keeps their latest replies and handles in memory until End, New chat, a settings change or five idle minutes. A plain-text Claude or Antigravity reply can be read aloud, but resuming requires an ID. Each CLI may keep its own history, use remote services or bill your account.
+
+Say “Start a task in Demo to check the build.” If you omit the project, Jarvis uses the active project or the only configured project. Otherwise it asks which one. Naming an agent by voice leaves the picker unchanged. T3 also accepts “Spin up a new T3 thread in Demo with Codex to check the build.” T3 maps Codex to Astra, Claude to Opus and Gemini to Neon, the default. You can also name Sonnet or Hydrogen.
+
+Check the target and full message on the HUD. Say “confirm” or click Confirm to dispatch once. Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
+
+Ask “Agent status” or “What's working?” and then “Read the second one.” Jarvis uses the order you heard. Say “Read the latest reply” or “What did the agent say?” for the active session or the most recent one. “Reply to that session, run the tests” asks for a new confirmation. Agent replies use the Mac voice.
+
+### Custom JSON Harness
+
+For Hermes, Cursor, OpenCode or another CLI, write a small executable that translates the following JSON into that CLI's calls. Quit Jarvis and merge these fields into `~/Library/Application Support/Jarvis/config.json`. Replace the example path with the adapter's absolute path. Keep your existing `projects` and other settings.
+
+```json
+{
+  "harnessKind": "custom",
+  "customHarness": { "executable": "/opt/local/bin/agent-bridge", "args": [] }
+}
+```
+
+Jarvis starts the executable directly with fixed `args` in the project directory. Read one UTF-8 JSON object from stdin through EOF. Unused fields are empty strings. A start request looks like this.
+
+```json
+{"op":"start","project":"Demo","path":"/absolute/path/to/Demo","preset":"astra","threadId":"","message":"Check the build"}
+```
+
+Write one JSON object to stdout and exit zero on success. Send diagnostics to stderr and exit nonzero on failure. Use stable IDs unique within each project and include new sessions in subsequent lists.
+
+| Operation | Input beyond project and path | Example stdout |
+|---|---|---|
+| `list` | None | `{"threads":[{"threadId":"a1","title":"Build","status":"completed","updatedAt":"2026-01-01T12:00:00Z"}]}` |
+| `read` | `threadId` | `{"text":"Tests passed."}` or `{"messages":[{"role":"assistant","text":"Tests passed."}]}` |
+| `start` | `message`, `preset` hint | `{"threadId":"a1","title":"Build","reply":"Started."}` |
+| `reply` | `threadId`, `message` | `{"threadId":"a1","reply":"Done."}` |
+
+Use `running` for work in progress or `waitingForInput: true` for a question. Keep titles free of sensitive text. Jarvis can call `list` in the background and `read` without confirmation, including in local-only mode. Both must be read-only. Only install trusted adapters. They run with your account's permissions. Pass messages as data and preserve the CLI's permission checks.
 
 ### Folder aliases and job locks
 
@@ -95,7 +135,7 @@ Quit Jarvis before editing `~/Library/Application Support/Jarvis/config.json`. M
 }
 ```
 
-Folders must exist under your home directory, including after resolving symlinks. Use a home-relative path, a path starting with `~/`, or an absolute path. Downloads, Documents, Desktop and Repos are reserved. A job can write its live process ID as `{"pid":1234}` and empty or remove the file on exit. A held lock blocks heavy Ollama loads and pauses background T3 refreshes. Both settings default to empty.
+Folders must exist under your home directory, including after resolving symlinks. Use a home-relative path, a path starting with `~/`, or an absolute path. Downloads, Documents, Desktop and Repos are reserved. A job can write its live process ID as `{"pid":1234}` and empty or remove the file on exit. A held lock blocks heavy Ollama loads and pauses background agent refreshes. Both settings default to empty.
 
 ### Local tools
 

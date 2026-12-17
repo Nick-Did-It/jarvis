@@ -32,6 +32,9 @@ public enum Status {
     guard let msg = list?.last(where: { $0["role"] as? String == "assistant" }),
       let body = (msg["text"] ?? msg["content"]) as? String
     else { throw ErrorCode.invalid }
+    return try chunks(body)
+  }
+  static func chunks(_ body: String) throws -> [String] {
     var chunker = SentenceChunker()
     let parts = chunker.delta(TextCleaner.clean(body)) + chunker.finish()
     guard !parts.isEmpty else { throw ErrorCode.invalid }
@@ -103,8 +106,8 @@ public actor T3StatusCache {
   private var lastError: ErrorCode?
   private var completedRefresh = false
   private struct Entry { let project: Project, threads: [ThreadSummary], date: Date }
-  private let runner: T3Runner
-  public init(_ runner: T3Runner) { self.runner = runner }
+  private let runner: any AgentHarness
+  public init(_ runner: any AgentHarness) { self.runner = runner }
   public func clear() {
     flight?.cancel()
     flight = nil
@@ -122,7 +125,7 @@ public actor T3StatusCache {
   }
   public func project(for thread: ThreadSummary) -> Project? {
     entries.values.first { entry in
-      entry.threads.contains { $0.threadId == thread.threadId }
+      entry.threads.contains { $0.threadId == thread.threadId && $0.projectId == thread.projectId }
     }?.project
   }
   public func context() -> BrainContext {

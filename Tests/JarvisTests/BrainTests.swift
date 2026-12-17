@@ -521,7 +521,7 @@ struct CloudBrainTests {
 }
 
 private struct ReadLauncher: ProcessLauncher {
-  func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration)
+  func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil)
     async throws -> ProcessResult
   {
     #expect(args == ["thread", "show", "--messages", "1", "--json", "id-2"])
@@ -882,6 +882,30 @@ struct LocalRoutingTests {
     for phrase in ["how much have we spent today", "whats my spend", "Jarvis usage",
       "how much did we spend", "token usage", "Jarvis, what's my spend?"] {
       #expect(parseTier0(phrase) == .command(.usageSummary))
+    }
+  }
+}
+
+extension BrainRouterTests {
+  @Test func codingAgentVoice() async throws {
+    for phrase in ["agent status", "coding agent status", "harness status", "T3 status"] {
+      #expect(parseTier0(phrase) == .command(.t3Status(.all)))
+    }
+    for phrase in ["read the latest reply", "what did the agent say", "read the reply"] {
+      #expect(parseTier0(phrase) == .command(.t3Read("latest reply")))
+    }
+    for kind in [HarnessKind.custom, .claudeCode, .codex, .antigravity] {
+      let thread = ThreadSummary(id: "session", project: demo, title: "Build", harness: kind)
+      var ctx = BrainContext([demo], [thread])
+      ctx.harnessKind = kind
+      #expect(ctx.references.resolve("latest reply", in: ctx.threads, read: true) == thread)
+      ctx.references.activeThread = thread
+      #expect(RoutingPrompt.instructions(ctx, cloud: true).contains(kind.label))
+      let apple = FakeBrain()
+      let router = BrainRouter(apple, FakeServer())
+      apple.snapshot = .init("t3Reply", nil, nil, nil, "that session", "run tests")
+      let route = try await router.route("reply to that session run tests", context: ctx)
+      #expect(route == .pending(.t3Send(.init(thread, "run tests"))))
     }
   }
 }

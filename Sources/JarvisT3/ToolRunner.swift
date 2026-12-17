@@ -36,7 +36,7 @@ public struct ToolRunner: Sendable {
             env: [
               "PATH": "/usr/bin:/bin:/opt/homebrew/bin", "HOME": NSHomeDirectory(),
               "LANG": "en_US.UTF-8",
-            ], timeout: timeout)
+            ], timeout: timeout, cwd: nil)
         } catch {
           try Task.checkCancellation()
           throw error as? ErrorCode ?? .unavailable
@@ -69,11 +69,12 @@ public struct ToolRunner: Sendable {
 // bytes, and never wait for EOF from a descendant that inherited the pipe.
 private struct ToolLauncher: ProcessLauncher {
   func run(
-    executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration
+    executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil
   ) async throws -> ProcessResult {
     let process = Process()
     let input = Pipe()
     let output = Pipe()
+    process.currentDirectoryURL = cwd
     process.executableURL = executable
     process.arguments = args
     process.environment = env

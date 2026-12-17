@@ -16,7 +16,7 @@ private actor ToolFake: ProcessLauncher {
     self.delay = delay
   }
   func run(
-    executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration
+    executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil
   ) async throws -> ProcessResult {
     started = true
     input = stdin
