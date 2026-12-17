@@ -1,0 +1,189 @@
+import Foundation
+import Testing
+
+@testable import JarvisCore
+@testable import JarvisT3
+
+let demo = Project("demo", root.resolvingSymlinksInPath().path)
+func threads() throws -> [ThreadSummary] { try Status.decode(fixture("t3-thread-list.json")) }
+struct T3StatusTests {
+  @Test func buckets() throws {
+    let list = try threads()
+    let now = try Date("2026-01-01T10:00:00Z", strategy: .iso8601)
+    #expect(
+      list.map { bucket($0, now: now) } == [
+        .working, .working, .waitingOnUser, .recentlyFinished, .other, .other, .recentlyFinished,
+        .other, .other,
+      ])
+    #expect(
+      Status.summary(list, now: now)
+        == "2 working: Paper Kites 0, Paper Kites 1. 1 waiting on you: Paper Kites 2. 2 finished in the last six hours, latest: Paper Kites 3, Paper Kites 6.")
+    let answer = try Status.question(fixture("t3-thread-show.json"))
+    #expect(answer.prefix(2) == ["Which kite?", "Red or blue?"])
+    #expect(ThreadMatcher.match("Paper Kites", list) == nil)
+    #expect(ThreadMatcher.match("Paper Kites 2", list) == list[2])
+  }
+}
+struct T3CommandBuilderTests {
+  @Test func args() throws {
+    let ctx = BrainContext([demo], try threads())
+    for (m, p, model, opt): (Preset, String, String, String) in [
+      (.opus, "claudeAgent", "claude-opus-5-5", "effort=high"),
+      (.sonnet, "claudeAgent", "claude-sonnet-5-5", "effort=medium"),
+      (.astra, "codex", "gpt-6.3-astra", "reasoningEffort=high"),
+      (.neon, "antigravity", "gemini-4-neon", "thought_level=high"),
+      (.hydrogen, "antigravity", "gemini-4-hydrogen", "thought_level=medium"),
+    ] {
+      let (args, data) = try T3CommandBuilder.build(
+        .t3Start(.init(demo, m, "  body  ")), context: ctx)
+      #expect(
+        args == [
+          "thread", "start", "--json", "--generate-title", "--provider", p, "--model", model,
+          "--option", opt, demo.path, "-",
+        ])
+      #expect(data == Data("body".utf8))
+    }
+    let send = PendingAction.Kind.t3Send(.init(ctx.threads[2], "hello"))
+    #expect(PendingAction(send).readback.contains("Reply to 'Paper Kites 2' (it's waiting on you)"))
+    let (args, data) = try T3CommandBuilder.build(send, context: ctx)
+    #expect(args == ["thread", "send", "--json", "id-2", "-"])
+    #expect(data == Data("hello".utf8))
+    for id in ["claude_api_reviews", "free"] {
+      #expect(throws: ErrorCode.denied) { try T3CommandBuilder.provider(id) }
+    }
+    #expect(throws: ErrorCode.invalid) {
+      try T3CommandBuilder.build(
+        .t3Start(.init(demo, .opus, String(repeating: "a", count: 2001))), context: ctx)
+    }
+    #expect(throws: ErrorCode.t3ProjectUnknown) {
+      try T3CommandBuilder.build(.t3Start(.init(demo, .opus, "hello")), context: .init())
+    }
+    let temp = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    try FileManager.default.createSymbolicLink(atPath: temp.path, withDestinationPath: "/etc")
+    defer { try? FileManager.default.removeItem(at: temp) }
+    #expect(throws: ErrorCode.t3ProjectUnknown) {
+      try ProjectRegistry.checked(
+        .init("bad", temp.path), home: temp.deletingLastPathComponent().path)
+    }
+  }
+}
+struct T3RunnerTests {
+  @Test func backgroundRefreshRespectsJobLocks() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data("{\"pid\":\(getpid())}".utf8).write(to: file)
+    let fake = FakeLauncher()
+    let cache = T3StatusCache(T3Runner(launcher: fake))
+    await cache.refresh([demo], lockFiles: [file.path])
+    #expect(await fake.count == 0)
+    await cache.refresh([demo], background: false, lockFiles: [file.path])
+    #expect(await fake.count == 1)
+  }
+
+  @Test func flight() async throws {
+    let fake = FakeLauncher()
+    let runner = T3Runner(launcher: fake)
+    let cache = T3StatusCache(runner)
+    async let a: Void = cache.refresh([demo], background: false)
+    async let b: Void = cache.refresh([demo], background: false)
+    _ = await (a, b)
+    #expect(await fake.count == 1)
+    #expect(await fake.env == ["HOME": NSHomeDirectory(), "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"])
+    #expect(await cache.context().threads.count == 8)
+    await #expect(throws: ErrorCode.t3ProjectUnknown) {
+      try await runner.run(["unknown"], seconds: 5)
+    }
+    await #expect(throws: ErrorCode.timeout) { try await runner.run(["timeout"], seconds: 10) }
+    #expect(await fake.terminated == [3])
+    let action = PendingAction(.t3Start(.init(demo, .neon, "hello")))
+    await #expect(throws: ErrorCode.denied) {
+      try await runner.dispatch(action, input: .timeout, context: .init([demo]), kill: KillSwitch())
+    }
+    #expect(await fake.count == 3)
+  }
+}
+
+extension T3RunnerTests {
+  @Test func confirmationIsSingleUse() async throws {
+    let launcher = FakeLauncher()
+    let runner = T3Runner(launcher: launcher)
+    let context = BrainContext([demo])
+    let kind = PendingAction.Kind.t3Start(.init(demo, .hydrogen, "hello"))
+    let pending = PendingAction(kind)
+    let kill = KillSwitch()
+    for input: ConfirmInput in [
+      .escape, .timeout, .transcript("yes maybe"), .click(isSynthetic: true),
+    ] {
+      await #expect(throws: ErrorCode.denied) {
+        try await runner.dispatch(pending, input: input, context: context, kill: kill)
+      }
+    }
+    kill.engage()
+    await #expect(throws: ErrorCode.denied) {
+      try await runner.dispatch(pending, input: .transcript("yes"), context: context, kill: kill)
+    }
+    kill.reset()
+    let expired = PendingAction(kind, now: Instant.now.advanced(by: .seconds(-20)))
+    await #expect(throws: ErrorCode.denied) {
+      try await runner.dispatch(
+        expired, input: .click(isSynthetic: false), context: context, kill: kill)
+    }
+    #expect(await launcher.count == 0)
+    try await runner.dispatch(pending, input: .transcript("send it"), context: context, kill: kill)
+    await #expect(throws: ErrorCode.denied) {
+      try await runner.dispatch(
+        pending, input: .transcript("send it"), context: context, kill: kill)
+    }
+    #expect(await launcher.count == 1)
+  }
+}
+extension T3CommandBuilderTests {
+  @Test func blockedReply() throws {
+    let body = try fixture("t3-thread-list.json")
+    for provider in ["claude_api_reviews", "unknown"] {
+      let modified = String(decoding: body, as: UTF8.self).replacingOccurrences(
+        of: "codex", with: provider)
+      let list = try Status.decode(Data(modified.utf8))
+      #expect(throws: ErrorCode.denied) {
+        try T3CommandBuilder.build(.t3Send(.init(list[0], "hello")), context: .init([], list))
+      }
+    }
+  }
+}
+
+extension T3StatusTests {
+  @Test func installedCLISchema() throws {
+    let row = try #require(Status.decode(fixture("t3-live-list.json")).first)
+    #expect(row.threadId == "test-thread")
+    #expect(row.providerInstanceId == "antigravity")
+    #expect(row.parentThreadId == nil)
+    #expect(row.pendingBackgroundTaskCount == 1)
+    #expect(!row.waitingForInput)
+    #expect(bucket(row, now: .now) == .working)
+    let base = try Date("2026-12-17T08:32:50Z", strategy: .iso8601)
+    #expect(abs(row.updatedAt.timeIntervalSince(base) - 0.262) < 0.001)
+    let show = Data(#"{"thread":{"threadId":"test-thread"},"messages":[{"role":"assistant","runId":"test-run","text":"Ready to continue?"}],"error":null}"#.utf8)
+    #expect(try Status.question(show) == ["Ready to continue?"])
+  }
+}
+
+private actor DelayedList: ProcessLauncher {
+  func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration)
+    async throws -> ProcessResult {
+    if args.last == demo.path {
+      try await Task.sleep(for: .milliseconds(150))
+      return try .init(0, fixture("t3-live-list.json"), Data())
+    }
+    return .init(0, Data("[]".utf8), Data())
+  }
+}
+extension T3RunnerTests {
+  @Test func coldReadWaitsForSlowProject() async throws {
+    let cache = T3StatusCache(T3Runner(launcher: DelayedList()))
+    let other = Project("fast", demo.path + "/Sources")
+    let (ctx, stale) = try await cache.read([demo, other])
+    #expect(ctx.projects.count == 2)
+    #expect(ctx.threads.count == 1)
+    #expect(!stale)
+  }
+}

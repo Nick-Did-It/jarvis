@@ -1,0 +1,263 @@
+import AppKit
+import JarvisBrain
+import JarvisCore
+import JarvisT3
+
+struct AppIndex {
+  private var apps = [String: URL]()
+  init() {
+    apps["finder"] = URL(filePath: "/System/Library/CoreServices/Finder.app")
+    for dir in [
+      "/System/Applications", "/System/Applications/Utilities", "/Applications",
+      NSHomeDirectory() + "/Applications",
+    ] {
+      let files =
+        (try? FileManager.default.contentsOfDirectory(
+          at: URL(filePath: dir), includingPropertiesForKeys: nil)) ?? []
+      for file in files where file.pathExtension == "app" {
+        let name = TextCleaner.normalize(file.deletingPathExtension().lastPathComponent)
+        apps[name] = file
+        if name.hasPrefix("ableton live") { apps["ableton"] = file }
+        if name == "google chrome" {
+          apps["chrome"] = file
+          apps["browser"] = file
+        }
+        if name == "visual studio code" {
+          apps["vs code"] = file
+          apps["code"] = file
+        }
+        if name == "textedit" { apps["text edit"] = file }
+        if name == "t3 code" || name.hasPrefix("t3 code") {
+          apps["t3"] = file
+          apps["t3 code"] = file
+        }
+        if name == "proton mail" {
+          apps["email"] = file
+          apps["my email"] = file
+          apps["proton"] = file
+          apps["inbox"] = file
+        }
+        if name == "mail" && apps["email"] == nil {
+          apps["email"] = file
+          apps["my email"] = file
+          apps["inbox"] = file
+        }
+        if name == "spotify" { apps["music"] = file }
+        if name.contains("unreal") { apps["unreal"] = file }
+      }
+    }
+  }
+  var names: [String] {
+    Array(Set(apps.values.map { $0.deletingPathExtension().lastPathComponent })).sorted()
+  }
+  func open(_ name: String, controlled: Bool = false) async throws {
+    let key = TextCleaner.normalize(name)
+    let matches = Set(apps.filter { $0.key.contains(key) }.values)
+    let url = apps[key] ?? (matches.count == 1 ? matches.first : nil)
+    guard let url, !key.isEmpty else { throw ErrorCode.invalid }
+    if controlled {
+      guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else { throw ErrorCode.denied }
+    }
+    try Task.checkCancellation()
+    _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+  }
+}
+extension Orchestrator {
+  func route(_ text: String) {
+    sessionStart = .now
+    conversation.touch()
+    let continuation = ["yes", "continue", "read the rest"].contains(TextCleaner.normalize(text))
+    if !continuation { tail = [] }
+    let result = parseTier0(text, customFolders: m.config.customFolders)
+    clock.record(.tier0Done)
+    let id = cfg.turn
+    job = Task {
+      do {
+        try Task.checkCancellation()
+        switch result {
+        case .command(let cmd): try await command(cmd, request: text)
+        case .passThrough:
+          if !tail.isEmpty, continuation {
+            let rest = tail
+            tail = []
+            say(rest.joined(separator: " "), localOnly: true)
+            return
+          }
+          let cleanText = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
+          if [
+            "what time is it", "whats the time", "what time is it right now", "tell me the time",
+          ].contains(cleanText) {
+            say("It's " + Date().formatted(date: .omitted, time: .shortened) + ".")
+            return
+          }
+          if TextCleaner.normalize(text) == "continue", m.config.mode != nil {
+            control("continue")
+            return
+          }
+          var ctx = await cache.context()
+          let choice = m.config.brainChoice
+          let override = BrainRouter.explicitLocalPrompt(text) != nil && choice != .ollamaQwen
+          ctx.apps = index.names
+          ctx.threadLines = Status.promptLines(ctx.threads)
+          ctx.exchanges = override ? [] : conversation.history()
+          try Task.checkCancellation()
+          generating = true
+          clock.record(.tier1Start)
+          defer { m.updateSpend() }
+          let result = try await brain.route(
+            text, context: ctx, choice: choice, cap: m.config.dailyBudgetUSD,
+            preview: { [weak self = self] _ in
+              guard let self, id == self.cfg.turn, self.generating else { return }
+              if !self.firstTokenRecorded {
+                self.firstTokenRecorded = true
+                self.clock.record(.tier1FirstToken)
+              }
+            }
+          ) { [weak self = self] part in
+            guard let self, id == self.cfg.turn, self.generating else { return }
+            if !self.streamed {
+              self.event(.replyReady)
+              self.clock.record(.ttsFirstChunkQueued)
+            }
+            self.streamed = true
+            self.enqueueSpeech(part)
+          }
+          try Task.checkCancellation()
+          generating = false
+          clock.record(.tier1Done)
+          switch result {
+          case .read(let ref): try await command(.t3Read(ref))
+          case .reply(let reply):
+            if !override { conversation.append(text, reply) }
+            if streamed {
+              lastReply = reply
+              lastReplyLocal = false
+              if !sink.isSpeaking { finished(id) }
+            } else {
+              say(reply)
+            }
+          case .pending(let kind): ask(kind)
+          case .open(let name): try await command(.openApp(name), request: override ? nil : text)
+          case .status: try await command(.t3Status(.all), request: override ? nil : text)
+          case .computer(let goal): control(goal)
+          }
+        }
+      } catch {
+        guard !Task.isCancelled else { return }
+        generating = false
+        stopSpeech()
+        DiagnosticsLog.error(id, error as? ErrorCode ?? .invalid)
+        let explanation: String
+        switch error {
+        case ErrorCode.t3ServerDown: explanation = "T3 isn't running."
+        case ErrorCode.t3ProjectUnknown: explanation = "I couldn't match that project or preset."
+        case ErrorCode.ollamaUnreachable: explanation = "The local model isn't available."
+        case ErrorCode.timeout: explanation = "That took too long. Try again in a few seconds."
+        case ErrorCode.invalid:
+          switch result {
+          case .command(.openApp): explanation = "I couldn't find that app in Applications."
+          case .command(.openFolder): explanation = "I couldn't open that folder."
+          case .command(.t3Read), .command(.readWaitingQuestion):
+            explanation = "I couldn't read the latest assistant message in T3."
+          default: explanation = "I couldn't understand that request. Try saying it another way."
+          }
+        case ErrorCode.overflow:
+          explanation = "That conversation is too long. Try a shorter request."
+        default: explanation = "I couldn't finish that request. Please try again."
+        }
+        say(explanation)
+        if BrainRouter.explicitLocalPrompt(text) == nil {
+          conversation.append(text, explanation)
+        }
+      }
+    }
+  }
+  func control(_ goal: String, _ action: UIAction? = nil) {
+    guard m.config.mode != nil, let computer else {
+      say("Computer Use is off.")
+      return
+    }
+    computer(goal, action)
+  }
+  func command(_ cmd: Command, request: String? = nil) async throws {
+    func acknowledge(_ reply: String) {
+      if let request { conversation.append(request, reply) }
+      say(reply)
+    }
+    switch cmd {
+    case .stop, .goQuiet: event(.escape)
+    case .mute: event(.muteToggled)
+    case .studio(let on):
+      if on { event(.studioManualToggled) } else { say("Studio mode is already off.") }
+    case .repeatLast: say(lastReply ?? "Nothing to repeat.", localOnly: lastReplyLocal)
+    case .computerUse:
+      m.config.mode = nil
+      m.config.driveEnabled = false
+      settingsChanged()
+    case .openApp(let app):
+      try await index.open(app)
+      try Task.checkCancellation()
+      acknowledge("Opened " + app + ".")
+    case .openFolder(let name):
+      guard let path = resolveFolder(name, customFolders: m.config.customFolders),
+        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
+      else { throw ErrorCode.invalid }
+      acknowledge("Opened " + name + ".")
+    case .scroll(let dir, let n): control("scroll", .scroll(dx: 0, dy: dir == .up ? n : -n))
+    case .tab(let op):
+      let key: KeyName = op == .new ? .t : op == .close ? .w : .tab
+      let mods: Set<Modifier> =
+        op == .next ? [.control] : op == .previous ? [.control, .shift] : [.command]
+      control(
+        op == .close ? "close window" : String(describing: op) + " tab",
+        .keyCombo(key: key, modifiers: mods))
+    case .zoom(let plus):
+      control(
+        plus ? "zoom in" : "zoom out", .keyCombo(key: plus ? .plus : .minus, modifiers: [.command]))
+    case .t3Status(let query):
+      let (ctx, stale) = try await cache.read(m.config.projects)
+      try Task.checkCancellation()
+      clock.record(.t3CacheRead)
+      acknowledge((stale ? "Last known status. " : "") + Status.summary(ctx.threads, query: query))
+    case .readWaitingQuestion(let index):
+      let (ctx, _) = try await cache.read(m.config.projects)
+      let waiting = ctx.threads.filter { $0.waitingForInput }
+      guard let t = waiting.dropFirst(index ?? 0).first else {
+        say("No matching question in the projects I could read.")
+        return
+      }
+      try await readThread(t)
+    case .t3Read(let ref):
+      let (ctx, _) = try await cache.read(m.config.projects)
+      try Task.checkCancellation()
+      guard let thread = ThreadMatcher.forRead(ref, ctx.threads) else {
+        let names = ThreadMatcher.ranked(ref, ctx.threads).prefix(2).filter { $0.1 > 0 }.map {
+          $0.0.title
+        }
+        say(
+          names.count == 2
+            ? "Which thread, " + names.joined(separator: " or ") + "?"
+            : "I couldn't match that thread.")
+        return
+      }
+      try await readThread(thread)
+    default: event(.escape)
+    }
+  }
+  private func readThread(_ t: ThreadSummary) async throws {
+    do {
+      try Task.checkCancellation()
+      clock.record(.t3CliStart)
+      let parts = try await runner.question(t)
+      try Task.checkCancellation()
+      clock.record(.t3CliEnd)
+      tail = Array(parts.dropFirst(2))
+      say(
+        parts.prefix(2).joined(separator: " ") + (tail.isEmpty ? "" : " Want the rest?"),
+        localOnly: true)
+    } catch ErrorCode.invalid {
+      try Task.checkCancellation()
+      say("I couldn't read the latest assistant message in T3.")
+    }
+  }
+}

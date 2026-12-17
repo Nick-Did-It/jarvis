@@ -1,0 +1,180 @@
+import Foundation
+import JarvisCore
+
+public func bucket(_ t: ThreadSummary, now: Date) -> ThreadBucket {
+  if t.parentThreadId != nil { return .other }
+  if t.waitingForInput { return .waitingOnUser }
+  if t.status == "running" || (t.status == "waiting" && t.pendingBackgroundTaskCount > 0)
+    || t.blockedOnThreadWait
+  {
+    return .working
+  }
+  if ["completed", "failed", "interrupted"].contains(t.status), !t.settled,
+    (0...21600).contains(now.timeIntervalSince(t.updatedAt))
+  {
+    return .recentlyFinished
+  }
+  return .other
+}
+public enum Status {
+  static func decode(_ data: Data) throws -> [ThreadSummary] {
+    struct Envelope: Decodable { let threads: [ThreadSummary] }
+    let decoder = JSONDecoder()
+    if let list = try? decoder.decode([ThreadSummary].self, from: data) { return list }
+    return try decoder.decode(Envelope.self, from: data).threads
+  }
+  static func question(_ data: Data) throws -> [String] {
+    let obj = try JSONSerialization.jsonObject(with: data)
+    let dict = obj as? [String: Any]
+    let list =
+      (dict?["messages"] ?? (dict?["thread"] as? [String: Any])?["messages"] ?? obj)
+      as? [[String: Any]]
+    guard let msg = list?.last(where: { $0["role"] as? String == "assistant" }),
+      let body = (msg["text"] ?? msg["content"]) as? String
+    else { throw ErrorCode.invalid }
+    var chunker = SentenceChunker()
+    let parts = chunker.delta(TextCleaner.clean(body)) + chunker.finish()
+    guard !parts.isEmpty else { throw ErrorCode.invalid }
+    return parts
+  }
+  public static func promptLines(_ threads: [ThreadSummary], now: Date = Date()) -> [String] {
+    let groups = Dictionary(
+      grouping: threads.filter { !$0.settled }.sorted { $0.updatedAt > $1.updatedAt }
+    ) {
+      bucket($0, now: now)
+    }
+    let labels: [(ThreadBucket, String)] = [
+      (.waitingOnUser, "waiting"), (.working, "working"), (.recentlyFinished, "finished"),
+    ]
+    return labels.flatMap { group, label in
+      (groups[group] ?? []).prefix(4).map { t -> String in
+        let minutes = max(0, Int(now.timeIntervalSince(t.updatedAt) / 60))
+        let age = minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h"
+        let title = t.title.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(64)
+        return "[\(label)] \(title) (\(age) ago)"
+      }
+    }
+  }
+
+  public static func summary(
+    _ threads: [ThreadSummary], now: Date = Date(), query: T3StatusQuery = .all
+  ) -> String {
+    let sorted = threads.sorted { $0.updatedAt > $1.updatedAt }
+    let groups = Dictionary(grouping: sorted) { bucket($0, now: now) }
+    let working = groups[.working] ?? []
+    let wait = groups[.waitingOnUser] ?? []
+    let finished = groups[.recentlyFinished] ?? []
+    var lines = [String]()
+    if query == .all || query == .working {
+      lines.append(
+        "\(working.count) working"
+          + (working.isEmpty
+            ? "." : ": " + working.prefix(3).map(\.title).joined(separator: ", ") + "."))
+    }
+    if query == .all || query == .waiting {
+      lines.append(
+        "\(wait.count) waiting on you"
+          + (wait.isEmpty ? "." : ": " + wait.prefix(3).map(\.title).joined(separator: ", ") + "."))
+    }
+    if query == .all || query == .finished {
+      lines.append(
+        "\(finished.count) finished in the last six hours"
+          + (finished.isEmpty
+            ? "."
+            : ", latest: "
+              + finished.prefix(query == .finished ? 3 : 2).map(\.title).joined(
+                separator: ", ") + "."))
+    }
+    return lines.joined(separator: " ")
+  }
+}
+public actor T3StatusCache {
+  private var flight: Task<Void, Never>?, generation = UUID(), entries = [String: Entry]()
+  private var lastError: ErrorCode?
+  private var completedRefresh = false
+  private struct Entry { let project: Project, threads: [ThreadSummary], date: Date }
+  private let runner: T3Runner
+  public init(_ runner: T3Runner) { self.runner = runner }
+  public func clear() {
+    flight?.cancel()
+    flight = nil
+    generation = UUID()
+    entries.removeAll()
+    lastError = nil
+    completedRefresh = false
+  }
+  public func context() -> BrainContext {
+    .init(
+      entries.values.map(\.project),
+      entries.values.flatMap(\.threads).filter { $0.parentThreadId == nil }.sorted {
+        $0.updatedAt > $1.updatedAt
+      })
+  }
+  public func refresh(_ projects: [Project], background: Bool = true, lockFiles: [String] = []) async {
+    if let flight {
+      await flight.value
+      return
+    }
+    let id = generation
+    lastError = nil
+    let task = Task {
+      @Sendable func paused() -> Bool { background && HeavyLockReader.held(paths: lockFiles) }
+      // Bounded parallel fan-out (4 concurrent CLI runs) keeps cold cache refresh fast.
+      let maxConcurrent = 4
+      await withTaskGroup(of: (String, Result<Entry, ErrorCode>).self) { group in
+        var next = 0
+        func enqueue() {
+          guard next < projects.count, !Task.isCancelled, !paused()
+          else { return }
+          let p = projects[next]
+          next += 1
+          group.addTask { [runner] in
+            guard !Task.isCancelled, !paused() else {
+              return (p.name, .failure(.unavailable))
+            }
+            do {
+              let checked = try ProjectRegistry.checked(p)
+              let list = try await runner.list(checked)
+              return (p.name, .success(Entry(project: checked, threads: list, date: Date())))
+            } catch { return (p.name, .failure(error as? ErrorCode ?? .invalid)) }
+          }
+        }
+        for _ in 0..<min(maxConcurrent, projects.count) { enqueue() }
+        for await (name, result) in group {
+          guard generation == id else {
+            group.cancelAll()
+            return
+          }
+          switch result {
+          case .success(let entry): entries[name] = entry
+          case .failure(let error):
+            if lastError == nil || lastError == .t3ProjectUnknown { lastError = error }
+            if error == .t3ProjectUnknown { entries[name] = nil }
+          }
+          enqueue()
+        }
+      }
+      if generation == id && !paused() { completedRefresh = true }
+    }
+    flight = task
+    await task.value
+    if generation == id { flight = nil }
+  }
+  public func read(_ projects: [Project]) async throws -> (BrainContext, Bool) {
+    func age() -> Double {
+      Date().timeIntervalSince(entries.values.map(\.date).min() ?? .distantPast)
+    }
+    if !completedRefresh || age() > 180 || entries.isEmpty {
+      let end = Instant.now.advanced(by: .seconds(5))
+      Task { await refresh(projects, background: false) }
+      repeat {
+        try await Task.sleep(for: .milliseconds(40))
+      } while flight != nil && Instant.now < end
+    }
+    guard !entries.isEmpty else {
+      if flight != nil { throw ErrorCode.timeout }
+      throw lastError ?? ErrorCode.t3ProjectUnknown
+    }
+    return (context(), age() > 30)
+  }
+}

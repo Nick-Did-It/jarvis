@@ -1,0 +1,143 @@
+import Foundation
+
+public enum ErrorCode: Int, Error, Sendable {
+  case asrOnDeviceUnavailable = 1
+  case ollamaUnreachable, t3ProjectUnknown, t3ServerDown, timeout, invalid, guardrail, overflow,
+    unavailable, denied, audio, permission, ambiguous
+}
+public enum Earcon: Sendable { case listen, done, cancel, error }
+public struct VoiceInfo: Sendable, Identifiable {
+  public let id, name: String
+  public let quality: Int
+  public init(_ id: String, _ name: String, _ quality: Int) {
+    self.id = id
+    self.name = name
+    self.quality = quality
+  }
+}
+public enum Direction: Sendable { case up, down }
+public enum TabOp: Sendable { case next, previous, new, close }
+public enum T3StatusQuery: Sendable { case all, working, waiting, finished }
+public struct Tier0Context: Sendable {
+  public var pending: Bool
+  public init(pending: Bool = false) { self.pending = pending }
+}
+public struct Project: Codable, Equatable, Sendable {
+  public var name: String
+  public var aliases: [String]
+  public var path: String
+  public init(_ name: String, _ path: String, aliases: [String] = []) {
+    self.name = name
+    self.path = path
+    self.aliases = aliases
+  }
+}
+public struct T3StartPlan: Equatable, Sendable {
+  public let project: Project, preset: Preset, message: String
+  public init(_ project: Project, _ preset: Preset, _ message: String) {
+    self.project = project
+    self.preset = preset
+    self.message = message
+  }
+}
+public struct T3SendPlan: Equatable, Sendable {
+  public let thread: ThreadSummary, message: String
+  public init(_ thread: ThreadSummary, _ message: String) {
+    self.thread = thread
+    self.message = message
+  }
+}
+public struct ProcessResult: Sendable {
+  public let code: Int32, stdout: Data, stderr: Data
+  public init(_ code: Int32, _ stdout: Data, _ stderr: Data = Data()) {
+    self.code = code
+    self.stdout = stdout
+    self.stderr = stderr
+  }
+}
+public struct LoadedModel: Decodable, Sendable {
+  public let name: String
+  public let size: UInt64
+}
+public struct Msg: Encodable, Sendable {
+  public let role, content: String
+  public let images: [String]?
+  public init(_ text: String, image: String? = nil, role: String = "user") {
+    self.role = role
+    content = text
+    images = image.map { [$0] }
+  }
+}
+public struct BrainContext: Sendable {
+  public var apps = [String]()
+  public var threadLines = [String]()
+  public var exchanges = [Conversation.Exchange]()
+  public var projects: [Project]
+  public var threads: [ThreadSummary]
+  public init(_ projects: [Project] = [], _ threads: [ThreadSummary] = []) {
+    self.projects = projects
+    self.threads = threads
+  }
+}
+public struct RouterDecisionSnapshot: Codable, Sendable {
+  public var kind, spokenReply, project, preset, threadRef, message, target: String?
+  public init(
+    _ kind: String?, _ spokenReply: String? = nil, _ project: String? = nil,
+    _ preset: String? = nil, _ threadRef: String? = nil, _ message: String? = nil,
+    _ target: String? = nil
+  ) {
+    self.kind = kind
+    self.spokenReply = spokenReply
+    self.project = project
+    self.preset = preset
+    self.threadRef = threadRef
+    self.message = message
+    self.target = target
+  }
+}
+public struct CGPointCodable: Codable, Equatable, Sendable {
+  public let x, y: Double
+  public init(_ x: Double, _ y: Double) {
+    self.x = x
+    self.y = y
+  }
+}
+public enum HighlightStyle: String, Codable, Sendable { case circle, pointer, box }
+public enum MouseButton: String, Codable, Sendable { case left, right }
+public enum KeyName: String, Codable, Sendable {
+  case q, w, t, n, delete, escape, `return`, tab, plus, minus, left, right, up, down, space
+}
+public enum Modifier: String, Codable, Sendable { case command, shift, option, control }
+public enum HeldInput: Hashable, Sendable {
+  case key(UInt16)
+  case button(MouseButton)
+}
+public enum SyntheticEvent: Sendable {
+  case key(UInt16, Set<Modifier>)
+  case click(CGPointCodable, MouseButton, Int)
+  case text(String)
+  case scroll(Int, Int)
+}
+public enum RiskReason: Sendable { case sensitive, unknown, shortcut, terminal }
+public enum DenyReason: Sendable { case killed, mode, blocked, secure, rate, invalid }
+public struct TargetFacts: Equatable, Sendable {
+  public var role, subrole, title, identifier, label: String?
+  public var isSecure: Bool
+  public init(
+    role: String? = nil, subrole: String? = nil, title: String? = nil, identifier: String? = nil,
+    label: String? = nil, isSecure: Bool = false
+  ) {
+    self.role = role
+    self.subrole = subrole
+    self.title = title
+    self.identifier = identifier
+    self.label = label
+    self.isSecure = isSecure
+  }
+}
+public typealias Instant = ContinuousClock.Instant
+public struct AudioConfig: Sendable {
+  public var turn: UInt32 = 1, pttStart: Instant?, readbackEnd: Instant?, timeout = 12,
+    reprompted = false, voiceProcessing = true
+  public init() {}
+}

@@ -1,0 +1,160 @@
+import CoreGraphics
+import Foundation
+import JarvisCore
+import Testing
+
+@testable import JarvisControl
+
+struct PrivacyLintTests {
+  @Test func sources() throws {
+    let files = try #require(
+      FileManager.default.enumerator(
+        at: root.appending(path: "Sources"), includingPropertiesForKeys: nil))
+    var count = 0
+    for case let file as URL in files where file.pathExtension == "swift" {
+      count += 1
+      let name = file.lastPathComponent
+      let src = try String(contentsOf: file, encoding: .utf8)
+      func forbid(_ pattern: String) {
+        #expect(
+          src.range(of: pattern, options: .regularExpression) == nil,
+          "\(name) contains forbidden API matching \(pattern)")
+      }
+      if name != "DiagnosticsLog.swift" { forbid(#"\b(print\s*\(|NSLog|os_log|Logger\s*\()"#) }
+      if !["ConfigStore.swift", "DiagnosticsLog.swift"].contains(name) {
+        forbid(#"write\s*\(\s*to:|createFile|FileHandle\s*\(\s*forWritingAtPath"#)
+      }
+      if !["PermissionsBroker.swift", "EventTapMonitor.swift", "ScreenCapturer.swift"].contains(
+        name)
+      {
+        forbid(
+          #"CG(?:Preflight|Request)(?:ScreenCapture|ListenEvent)Access|AXIsProcessTrusted|SCShareableContent|tapCreate"#
+        )
+      }
+      if !["LoopbackHTTPClient.swift", "CloudBrainClient.swift"].contains(name) {
+        forbid("URLSession")
+      }
+      if name == "CloudBrainClient.swift" {
+        forbid(#""http(?!s"|s://(?:api\.anthropic\.com|generativelanguage\.googleapis\.com)/)"#)
+      } else {
+        forbid(#""http(?!://127\.0\.0\.1:)|https://"#)
+      }
+      forbid(
+        #"NSPasteboard|requiresOnDeviceRecognition\s*=\s*false|@State(Object)?\b|@Observable\b|@Bindable\b|@Entry\b|#Preview|flock\s*\("#
+      )
+      if name == "SpeechRecognizerLoop.swift" {
+        #expect(src.contains("requiresOnDeviceRecognition = true"))
+      }
+      if name == "DiagnosticsLog.swift" { forbid(#"public func .*\([^)]*:\s*String"#) }
+    }
+    #expect(count > 20)
+  }
+}
+struct ScreenMaskerTests {
+  @Test func pixels() throws {
+    let context = try #require(
+      CGContext(
+        data: nil, width: 200, height: 100, bitsPerComponent: 8, bytesPerRow: 800,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(gray: 1, alpha: 1)
+    context.fill(CGRect(x: 0, y: 0, width: 200, height: 100))
+    let image = try #require(context.makeImage())
+    for origin in [CGPoint.zero, CGPoint(x: -1740, y: 205)] {
+      let bounds = CGRect(origin: origin, size: .init(width: 100, height: 50))
+      let frame = CGRect(x: origin.x + 10, y: origin.y + 5, width: 12, height: 8)
+      let result = try ScreenMasker.mask(image, bounds: bounds, secure: [frame], app: "test")
+      let data = try #require(result.dataProvider?.data)
+      let bytes = try #require(CFDataGetBytePtr(data))
+      func red(_ x: Int, _ y: Int) -> UInt8 { bytes[result.bytesPerRow * y + 4 * x] }
+      #expect(red(20, 10) == 0)
+      #expect(red(43, 25) == 0)
+      #expect(red(44, 25) == 255)
+      #expect(red(40, 80) == 255)
+      #expect(throws: ErrorCode.denied) {
+        try ScreenMasker.mask(image, bounds: bounds, secure: nil, app: "test")
+      }
+      #expect(throws: ErrorCode.denied) {
+        try ScreenMasker.mask(image, bounds: bounds, secure: [.zero], app: "test")
+      }
+      _ = try ScreenMasker.mask(
+        image, bounds: bounds, secure: nil, app: "org.blenderfoundation.blender")
+    }
+  }
+}
+
+struct ComputerStepTests {
+  @Test func driveHandoff() throws {
+    let open = UIAction.openApp("Launchpad")
+    let click = UIAction.click(
+      .init(bundleID: "launcher", point: .init(20, 40)), button: .left, count: 1)
+    let app = try StepTarget.destination(.drive, after: open, pid: 23, bundle: "launcher")
+    #expect(app.0 == 23 && app.1 == "launcher")
+    #expect(try StepTarget.destination(.drive, after: click, pid: 41, bundle: "atlas").1 == "atlas")
+    for id in deniedApps.union(["", "com.bitwarden.desktop", "me.proton.pass.mac"]) {
+      #expect(throws: ErrorCode.denied) {
+        try StepTarget.destination(.drive, after: click, pid: 41, bundle: id)
+      }
+    }
+    #expect(throws: ErrorCode.denied) {
+      try StepTarget.destination(.drive, after: .wait(ms: 200), pid: 41, bundle: "atlas")
+    }
+    #expect(throws: ErrorCode.denied) {
+      try StepTarget.destination(.guide, after: open, pid: 23, bundle: "launcher")
+    }
+  }
+
+  @Test func visualClickGuards() {
+    let capture = CGRect(x: -1200, y: 50, width: 1200, height: 800)
+    let point = CGPoint(x: -880, y: 300)
+    #expect(StepTarget.contains(point, capture: capture, window: nil))
+    #expect(!StepTarget.contains(point, capture: nil, window: capture))
+    #expect(!StepTarget.contains(point, capture: capture, window: .zero))
+    #expect(!StepTarget.contains(.zero, capture: capture, window: nil))
+    let id = "com.google.Chrome"
+    let click = UIAction.click(
+      .init(bundleID: id, point: .init(-880, 300)), button: .left, count: 1)
+    var gate = GateContext(
+      mode: .drive, killEngaged: false, frontmostBundleID: id,
+      windowTitle: "Search", target: .init(role: "AXTextField"),
+      secureInputActive: false, actionsInLastSecond: 0)
+    #expect(evaluate(click, gate) == .allow)
+    #expect(evaluate(.openApp("Finder"), gate) == .allow)
+    #expect(evaluate(.openApp("System Settings"), gate) == .deny(.blocked))
+    for label in risks {
+      gate.target = .init(role: "AXButton", label: label)
+      let result = evaluate(click, gate)
+      #expect(result == .confirm(.sensitive) || result == .deny(.blocked))
+    }
+    gate.target = .init(role: "AXButton", title: "Atlas")
+    #expect(evaluate(click, gate) == .allow)
+    gate.target?.isSecure = true
+    #expect(evaluate(click, gate) == .deny(.secure))
+    gate.target?.isSecure = false
+    gate.secureInputActive = true
+    #expect(evaluate(click, gate) == .deny(.secure))
+    #expect(evaluate(.openApp("Finder"), gate) == .deny(.secure))
+    gate.secureInputActive = false
+    gate.windowTitle = "Bank account"
+    #expect(evaluate(click, gate) == .deny(.blocked))
+    gate.killEngaged = true
+    #expect(evaluate(click, gate) == .deny(.killed))
+  }
+
+  @Test func oldAndNewSettings() throws {
+    var config = try JSONDecoder().decode(Config.self, from: Data("{}".utf8))
+    #expect(config.bargeInEnabled && config.speechRate == 1 && !config.cloudVisionEnabled)
+    config.brainChoice = .geminiFlash
+    #expect(!config.useCloudVision)
+    config.cloudVisionEnabled = true
+    #expect(config.useCloudVision)
+    config.brainChoice = .appleOnDevice
+    #expect(!config.useCloudVision)
+    config.speechRate = 3
+    #expect(config.speechRate == 1.35)
+    config.bargeInEnabled = false
+    #expect(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(config)) == config)
+    let data = Data(#"{"speechRate":0.1}"#.utf8)
+    #expect(try JSONDecoder().decode(Config.self, from: data).speechRate == 0.85)
+  }
+}

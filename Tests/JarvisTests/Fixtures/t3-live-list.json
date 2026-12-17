@@ -1,0 +1,33 @@
+[
+  {
+    "threadId": "test-thread",
+    "projectId": "demo",
+    "title": "Paper Kites",
+    "link": "local-test",
+    "createdBy": "user",
+    "creationSource": "web",
+    "status": "waiting",
+    "latestRunId": "test-run",
+    "providerInstanceId": "antigravity",
+    "model": "gemini-4-neon",
+    "runtimeMode": "full-access",
+    "interactionMode": "default",
+    "linkedPullRequest": null,
+    "pullRequests": [],
+    "pullRequestCount": 0,
+    "openPullRequestCount": 0,
+    "settled": false,
+    "settledAt": null,
+    "snoozed": false,
+    "snoozedUntil": null,
+    "pinned": false,
+    "blockedOnThreadWait": false,
+    "pendingBackgroundTasks": [{"kind": "subagent", "taskId": "task", "childThreadId": "child"}],
+    "waitingForInput": false,
+    "parentThreadId": null,
+    "relationshipToParent": null,
+    "itemCount": 9,
+    "createdAt": "2026-12-17T08:30:00.000Z",
+    "updatedAt": "2026-12-17T08:32:50.262Z"
+  }
+]

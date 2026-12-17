@@ -1,0 +1,82 @@
+import Foundation
+
+public enum MuteReason: Equatable, Sendable {
+  case manual, studioManual
+  case studioAuto(StudioCause)
+  case permissionMissing
+}
+public enum StudioCause: Equatable, Sendable {
+  case abletonFrontmost, abletonInput
+  case callApp(String)
+  case otherAppInput(String)
+  public var label: String {
+    switch self {
+    case .abletonFrontmost: return "Ableton Live is frontmost"
+    case .abletonInput: return "Ableton Live is using the mic"
+    case .callApp(let id): return "Call active (\(id))"
+    case .otherAppInput(let id):
+      if id == "com.apple.inputmethod.ironwood" { return "macOS Dictation is using the mic" }
+      return "Another app is using the mic (\(id))"
+    }
+  }
+}
+public enum CaptureTrigger: Equatable, Sendable {
+  case wake
+  case pushToTalk(hold: Bool)
+  case followUp, confirmation
+}
+public enum BargeSource: Equatable, Sendable { case hotkey, escape, voice }
+
+public enum AudioState: Equatable, Sendable {
+  case muted(MuteReason)
+  case listening  // wake spotting, VAD-gated recognition
+  case capturing(CaptureTrigger, turn: UInt32)
+  case thinking(turn: UInt32)
+  case speaking(turn: UInt32, followUpAfter: Bool)
+  case followUp(deadline: ContinuousClock.Instant)  // 20 s, no wake word needed
+  case confirming(PendingAction.ID, deadline: ContinuousClock.Instant)
+  case acting(turn: UInt32)  // computer-use session running
+}
+
+extension AudioState {
+  // A partial may rescue a command, but can never approve a pending action.
+  public func transcript(final: String?, partial: String) -> String? {
+    if let text = final?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+      return text
+    }
+    guard case .capturing = self else { return nil }
+    let text = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+    return text.isEmpty ? nil : text
+  }
+}
+
+public enum AudioEvent: Equatable, Sendable {
+  case wakeMatched(remainder: String?)
+  case pttDown, pttUp, vadStart, vadEnd
+  case transcriptFinal(String, audioStart: ContinuousClock.Instant)
+  case replyReady, ttsStarted, ttsFinished
+  case bargeIn(BargeSource)
+  case escape, doubleEscape
+  case muteToggled
+  case studioChanged(StudioCause?)
+  case studioManualToggled
+  case tick(ContinuousClock.Instant)  // 4 Hz timer for deadlines
+  case pendingCreated(PendingAction.ID)
+  case pendingResolved
+  case actingStarted, actingEnded
+  case error(ErrorCode)
+}
+
+public enum AudioEffect: Equatable, Sendable {
+  case startEngine, stopEngine  // stopEngine releases the mic (orange dot off)
+  case startRecognition(preRollMs: Int)
+  case stopRecognition
+  case stopSpeechNow  // always first in the list when present
+  case speak(String)
+  case armEscape, disarmEscape
+  case earcon(Earcon)  // .listen .done .cancel .error
+  case route(String, turn: UInt32)
+  case resolvePending(confirm: Bool)
+  case engageKillSwitch
+  case mark(LatencyMark, turn: UInt32)
+}

@@ -1,0 +1,223 @@
+import Foundation
+
+public enum TextCleaner {
+  public static func normalize(_ s: String) -> String {
+    s.lowercased().filter { $0 != "'" && $0 != "’" }.split { !$0.isLetter && !$0.isNumber }.joined(
+      separator: " ")
+  }
+  public static func clean(_ s: String) -> String {
+    var x = s
+    for (pattern, replacement) in [
+      (#"\x60{3}[\s\S]*?(?:\x60{3}|$)"#, " code in T3 "), (#"\bhttps?://[^\s)]+"#, "link"),
+      (#"[*_#\x60~>\[\]()]"#, " "),
+    ] {
+      x = x.replacingOccurrences(of: pattern, with: replacement, options: .regularExpression)
+    }
+    return x.filter {
+      !$0.unicodeScalars.contains { $0.properties.isEmojiPresentation || $0.value == 0xfe0f }
+    }.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+}
+public struct WakeMatcher: KeywordSpotter {
+  public init() {}
+  public func match(_ partial: String) -> WakeMatch? {
+    let w = TextCleaner.normalize(partial).split(separator: " ")
+    guard let first = w.first else { return nil }
+    let names: Set<Substring> = ["jarvis", "jervis", "jarvus"]
+    let greetings: Set<Substring> = ["hey", "hi", "ok", "okay", "yo", "alright"]
+    var n = 0
+    if names.contains(first) {
+      n = 1
+    } else if greetings.contains(first), let second = w.dropFirst().first, names.contains(second) {
+      n = 2
+    } else if w.count >= 3, first == "wake", w[1] == "up", names.contains(w[2]) {
+      n = 3
+    } else {
+      return nil
+    }
+    var rest = w.dropFirst(n)
+    if rest.count == 2, rest.first == "wake", rest.dropFirst().first == "up" {
+      rest = rest.dropFirst(2)
+    } else if rest.count == 1, rest.first == "listen" {
+      rest = rest.dropFirst(1)
+    }
+    return WakeMatch(remainder: rest.isEmpty ? nil : rest.joined(separator: " "))
+  }
+}
+public let folders = [
+  "downloads": "Downloads", "documents": "Documents", "desktop": "Desktop", "repos": "Repos",
+]
+
+private func folderPath(_ name: String, _ custom: [String: String]) -> String? {
+  if let path = folders[name] { return path }
+  let matches = custom.filter { TextCleaner.normalize($0.key) == name }
+  return matches.count == 1 ? matches.first?.value : nil
+}
+
+public func resolveFolder(
+  _ name: String, customFolders: [String: String], home: String = NSHomeDirectory()
+) -> String? {
+  guard let path = folderPath(name, customFolders), !path.isEmpty, !path.utf8.contains(0)
+  else { return nil }
+  let relative = path.hasPrefix("~/") ? String(path.dropFirst(2)) : path
+  let candidate = path.hasPrefix("/") ? path : home + "/" + relative
+  guard let base = realpath(home, nil) else { return nil }
+  defer { free(base) }
+  guard let real = realpath(candidate, nil) else { return nil }
+  defer { free(real) }
+  let resolved = String(cString: real)
+  var directory: ObjCBool = false
+  guard resolved.hasPrefix(String(cString: base) + "/"),
+    FileManager.default.fileExists(atPath: resolved, isDirectory: &directory), directory.boolValue
+  else { return nil }
+  return resolved
+}
+
+public func parseTier0(
+  _ text: String, context: Tier0Context = .init(), customFolders: [String: String] = [:]
+) -> Tier0Result {
+  var s = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
+  while let polite = ["please ", "can you ", "could you ", "would you "].first(where: {
+    s.hasPrefix($0)
+  }) {
+    s = String(s.dropFirst(polite.count))
+  }
+  // Speech may split "T3" into two words. Strip the qualifier only on status questions.
+  if s.hasPrefix("whats ") || s.hasPrefix("what is ") || s.hasPrefix("anything ")
+    || s.hasPrefix("which ") || s.hasPrefix("what are ")
+  {
+    for suffix in [" in t3", " in t 3", " in t three", " on t3", " on t 3", " on t three"]
+    where s.hasSuffix(suffix) {
+      s.removeLast(suffix.count)
+      break
+    }
+    if s.hasPrefix("what is ") { s = "whats " + s.dropFirst(8) }
+  }
+  switch s {
+  case "stop", "stop talking", "shut up", "thats enough": return .command(.stop)
+  case "go quiet", "be quiet": return .command(.goQuiet)
+  case "mute", "stop listening": return .command(.mute)
+  case "repeat", "say that again", "what did you say": return .command(.repeatLast)
+  case "studio mode on", "recording mode on", "studio mode off", "recording mode off":
+    return .command(.studio(on: s.hasSuffix("on")))
+  case "scroll up", "scroll down", "scroll up a lot", "scroll down a lot", "page up", "page down":
+    return .command(
+      .scroll(
+        s.contains("up") ? .up : .down, amount: s.hasSuffix("lot") || s.hasPrefix("page") ? 15 : 4))
+  case "zoom in", "zoom out": return .command(.zoom(in: s.hasSuffix("in")))
+  case "new tab": return .command(.tab(.new))
+  case "next tab": return .command(.tab(.next))
+  case "previous tab": return .command(.tab(.previous))
+  case "close tab", "close window", "close this window": return .command(.tab(.close))
+  case "t3 status", "t 3 status", "t three status": return .command(.t3Status(.all))
+  case "whats working", "whats running", "what is working", "which ones are working",
+    "what are the ones working", "whats the two that are working", "what are the two working",
+    "whats the most recent one thats working", "which threads are working":
+    return .command(.t3Status(.working))
+  case "whats waiting", "whats waiting on me", "which ones are waiting":
+    return .command(.t3Status(.waiting))
+  case "anything finished", "what finished", "whats the latest finished",
+    "whats the most recent finished":
+    return .command(.t3Status(.finished))
+  case "read question", "read the question": return .command(.readWaitingQuestion(index: nil))
+  case "read the first one", "read the second one":
+    return .command(.readWaitingQuestion(index: s.contains("first") ? 0 : 1))
+  case "computer use off", "stop computer use": return .command(.computerUse(nil))
+  case "yes", "send it", "yes send it", "confirm": if context.pending { return .command(.confirm) }
+  case "no", "cancel", "dont", "nope": if context.pending { return .command(.cancel) }
+  default:
+    let reads = [
+      #"^what did (?:codex|claude|gemini|neo|astra|opus|sonnet|the agent) say (?:in|on) (?:the )?(.+?)(?: thread)?$"#,
+      #"^read (?:me )?(?:the )?(?:latest|last)(?: message| reply| update)? (?:from|in|on) (?:the )?(.+?)(?: thread)?$"#,
+      #"^read (?:the )?(.+?) thread$"#,
+    ]
+    for pattern in reads {
+      if let match = try? NSRegularExpression(pattern: pattern).firstMatch(
+        in: s, range: NSRange(s.startIndex..., in: s)),
+        let range = Range(match.range(at: 1), in: s)
+      {
+        return .command(.t3Read(String(s[range])))
+      }
+    }
+    if let p = ["open ", "launch ", "pull up ", "show "].first(where: { s.hasPrefix($0) }) {
+      var name = String(s.dropFirst(p.count))
+      if [" and ", " then ", " click "].contains(where: name.contains) {
+        return .passThrough(text)
+      }
+      if name.hasPrefix("my ") { name.removeFirst(3) }
+      if name.hasPrefix("the ") { name.removeFirst(4) }
+      if p == "show " || name.hasSuffix(" folder") {
+        if name.hasSuffix(" folder") { name.removeLast(7) }
+        if !name.isEmpty, folderPath(name, customFolders) != nil {
+          return .command(.openFolder(name))
+        }
+      } else if !name.isEmpty {
+        return .command(.openApp(name))
+      }
+    }
+  }
+  return .passThrough(text)
+}
+public struct SentenceChunker {
+  private var offset = 0, pending = "", fenced = false, first = true
+  public init() {}
+  public mutating func snapshot(_ s: String) -> [String] {
+    guard s.count > offset else { return [] }
+    defer { offset = s.count }
+    return delta(String(s.dropFirst(offset)))
+  }
+  public mutating func delta(_ s: String) -> [String] {
+    var chunks = [String]()
+    for ch in s {
+      pending.append(ch)
+      if pending.hasSuffix("\u{60}\u{60}\u{60}") {
+        if fenced {
+          pending = ""
+          fenced = false
+        } else {
+          pending.removeLast(3)
+          pending += " code in T3 "
+          chunks += finish()
+          fenced = true
+        }
+        continue
+      }
+      if fenced {
+        pending = String(pending.suffix(2))
+        continue
+      }
+      let n = pending.count
+      if n >= 140 {
+        let i = pending.lastIndex(of: " ") ?? pending.endIndex
+        let cut = String(pending[..<i])
+        pending = String(pending[i...]).trimmingCharacters(in: .whitespaces)
+        let x = TextCleaner.clean(cut)
+        if !x.isEmpty {
+          chunks.append(x)
+          first = false
+        }
+      } else if (first && ",;:".contains(ch) && n >= 36) || (";:".contains(ch) && n >= 60) {
+        chunks += finish()
+      } else if ch.isWhitespace && boundary {
+        chunks += finish()
+      }
+    }
+    if boundary { chunks += finish() }
+    return chunks
+  }
+  private var boundary: Bool {
+    let x = pending.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard let last = x.last, ".!?".contains(last) else { return false }
+    let word = String(x.split(whereSeparator: \.isWhitespace).last ?? "").lowercased()
+    return last != "."
+      || (!["e.g.", "i.e.", "mr.", "mrs.", "dr.", "vs.", "etc.", "approx."].contains(word)
+        && !(word.count == 2 && word.first?.isLetter == true))
+  }
+  public mutating func finish() -> [String] {
+    guard !fenced else { return [] }
+    let x = TextCleaner.clean(pending)
+    pending = ""
+    if !x.isEmpty { first = false }
+    return x.isEmpty ? [] : [x]
+  }
+}

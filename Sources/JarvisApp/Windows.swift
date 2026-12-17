@@ -1,0 +1,452 @@
+import JarvisAudio
+import JarvisBrain
+import JarvisControl
+import JarvisCore
+import SwiftUI
+
+@MainActor final class AppModel: ObservableObject {
+  @Published var state = AudioState.muted(.permissionMissing)
+  @Published var caption = "Starting"
+  @Published var heard = ""
+  @Published var reply = ""
+  @Published var problem = ""
+  @Published var activePTT = ""
+  @Published var activeMic = ""
+  @Published var micLevel: Float = 0
+  @Published var warning = ""
+  @Published var voiceWarning = ""
+  @Published var countdown = 0
+  @Published var pending: PendingAction?
+  @Published var config = ConfigStore.load()
+  @Published var anthropicKeyDraft = ""
+  @Published var geminiKeyDraft = ""
+  @Published var keyStatus = [BrainChoice: String]()
+  @Published var testStatus = [BrainChoice: String]()
+  private var tests = [BrainChoice: Task<Void, Never>]()
+  lazy var cloud = CloudBrainClient(spend: spend)
+  @Published var spent = 0.0
+  let spend = SpendTracker()
+  var stop: (() -> Void)?
+  var endCall: (() -> Void)?
+  var canEnd: Bool {
+    switch state {
+    case .muted, .listening: false
+    default: true
+    }
+  }
+  var canStop: Bool {
+    switch state {
+    case .thinking, .speaking, .acting: true
+    default: false
+    }
+  }
+  var newChat: (() -> Void)?
+  var brainStatus: String {
+    let label = "Brain: " + config.brainChoice.name
+    guard config.brainChoice.provider != nil || config.voiceEngine == .gemini else {
+      return label + " · Local ($0)"
+    }
+    return label + String(format: " · Today: $%.4f / $%.2f", spent, config.dailyBudgetUSD)
+  }
+  func updateSpend() {
+    Task { spent = await spend.today() }
+  }
+  func resetKeys() {
+    anthropicKeyDraft = ""
+    geminiKeyDraft = ""
+    for test in tests.values { test.cancel() }
+    tests.removeAll()
+    testStatus.removeAll()
+  }
+  func refreshKeys() {
+    for choice: BrainChoice in [.claudeHaiku, .geminiFlash] {
+      keyStatus[choice] = KeychainStore.status(choice)
+    }
+  }
+  func changeKey(_ choice: BrainChoice, value: String?) {
+    tests.removeValue(forKey: choice)?.cancel()
+    testStatus[choice] = nil
+    do {
+      if let value {
+        try KeychainStore.save(value, for: choice)
+      } else {
+        try KeychainStore.clear(choice)
+      }
+      if choice == .geminiFlash { voiceWarning = "" }
+      newChat?()
+      keyStatus[choice] = KeychainStore.status(choice)
+    } catch { testStatus[choice] = "Couldn't update Keychain. Check the key and Keychain access." }
+  }
+  func testKey(_ choice: BrainChoice) {
+    testStatus[choice] = "Testing…"
+    tests[choice] = Task {
+      let result = await cloud.testKey(choice)
+      guard !Task.isCancelled else { return }
+      testStatus[choice] = result
+      tests[choice] = nil
+    }
+  }
+  @Published var grants = Set<Permission>()
+  let voices = EnglishVoices().voices()
+  let mics = MicCatalog.devices()
+  var toggleStudio: (() -> Void)?, mute: (() -> Void)?, talk: (() -> Void)?,
+    testVoice: (() -> Void)?, settings: (() -> Void)?, save: (() -> Void)?,
+    grant: ((Permission) -> Void)?, confirm: ((ConfirmInput) -> Void)?
+  var symbol: String {
+    switch state {
+    case .muted: return "mic.slash"
+    case .speaking: return "speaker.wave.2.fill"
+    case .listening, .followUp: return "mic"
+    default: return "waveform.circle.fill"
+    }
+  }
+  var label: String {
+    if !problem.isEmpty && state == .listening { return "Jarvis" }
+    switch state {
+    case .muted(.studioManual), .muted(.studioAuto): return "Studio"
+    case .muted: return "Muted"
+    case .capturing: return "Listening"
+    case .listening: return "Ready"
+    case .followUp: return "Listening · \(countdown)s"
+    case .thinking: return "Thinking"
+    case .acting: return "Computer Use"
+    case .speaking: return "Speaking"
+    case .confirming: return "Confirm · \(countdown)s"
+    }
+  }
+}
+struct StatusView: View {
+  @ObservedObject var m: AppModel
+  var body: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Label("Jarvis · " + m.label, systemImage: m.symbol).font(.headline)
+      Text(m.brainStatus).font(.caption).fixedSize(horizontal: false, vertical: true)
+      Text(m.caption).font(.callout).foregroundStyle(.secondary)
+      if !m.activeMic.isEmpty {
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Mic: " + m.activeMic).font(.caption).foregroundStyle(.secondary)
+          ProgressView(value: Double(m.micLevel), total: 1).tint(m.micLevel > 0.25 ? .green : .gray)
+        }
+      }
+      if !m.warning.isEmpty {
+        Text(m.warning).font(.caption).foregroundStyle(.orange)
+      }
+      if !m.voiceWarning.isEmpty {
+        Text(m.voiceWarning).font(.caption).foregroundStyle(.orange)
+      }
+      Divider()
+      Button("End call") { m.endCall?() }.disabled(!m.canEnd)
+      Button("New chat") { m.newChat?() }
+      Button("Talk now") { m.talk?() }.disabled(
+        {
+          if case .muted = m.state { return true }
+          return m.pending != nil
+        }())
+      Button("Test voice") { m.testVoice?() }.disabled(
+        {
+          if case .muted = m.state { return true }
+          return m.pending != nil
+        }())
+      Button("Mute or unmute (⌥M)") { m.mute?() }
+      Button("Toggle Studio mode (⌥S)") { m.toggleStudio?() }
+      HStack {
+        Button("Settings…") { m.settings?() }
+        Spacer()
+        Button("Quit") { NSApp.terminate(nil) }
+      }
+    }.padding().frame(width: 290)
+  }
+}
+struct HUD: View {
+  @ObservedObject var m: AppModel
+  var body: some View {
+    VStack(spacing: 10) {
+      HStack(spacing: 8) {
+        Label("Jarvis · " + m.label, systemImage: m.symbol).font(.headline)
+        Spacer(minLength: 8)
+        if m.pending == nil && m.canEnd {
+          if m.canStop {
+            Button("Stop") { m.stop?() }
+              .buttonStyle(.borderedProminent)
+              .tint(.red)
+              .controlSize(.small)
+          }
+          Button("End") { m.endCall?() }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        }
+      }
+      if m.pending == nil {
+        Group {
+          if m.state == .listening && !m.problem.isEmpty {
+            Text(m.problem).lineLimit(3)
+          } else if case .speaking = m.state {
+            Text(m.reply.isEmpty ? "Preparing voice…" : m.reply)
+              .lineLimit(4).truncationMode(.head)
+          } else if m.canStop {
+            Text(m.reply.isEmpty ? m.heard : m.reply)
+              .foregroundStyle(m.reply.isEmpty ? .secondary : .primary)
+              .lineLimit(4).truncationMode(.head)
+          } else {
+            Text(m.heard).foregroundStyle(.secondary).lineLimit(2).truncationMode(.head)
+          }
+        }.font(.callout).multilineTextAlignment(.center).frame(minHeight: 54, maxHeight: 76)
+      }
+      if let pending = m.pending {
+        Text(pending.readback).fixedSize(horizontal: false, vertical: true)
+        HStack {
+          Button("Cancel") { m.confirm?(.escape) }.keyboardShortcut(.defaultAction)
+          Button("Confirm") {
+            guard let event = NSApp.currentEvent, event.type == .leftMouseUp, let cg = event.cgEvent
+            else {
+              m.confirm?(.escape)
+              return
+            }
+            m.confirm?(
+              .click(isSynthetic: cg.getIntegerValueField(.eventSourceUserData) == jarvisTag))
+          }
+        }
+      }
+    }.padding().frame(width: m.pending == nil ? 390 : 440).background(
+      .regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+  }
+}
+struct SettingsView: View {
+  @ObservedObject var m: AppModel
+  var body: some View {
+    Form {
+      Section("Brain") {
+        Picker("Brain", selection: $m.config.brainChoice) {
+          ForEach(BrainChoice.allCases, id: \.self) { choice in Text(choice.label).tag(choice) }
+        }
+        Text(
+          "Cloud brains receive conversation text and T3 titles, status and age. Mic audio stays local. Screenshots require a separate Cloud Vision opt-in."
+        )
+        .font(.caption).fixedSize(horizontal: false, vertical: true)
+        keyCard(.claudeHaiku, draft: $m.anthropicKeyDraft)
+        keyCard(.geminiFlash, draft: $m.geminiKeyDraft)
+        Stepper(
+          String(format: "Daily cloud cap · $%.2f", m.config.dailyBudgetUSD),
+          value: $m.config.dailyBudgetUSD, in: 0.10...20, step: 0.10)
+        Text(
+          "Estimated across both brains and Gemini speech. Resets at local midnight or when Jarvis quits."
+        )
+        .font(.caption).fixedSize(horizontal: false, vertical: true)
+      }
+      Section("Speech") {
+        Picker("Microphone", selection: $m.config.micUID) {
+          Text("System default").tag("")
+          ForEach(m.mics) { mic in Text(mic.name).tag(mic.id) }
+        }
+        Picker("Voice engine", selection: $m.config.voiceEngine) {
+          Text("macOS System Voice (Local, Free)").tag(VoiceEngine.system)
+          Text("Gemini Natural Voice (uses Gemini key)").tag(VoiceEngine.gemini)
+        }
+        if m.config.voiceEngine == .gemini {
+          Picker("Gemini voice", selection: $m.config.geminiVoice) {
+            ForEach(VoiceEngine.voices, id: \.self) { Text($0).tag($0) }
+          }
+          Text("Works with any brain, including Claude Haiku 5.5.")
+          if !m.voiceWarning.isEmpty { Text(m.voiceWarning).foregroundStyle(.orange) }
+          Text(
+            "Sends reply text to Google for speech. Private readbacks and confirmations use the Mac voice, as do replies when Gemini is unavailable."
+          )
+          .font(.caption).fixedSize(horizontal: false, vertical: true)
+        }
+        Picker(
+          m.config.voiceEngine == .gemini ? "Fallback voice" : "Voice", selection: $m.config.voiceID
+        ) {
+          Text("Best available").tag("")
+          ForEach(m.voices) { v in Text(v.name).tag(v.id) }
+        }
+        Picker("Speech speed", selection: $m.config.speechRate) {
+          Text("1.0x Normal").tag(1.0)
+          Text("1.1x Brisk").tag(1.1)
+          Text("1.2x Fast").tag(1.2)
+          Text("1.3x Faster").tag(1.3)
+        }
+        Toggle("Interrupt Jarvis by speaking", isOn: $m.config.bargeInEnabled)
+        Toggle("Echo cancellation", isOn: $m.config.voiceProcessing)
+        Toggle("Mute while another app uses the mic", isOn: $m.config.muteWhenOtherAppUsesMic)
+        Stepper("Confirmation timeout · \(m.config.timeout)s", value: $m.config.timeout, in: 8...20)
+        Picker("Push to talk", selection: $m.config.hotkeys[0]) {
+          Text("⌃Space (Control+Space)").tag(Hotkey(49, 4096))
+          Text("⌃J (Control+J)").tag(Hotkey(38, 4096))
+          Text("⌥J (Option/Alt+J)").tag(Hotkey(38, 2048))
+        }
+        Text(m.activePTT).font(.callout)
+        Text("Mute ⌥M     Studio ⌥S     Stop Esc     Kill Esc Esc")
+        if !m.warning.isEmpty { Text(m.warning).foregroundStyle(.orange) }
+      }
+      Section("Computer Use") {
+        Toggle(
+          "Enable Computer Use",
+          isOn: Binding(
+            get: { m.config.mode != nil },
+            set: {
+              m.config.mode = $0 ? .dryRun : nil
+              if !$0 { m.config.driveEnabled = false }
+            }))
+        if m.config.mode != nil {
+          Toggle("Allow Drive to use the keyboard and mouse", isOn: $m.config.driveEnabled)
+          Picker("Mode", selection: $m.config.mode) {
+            ForEach([ComputerUseMode.dryRun, .guide, .background, .drive], id: \.self) { mode in
+              Text(mode.rawValue).tag(Optional(mode)).disabled(
+                mode == .drive && !m.config.driveEnabled)
+            }
+          }
+          Toggle(
+            "Allow cloud vision (sends masked screenshots to selected cloud brain)",
+            isOn: $m.config.cloudVisionEnabled)
+          Text(
+            "Jarvis masks detected password fields in black. Other visible content and control labels go to the provider. Each step counts toward the daily cap."
+          )
+          .font(.caption).fixedSize(horizontal: false, vertical: true)
+          Toggle("Capture only the focused window", isOn: $m.config.singleApp)
+        }
+      }
+      Section("Permissions") {
+        permission(.microphone, "Microphone")
+        permission(.speechRecognition, "Speech Recognition")
+        if m.config.mode != nil {
+          permission(.screenRecording, "Screen & System Audio Recording")
+          Text("macOS asks you to Quit & Reopen Jarvis after granting this.").font(.caption)
+          permission(.accessibility, "System & App Protection Override")
+        }
+      }
+      Section("T3 projects") {
+        ForEach(m.config.projects.indices, id: \.self) { i in
+          HStack {
+            TextField("Alias", text: $m.config.projects[i].name)
+            TextField("Path", text: $m.config.projects[i].path)
+          }
+        }
+        Button("Add project") { m.config.projects.append(.init("", "")) }
+      }
+    }.formStyle(.grouped).frame(minWidth: 520, idealWidth: 580, minHeight: 420, idealHeight: 680)
+      .onChange(of: m.config) { _, _ in m.save?() }
+  }
+  func keyCard(_ choice: BrainChoice, draft: Binding<String>) -> some View {
+    let label = (choice.provider ?? "") + " API key"
+    let saved = m.keyStatus[choice] == "Key saved in Keychain"
+    return VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text(label).font(.headline)
+        Spacer()
+        Text(m.keyStatus[choice] ?? "").foregroundStyle(.secondary)
+      }
+      SecureField(label, text: draft, prompt: Text("Paste key here"))
+        .labelsHidden().textFieldStyle(.roundedBorder)
+      HStack {
+        Button("Save") {
+          m.changeKey(choice, value: draft.wrappedValue)
+          draft.wrappedValue = ""
+        }.disabled(draft.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        Button("Clear") {
+          m.changeKey(choice, value: nil)
+          draft.wrappedValue = ""
+        }.disabled(!saved)
+        Button("Test") { m.testKey(choice) }
+          .disabled(
+            !draft.wrappedValue.isEmpty || m.testStatus[choice] == "Testing…"
+              || (!saved && m.keyStatus[choice] != "Using environment key")
+          )
+          .help("Check the saved key without generating a reply.")
+        if draft.wrappedValue.isEmpty, let result = m.testStatus[choice] {
+          Text(result).font(.caption).fixedSize(horizontal: false, vertical: true)
+        }
+      }.buttonStyle(.bordered)
+    }.padding(.vertical, 4)
+  }
+  func permission(_ p: Permission, _ label: String) -> some View {
+    HStack {
+      Text(label)
+      Spacer()
+      if m.grants.contains(p) {
+        Text("Granted").foregroundStyle(.secondary)
+      } else {
+        Button("Grant…") { m.grant?(p) }
+      }
+    }
+  }
+}
+final class SettingsWindow: NSWindow {
+  override func close() {
+    onClose?()
+    super.close()
+  }
+  var onClose: (() -> Void)?
+}
+private final class ConfirmationPanel: NSPanel {
+  var confirming = false
+  override var canBecomeKey: Bool { confirming }
+  override func keyDown(with event: NSEvent) {
+    if event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 53 {
+      cancel?()
+      return
+    }
+    super.keyDown(with: event)
+  }
+  var cancel: (() -> Void)?
+}
+@MainActor final class Windows: NSObject {
+  let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength),
+    popover = NSPopover()
+  private let panel = ConfirmationPanel(
+    contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered,
+    defer: false)
+  let settings = SettingsWindow(
+    contentRect: .zero, styleMask: [.titled, .closable, .resizable], backing: .buffered,
+    defer: false)
+  let model: AppModel
+  init(_ m: AppModel) {
+    model = m
+    super.init()
+    item.button?.target = self
+    item.button?.action = #selector(show)
+    let controller = NSViewController()
+    controller.view = NSHostingView(rootView: StatusView(m: m))
+    popover.contentViewController = controller
+    popover.behavior = .transient
+    settings.onClose = { [weak m] in m?.resetKeys() }
+    settings.title = "Jarvis"
+    settings.isReleasedWhenClosed = false
+    settings.contentView = NSHostingView(rootView: SettingsView(m: m))
+    settings.setContentSize(NSSize(width: 580, height: 680))
+    settings.center()
+    m.settings = { [weak self] in
+      self?.popover.performClose(nil)
+      NSApp.activate(ignoringOtherApps: true)
+      self?.model.refreshKeys()
+      self?.settings.makeKeyAndOrderFront(nil)
+    }
+    panel.cancel = { [weak m] in m?.confirm?(.escape) }
+    panel.isOpaque = false
+    panel.backgroundColor = .clear
+    panel.level = .floating
+    panel.hidesOnDeactivate = false
+    panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    panel.contentView = NSHostingView(rootView: HUD(m: m))
+    refresh()
+  }
+  @objc func show() {
+    model.updateSpend()
+    if let b = item.button { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
+  }
+  func refresh() {
+    panel.confirming = model.pending != nil
+    item.button?.image = NSImage(
+      systemSymbolName: model.symbol, accessibilityDescription: model.label)
+    switch model.state {
+    case .listening where model.problem.isEmpty, .muted: panel.orderOut(nil)
+    default:
+      guard let screen = NSScreen.main else { return }
+      let size = panel.contentView?.fittingSize ?? .zero
+      panel.setFrame(
+        .init(
+          x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.minY + 48,
+          width: size.width, height: size.height), display: true)
+      panel.orderFrontRegardless()
+    }
+  }
+}

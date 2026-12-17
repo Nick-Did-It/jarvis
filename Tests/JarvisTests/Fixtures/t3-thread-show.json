@@ -1,0 +1,16 @@
+{
+  "messages": [
+    {
+      "role": "assistant",
+      "text": "Old."
+    },
+    {
+      "role": "assistant",
+      "text": "**Which** kite? Red or blue? Choose one."
+    },
+    {
+      "role": "user",
+      "text": "ignored"
+    }
+  ]
+}

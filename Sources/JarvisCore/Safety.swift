@@ -1,0 +1,272 @@
+import Foundation
+import Synchronization
+
+public let jarvisTag: Int64 = 0x4A41_5256
+public final class KillSwitch: Sendable {
+  private let flag = Atomic(false), handlers = Mutex<[@Sendable () -> Void]>([])
+  public init() {}
+  public var isEngaged: Bool { flag.load(ordering: .acquiring) }
+  public func engage() {
+    if !flag.exchange(true, ordering: .acquiringAndReleasing) {
+      for h in handlers.withLock({ $0 }) { h() }
+    }
+  }
+  public func reset() { flag.store(false, ordering: .releasing) }
+  public func register(_ h: @escaping @Sendable () -> Void) { handlers.withLock { $0.append(h) } }
+}
+public struct DoubleEscDetector: Sendable {
+  private var last: Instant?
+  public init() {}
+  public mutating func press(at t: Instant) -> Bool {
+    if let last, last.duration(to: t) <= .seconds(1) {
+      self.last = nil
+      return true
+    }
+    last = t
+    return false
+  }
+}
+extension PendingAction {
+  public init(_ kind: Kind, now: Instant = .now, timeout: Int = 12) {
+    self.kind = kind
+    id = UUID()
+    createdAt = now
+    self.timeout = .seconds(min(20, max(8, timeout)))
+    func brief(_ m: String) -> String {
+      let w = m.split(whereSeparator: \.isWhitespace)
+      return w.prefix(25).joined(separator: " ")
+        + (w.count > 25 ? " …and \(w.count-25) more words" : "")
+    }
+    let s: String
+    switch kind {
+    case .t3Start(let p):
+      s = "New \(p.preset.rawValue.capitalized) thread in \(p.project.name): '\(brief(p.message))'."
+    case .t3Send(let p):
+      s =
+        "Reply to '\(p.thread.title)'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
+        + ": '\(brief(p.message))'."
+    case .ui(let a, _): s = "Allow \(a.description)?"
+    }
+    readback = (s + " Confirm or cancel?").replacingOccurrences(
+      of: #"\byes\b"#, with: "affirmative", options: [.caseInsensitive, .regularExpression])
+  }
+}
+public func confirmation(_ input: ConfirmInput, reprompted: Bool) -> ConfirmOutcome {
+  switch input {
+  case .escape, .timeout: return .cancelled
+  case .click(let synthetic): return synthetic ? .cancelled : .confirmed
+  case .transcript(let t):
+    switch TextCleaner.normalize(t) {
+    case "yes", "yes send it", "send it", "confirm": return .confirmed
+    case "no", "cancel", "stop", "dont", "nope": return .cancelled
+    default: return reprompted ? .cancelled : .reprompt
+    }
+  }
+}
+public func resolve(
+  _ p: PendingAction, _ input: ConfirmInput, reprompted: Bool, now: Instant = .now
+) -> ConfirmOutcome {
+  now >= p.createdAt.advanced(by: p.timeout)
+    ? .cancelled : confirmation(input, reprompted: reprompted)
+}
+public let deniedApps: Set<String> = [
+  "com.1password.1password", "com.agilebits.onepassword7", "com.bitwarden.desktop",
+  "com.apple.Passwords", "com.apple.keychainaccess",
+  "com.apple.systempreferences", "com.apple.SecurityAgent", "net.nickdidit.jarvis",
+  Bundle.main.bundleIdentifier ?? "net.nickdidit.jarvis",
+]
+public let mailApps: Set<String> = [
+  "com.apple.mail", "ch.protonmail.desktop",
+]
+public func isMailApp(_ id: String) -> Bool {
+  let s = id.lowercased()
+  return mailApps.contains { $0.lowercased() == s } || (s.contains("proton") && s.contains("mail"))
+}
+public let browsers: Set<String> = [
+  "com.apple.Safari", "com.google.Chrome", "company.thebrowser.Browser", "org.mozilla.firefox",
+  "com.openai.atlas", "com.openai.atlas.browser", "com.brave.Browser", "com.microsoft.edgemac",
+]
+public let money = [
+  "bank", "chase", "paypal", "venmo", "stripe", "coinbase", "robinhood", "schwab", "fidelity",
+  "public.com", "checkout", "wallet", "upwork connects",
+]
+public let secrets = ["password", "passcode", "cvv", "card number", "ssn", "one-time code", "2fa"]
+public let risks = [
+  "send", "post", "reply", "forward", "submit", "publish", "deploy", "merge", "push", "delete",
+  "remove", "trash", "erase", "empty", "pay", "buy", "purchase", "order", "checkout", "subscribe",
+  "transfer", "sign in", "log in", "quit", "close", "discard", "don't save", "dont save",
+]
+public func denied(_ id: String) -> Bool {
+  let s = id.lowercased()
+  return id.isEmpty || deniedApps.contains { $0.lowercased() == s }
+    || ["1password", "onepassword", "bitwarden", "dashlane", "lastpass", "keepass"].contains(
+      where: s.contains)
+    || (s.contains("proton") && s.contains("pass"))
+}
+public func matches(_ text: String, _ words: [String]) -> Bool {
+  let s = TextCleaner.normalize(text).replacingOccurrences(of: " ", with: "")
+  return words.contains {
+    s.contains(TextCleaner.normalize($0).replacingOccurrences(of: " ", with: ""))
+  }
+}
+extension UIAction {
+  public var target: TargetSpec? {
+    switch self {
+    case .locate(let t, _), .highlight(let t, _, _), .axPress(let t), .axFocus(let t),
+      .axSetValue(let t, _), .click(let t, _, _):
+      return t
+    default: return nil
+    }
+  }
+  public var posts: Bool {
+    switch self {
+    case .say, .wait, .done, .locate, .highlight: return false
+    default: return true
+    }
+  }
+  public var description: String {
+    switch self {
+    case .openApp(let name): return "opening " + name
+    case .typeText(let s), .axSetValue(_, let s): return "entering “\(s)”"
+    case .keyCombo(let k, let mods):
+      return (mods.map(\.rawValue).sorted() + [k.rawValue]).joined(separator: " ")
+    default:
+      return String(String(describing: self).prefix(while: { $0 != "(" })) + " "
+        + (target?.title ?? target?.identifier ?? "this control")
+    }
+  }
+  public func validate(bundle: String? = nil) throws {
+    if let t = target {
+      guard !t.bundleID.isEmpty, bundle == nil || t.bundleID == bundle,
+        (t.axPath ?? []).allSatisfy({ $0 >= 0 }), t.point?.x.isFinite != false,
+        t.point?.y.isFinite != false
+      else { throw ErrorCode.invalid }
+    }
+    switch self {
+    case .say(let s), .done(let s), .highlight(_, let s, _), .locate(_, let s):
+      guard s.count <= 200 else { throw ErrorCode.invalid }
+    case .typeText(let s), .axSetValue(_, let s):
+      guard s.count <= 500,
+        !s.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) })
+      else { throw ErrorCode.invalid }
+    case .openApp(let name):
+      guard !TextCleaner.normalize(name).isEmpty, name.count <= 100,
+        name.rangeOfCharacter(from: .controlCharacters) == nil, !name.contains("/")
+      else { throw ErrorCode.invalid }
+    case .wait(let n): guard (0...3000).contains(n) else { throw ErrorCode.invalid }
+    case .scroll(let x, let y):
+      guard (-20...20).contains(x), (-20...20).contains(y) else { throw ErrorCode.invalid }
+    case .click(_, _, let n): guard (1...2).contains(n) else { throw ErrorCode.invalid }
+    default: break
+    }
+  }
+}
+extension ActionStep: Decodable {
+  // Codable skips extra keys by default. Reject unknown model output before resolving a target.
+  public static func decode(_ data: Data, bundle: String) throws -> ActionStep {
+    guard data.count <= 32768 else { throw ErrorCode.invalid }
+    let step = try JSONDecoder().decode(Self.self, from: data)
+    try step.action.validate(bundle: bundle)
+    let raw = try JSONSerialization.jsonObject(with: data)
+    let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(step))
+    func sameFields(_ lhs: Any, _ rhs: Any) -> Bool {
+      if let a = lhs as? [String: Any], let b = rhs as? [String: Any] {
+        return a.keys == b.keys
+          && a.allSatisfy { key, value in b[key].map { sameFields(value, $0) } ?? false }
+      }
+      return true
+    }
+    guard sameFields(raw, encoded) else { throw ErrorCode.invalid }
+    return step
+  }
+  enum Keys: String, CodingKey { case action, why }
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: Keys.self)
+    action = try c.decode(UIAction.self, forKey: .action)
+    why = try c.decode(String.self, forKey: .why)
+    try action.validate()
+  }
+}
+public func evaluate(_ a: UIAction, _ c: GateContext) -> GateDecision {
+  if c.killEngaged { return .deny(.killed) }
+  if a.posts && c.mode != .drive {
+    guard c.mode == .background else { return .deny(.mode) }
+    switch a {
+    case .axPress, .axFocus, .axSetValue, .scroll: break
+    default: return .deny(.mode)
+    }
+  }
+  let id = c.frontmostBundleID
+  guard (try? a.validate(bundle: id)) != nil else { return .deny(.invalid) }
+  if denied(id)
+    || (browsers.contains(id)
+      && ((c.windowTitle ?? "").isEmpty || matches(c.windowTitle ?? "", money)))
+  {
+    return .deny(.blocked)
+  }
+  let t = c.target
+  let info = [
+    t?.title, t?.identifier, t?.label, t?.role, t?.subrole, a.target?.title, a.target?.identifier,
+  ].compactMap { $0 }.joined(separator: " ")
+  if c.secureInputActive || t?.isSecure == true || info.contains("AXSecureTextField")
+    || matches(info, secrets)
+  {
+    return .deny(.secure)
+  }
+  if case .openApp(let name) = a {
+    let blocked = [
+      "passwords", "1password", "bitwarden", "keychain access", "system settings",
+      "system preferences", "securityagent", "jarvis", "proton pass",
+    ]
+    if blocked.contains(TextCleaner.normalize(name)) || denied(name) { return .deny(.blocked) }
+    return c.actionsInLastSecond >= 4 ? .deny(.rate) : .allow
+  }
+  let shell = ["terminal", "iterm", "ghostty", "warp", "t3"].contains {
+    id.lowercased().contains($0)
+  }
+  switch a {
+  case .typeText(let s), .axSetValue(_, let s):
+    if t?.role?.isEmpty != false { return .confirm(.unknown) }
+    if shell { return .confirm(.terminal) }
+    if matches(s, risks) { return .confirm(.sensitive) }
+  case .keyCombo(let k, let m):
+    if k == .delete || (m.contains(.command) && [.q, .w, .escape, .return].contains(k)) {
+      return .confirm(.shortcut)
+    }
+    if isMailApp(id), m.contains(.command) || k == .return {
+      return .confirm(.sensitive)
+    }
+    if k == .return
+      && (shell
+        || ["ichat", "mobilesms", "messages", "slack", "discord", "whatsapp", "telegram", "signal"]
+          .contains(
+            where: { id.lowercased().contains($0) }))
+    {
+      return .confirm(.terminal)
+    }
+    if k == .return || (k == .space && t?.role == "AXButton") { return .confirm(.shortcut) }
+  case .click, .axPress:
+    if browsers.contains(id), ["AXTab", "AXRadioButton"].contains(t?.role ?? ""),
+      matches(info, money)
+    {
+      return .deny(.blocked)
+    }
+    if matches(info, risks) { return .confirm(.sensitive) }
+    if case .click(let target, _, _) = a, target.point != nil, c.mode == .drive,
+      let role = t?.role,
+      [
+        "AXTab", "AXRadioButton", "AXSearchField", "AXTextField",
+        "AXLink", "AXDockItem", "AXApplicationDockItem",
+      ].contains(role)
+    {
+      return c.actionsInLastSecond >= 4 ? .deny(.rate) : .allow
+    }
+    if [t?.title, t?.identifier, t?.label].compactMap({ $0 }).joined().isEmpty {
+      return .confirm(.unknown)
+    }
+  default: break
+  }
+  if a.posts && matches(info, risks) { return .confirm(.sensitive) }
+  if c.actionsInLastSecond >= 4 { return .deny(.rate) }
+  return .allow
+}

@@ -1,0 +1,702 @@
+import AppKit
+import JarvisAudio
+import JarvisBrain
+import JarvisControl
+import JarvisCore
+import JarvisT3
+
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+  let model = AppModel()
+  var coordinator: Orchestrator!
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    coordinator = Orchestrator(model)
+    coordinator.start()
+  }
+  func applicationWillTerminate(_ notification: Notification) { coordinator.shutdown() }
+  func applicationShouldSaveApplicationState(_ sender: NSApplication) -> Bool { false }
+}
+@MainActor final class Orchestrator {
+  let m: AppModel, windows: Windows
+  let audio = AudioPipeline(), asr = SpeechRecognizerLoop(), studio = StudioMonitor(),
+    keys = HotkeyCenter(), broker = PermissionsBroker()
+  lazy var localSpeech = SpeechSinkAV(audio.player)
+  lazy var sink = HybridSpeechSink(localSpeech) { [weak m] text, voice in
+    guard let m else { throw CancellationError() }
+    defer { m.updateSpend() }
+    do {
+      let audio = try await m.cloud.synthesize(text, voice: voice, cap: m.config.dailyBudgetUSD)
+      try Task.checkCancellation()
+      m.voiceWarning = ""
+      return audio
+    } catch {
+      try Task.checkCancellation()
+      let reason: String
+      switch error {
+      case CloudError.http(let code): reason = "Gemini voice returned HTTP \(code)."
+      case CloudError.missing: reason = "Add a Gemini key to use natural speech."
+      case CloudError.cap: reason = "Daily cloud cap reached."
+      default: reason = "Gemini voice is unavailable."
+      }
+      m.voiceWarning = reason + " Using the Mac voice."
+      throw error
+    }
+  }
+  let kill = KillSwitch(), apple = FoundationModelBrain(), ollama = OllamaClient()
+  lazy var brain = BrainRouter(apple, ollama, cloud: m.cloud) { [locks = m.config.lockFiles] in
+    await SystemResourceProbe.snapshot(lockFiles: locks)
+  }
+  var conversation = Conversation()
+  let runner: T3Runner, cache: T3StatusCache
+  var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget()
+  var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
+    soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
+    partialQuietDeadline: Instant?, lastLevelAt: Instant?
+  var pendingInput: ConfirmInput?, tail = [String](), lastReply: String?, partial = "",
+    streamed = false, generating = false, firstTokenRecorded = false
+  var lastReplyLocal = false
+  var lastRefresh = Instant.now, lastPoll = Instant.now, sessionStart: Instant?
+  var computer: ((String, UIAction?) -> Void)?, cancelControl: (() -> Void)?,
+    release: (() -> Void)?, onConfirmed: ((Bool) -> Void)?, configureControl: (() -> Void)?,
+    tapActive = false
+  let tap = EventTapMonitor()
+  lazy var executor = ComputerUseExecutor(broker, kill, tap)
+  let index = AppIndex()
+  init(_ model: AppModel) {
+    m = model
+    windows = Windows(model)
+    runner = T3Runner(path: model.config.t3Path)
+    cache = T3StatusCache(runner)
+  }
+  func start() {
+    wireControl()
+    if !m.config.driveEnabled && m.config.mode == .drive { m.config.mode = .dryRun }
+    m.save = { [weak self] in self?.settingsChanged() }
+    m.stop = { [weak self] in self?.endTurn(clearSession: false) }
+    m.endCall = { [weak self] in self?.endTurn(clearSession: true) }
+    m.newChat = { [weak self] in self?.event(.doubleEscape) }
+    m.mute = { [weak self] in self?.event(.muteToggled) }
+    m.toggleStudio = { [weak self] in self?.event(.studioManualToggled) }
+    m.talk = { [weak self] in
+      guard let self else { return }
+      self.windows.popover.performClose(nil)
+      self.key(0, true)
+      self.key(0, false)
+    }
+    m.testVoice = { [weak self] in
+      guard let self else { return }
+      self.windows.popover.performClose(nil)
+      guard self.m.pending == nil else { return }
+      self.abortTurn()
+      self.turn()
+      self.say("Jarvis is online and listening.")
+    }
+    m.grant = { [weak self] p in
+      guard let self else { return }
+      broker.grant(p, mode: m.config.mode)
+      configureControl?()
+    }
+    m.confirm = { [weak self] in self?.answer($0) }
+    audio.onBargeIn = { [weak self] in self?.interrupt() }
+    audio.onFrames = { [weak self] frames, _ in self?.asr.append(frames) }
+    audio.onEvent = { [weak self] event, time in self?.vad(event, time) }
+    audio.onLevel = { [weak self] peak in
+      guard let self else { return }
+      let now = Instant.now
+      if let last = self.lastLevelAt, last.duration(to: now) < .milliseconds(80) { return }
+      self.lastLevelAt = now
+      // Logarithmic meter mapping (-60 dBFS..0 dBFS -> 0..1) so studio preamps are visible.
+      let db = 20 * log10(max(peak, 0.00001))
+      self.m.micLevel = Float(max(0, min(1, (db + 60) / 60)))
+    }
+    asr.onPartial = { [weak self] text in self?.heard(text) }
+    asr.onFinal = { [weak self] text in self?.final(text) }
+    asr.onFailure = { [weak self] in self?.failedRecognition() }
+    sink.onStarted = { [weak self] t in
+      guard let self, self.cfg.turn == t else { return }
+      self.audio.speechBegan()
+      self.clock.record(.ttsFirstAudio)
+    }
+    sink.onChunkStarted = { [weak self] text, duration in
+      self?.revealSpokenChunk(text, duration: duration)
+    }
+    localSpeech.onFailure = { [weak self] t in
+      guard let self, self.cfg.turn == t else { return }
+      DiagnosticsLog.error(t, .audio)
+      self.abortTurn()
+      self.event(.escape)
+      self.showProblem("Voice playback failed. Check the output device or choose another voice.")
+    }
+    sink.onFinished = { [weak self] t in self?.finished(t) }
+    studio.onChange = { [weak self] cause in self?.event(.studioChanged(cause)) }
+    keys.onKey = { [weak self] key, down in self?.key(key, down) }
+    configure()
+    Task {
+      await brain.monitor()
+      await broker.launch()
+      m.grants = broker.status(m.config.mode)
+      configureControl?()
+      studio.start()
+      enable()
+      prefetch()
+      // Show the menu-bar popover once on launch so the user sees Jarvis is running and its state.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self = self] in
+        self?.windows.show()
+      }
+      timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self = self] _ in
+        MainActor.assumeIsolated { self?.tick() }
+      }
+    }
+  }
+  func enable() {
+    guard m.state == .muted(.permissionMissing) else { return }
+    guard requiredPermissions(nil).isSubset(of: m.grants), asr.available else {
+      m.caption = "On-device speech unavailable. Check permissions."
+      return
+    }
+    m.state = .listening
+    if let cause = studio.cause { event(.studioChanged(cause)) } else { startEngine() }
+    windows.refresh()
+  }
+  func startEngine() {
+    if let cause = studio.cause {
+      event(.studioChanged(cause))
+      return
+    }
+    do {
+      try audio.start()
+      cfg.voiceProcessing = audio.usingVoiceProcessing
+      m.activeMic = audio.activeMicName
+      m.caption = "Ready. Say \"Jarvis\" or use push-to-talk."
+    } catch {
+      m.state = .muted(.permissionMissing)
+      m.caption = "Microphone unavailable."
+      DiagnosticsLog.error(cfg.turn, .audio)
+    }
+  }
+  func configure() {
+    cfg.timeout = m.config.timeout
+    audio.voiceProcessing = m.config.voiceProcessing
+    // Both voices share the player. Apply the multiplier just once, including fallback.
+    let usePitch = m.config.voiceEngine == .gemini
+    audio.speechRate = usePitch ? m.config.speechRate : 1
+    localSpeech.speechRate = usePitch ? 1 : m.config.speechRate
+    audio.micUID = m.config.micUID
+    m.activeMic = audio.activeMicName
+    studio.other = m.config.muteWhenOtherAppUsesMic
+    localSpeech.voiceID = m.config.voiceID
+    if m.config.voiceEngine == .system { m.voiceWarning = "" }
+    sink.voiceEngine = m.config.voiceEngine
+    sink.geminiVoice = m.config.geminiVoice
+    let ok = keys.configure(m.config.hotkeys)
+    let selected = m.config.hotkeys[0]
+    let label: String
+    switch selected {
+    case Hotkey(49, 4096): label = "⌃Space"
+    case Hotkey(38, 4096): label = "⌃J"
+    case Hotkey(38, 2048): label = "⌥J"
+    default: label = "custom shortcut"
+    }
+    m.activePTT =
+      keys.pushToTalkRegistered
+      ? "Push to talk is active on " + label + ". Tap once or hold to talk."
+      : "Push to talk is unavailable. Use Talk now."
+    if selected == Hotkey(49, 4096) && HotkeyCenter.conflict() {
+      m.warning =
+        "⌃Space also switches input sources in macOS. Choose ⌃J or ⌥J, or change Keyboard Shortcuts."
+    } else if !keys.pushToTalkRegistered {
+      m.warning = "Couldn’t register " + label + ". Choose another shortcut."
+    } else {
+      m.warning = ok ? "" : "Couldn’t register the mute or Studio shortcut."
+    }
+  }
+  func settingsChanged() {
+    if !m.config.driveEnabled && m.config.mode == .drive { m.config.mode = .dryRun }
+    let restart =
+      (audio.voiceProcessing != m.config.voiceProcessing || audio.micUID != m.config.micUID)
+      && audio.engine.isRunning
+    event(.doubleEscape)
+    if restart { audio.stop() }
+    configure()
+    studio.update()
+    configureControl?()
+    if restart, case .listening = m.state { startEngine() }
+    do { try ConfigStore.save(m.config) } catch { m.warning = "Could not save settings." }
+    Task {
+      await cache.clear()
+      prefetch()
+    }
+  }
+  func tick() {
+    let now = Instant.now
+    if windows.settings.isVisible || m.state == .muted(.permissionMissing),
+      lastPoll.duration(to: now) >= .seconds(2)
+    {
+      lastPoll = now
+      m.grants = broker.status(m.config.mode)
+      enable()
+    }
+    if lastRefresh.duration(to: now) >= .seconds(60) {
+      lastRefresh = now
+      m.updateSpend()
+      prefetch()
+    }
+    if m.state == .listening && !audio.engine.isRunning {
+      cancelRecognition()
+      startEngine()
+    }
+    if let start = sessionStart, start.duration(to: now) >= .seconds(300) { resetSession() }
+    if let end = finalDeadline, end <= now { failedRecognition() }
+    if let quiet = partialQuietDeadline, quiet <= now {
+      partialQuietDeadline = nil
+      if case .capturing(.pushToTalk(hold: true), _) = m.state {
+        // Hold-to-talk ends on key release, not silence.
+      } else if case .capturing = m.state, !partial.isEmpty {
+        endRecognition()
+      }
+    }
+    if let start = started {
+      if case .listening = m.state, start.duration(to: now) >= .milliseconds(3500) {
+        cancelRecognition()
+      } else if case .followUp = m.state {
+        // The follow-up window owns the deadline until speech starts.
+      } else if start.duration(to: now) >= .seconds(12) {
+        endRecognition()
+      }
+    }
+    switch m.state {
+    case .followUp(let d), .confirming(_, let d):
+      m.countdown = max(0, Int(now.duration(to: d).components.seconds) + 1)
+    default: break
+    }
+    event(.tick(now))
+  }
+  func prefetch() {
+    if case .muted = m.state { return }
+    let projects = m.config.projects
+    Task { await cache.refresh(projects, lockFiles: m.config.lockFiles) }
+  }
+  func showProblem(_ text: String) {
+    m.caption = text
+    m.problem = text
+    windows.refresh()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 4) { [weak self] in
+      guard let self, self.m.problem == text else { return }
+      self.m.problem = ""
+      self.windows.refresh()
+    }
+  }
+  func turn() {
+    cfg.turn &+= 1
+    clock = TurnClock(cfg.turn)
+    streamed = false
+    firstTokenRecorded = false
+    revealTask?.cancel()
+    revealTask = nil
+    m.reply = ""
+    generating = false
+    // A noise burst alone must never re-arm control.
+  }
+  func key(_ id: UInt32, _ down: Bool) {
+    if id == 0 {
+      if case .muted = m.state { return }
+      if case .confirming = m.state { return }
+      if down {
+        abortTurn()
+        turn()
+        kill.reset()
+        cfg.pttStart = .now
+        clock.record(.pttDown)
+        prefetch()
+        event(.pttDown)
+      } else {
+        clock.record(.pttUp)
+        event(.pttUp)
+      }
+    } else if down {
+      switch id {
+      case 1: event(.muteToggled)
+      case 2: event(.studioManualToggled)
+      case 3: escape()
+      default: break
+      }
+    }
+  }
+  func escape() {
+    if esc.press(at: .now) {
+      event(.doubleEscape)
+    } else {
+      abortTurn()
+      event(.escape)
+    }
+  }
+  func arm(_ value: Bool) { keys.arm(!tapActive && (value || m.config.mode != nil)) }
+  func event(_ e: AudioEvent) {
+    let old = m.state
+    if case .followUp = old, e == .vadStart { kill.reset() }
+    let (new, effects) = reduce(old, e, now: .now, config: cfg)
+    if old != new {
+      if case .followUp = new { m.countdown = 20 }
+      m.problem = ""
+      m.state = new
+    }
+    if case .capturing = new {
+      audio.hang = 1100
+    } else {
+      audio.hang = new == .listening ? 750 : 1100
+    }
+    if case .speaking = new {
+      audio.bargeInEnabled = m.config.bargeInEnabled
+    } else {
+      audio.bargeInEnabled = false
+    }
+    for effect in effects {
+      switch effect {
+      case .startEngine: startEngine()
+      case .stopEngine:
+        audio.stop()
+        purge()
+      case .startRecognition(let ms): begin(ms, .now)
+      case .stopRecognition:
+        if case .capturing = new { endRecognition() } else { cancelRecognition() }
+      case .stopSpeechNow: stopSpeech()
+      case .armEscape: arm(true)
+      case .disarmEscape: arm(false)
+      case .speak(let text):
+        cfg.reprompted = true
+        cfg.readbackEnd = nil
+        cancelRecognition()
+        enqueueSpeech(text, localOnly: true)
+      case .earcon(let sound): audio.play(sound)
+      case .route(let text, _): route(text)
+      case .resolvePending(let confirmed): resolved(confirmed)
+      case .engageKillSwitch:
+        clock.record(.killEvent)
+        kill.engage()
+        release?()
+        stopSpeech()
+        purge()
+        clock.record(.killDone)
+      case .mark(let mark, _): clock.record(mark)
+      }
+    }
+    if old != new {
+      if new == .listening {
+        // Keep short-term conversation memory across turns until the 5-minute idle timeout or mute.
+        m.caption = "Ready. Say \"Jarvis\" or use push-to-talk."
+      } else if case .muted(.studioAuto(let cause)) = new {
+        m.caption = "Auto-muted: \(cause.label)."
+      } else if case .muted(.studioManual) = new {
+        m.caption = "Studio mode on (press ⌥S to resume)."
+      } else if case .muted(.manual) = new {
+        m.caption = "Muted (press ⌥M to resume)."
+      }
+      windows.refresh()
+    }
+  }
+  func resetSession() {
+    sessionStart = nil
+    apple.resetSession()
+    conversation.clear()
+    m.reply = ""
+    lastReply = nil
+    tail = []
+  }
+  func revealSpokenChunk(_ chunk: String, duration: Double) {
+    revealTask?.cancel()
+    let words = chunk.split(whereSeparator: \.isWhitespace).map(String.init)
+    guard !words.isEmpty else { return }
+    let speed = m.config.voiceEngine == .gemini ? max(0.85, m.config.speechRate) : 1.0
+    let total = max(0.25, (duration / speed) * 0.92)
+    let stepMs = max(35, Int((total * 1000) / Double(words.count)))
+    revealTask = Task { @MainActor [weak self] in
+      for (idx, word) in words.enumerated() {
+        guard let self, !Task.isCancelled else { return }
+        let next = self.m.reply.isEmpty ? word : self.m.reply + " " + word
+        self.m.reply = String(next.suffix(240))
+        if idx + 1 < words.count {
+          try? await Task.sleep(for: .milliseconds(stepMs))
+        }
+      }
+    }
+  }
+  func stopSpeech() {
+    revealTask?.cancel()
+    revealTask = nil
+    audio.speechEnded()
+    if sink.isSpeaking {
+      clock.record(.bargeInEvent)
+      sink.stopNow()
+      clock.record(.speechStopped)
+    }
+  }
+  func endTurn(clearSession: Bool) {
+    guard m.canEnd else { return }
+    abortTurn()
+    if clearSession { resetSession() }
+    m.countdown = 0
+    m.reply = ""
+    event(.escape)
+  }
+  func interrupt() {
+    guard case .speaking = m.state, m.config.bargeInEnabled else { return }
+    abortTurn()
+    turn()
+    clock.record(.vadStart)
+    event(.bargeIn(.voice))
+  }
+  func abortTurn() {
+    stopSpeech()
+    job?.cancel()
+    job = nil
+    cancelControl?()
+    generating = false
+    cancelRecognition()
+    Task { await brain.stop() }
+  }
+  func purge() {
+    abortTurn()
+    onConfirmed?(false)
+    onConfirmed = nil
+    m.pending = nil
+    pendingInput = nil
+    resetSession()
+    audio.clear()
+    partial = ""
+    Task { await cache.clear() }
+  }
+  func shutdown() {
+    kill.engage()
+    release?()
+    purge()
+    audio.stop()
+  }
+  func begin(_ ms: Int, _ t: Instant) {
+    cancelRecognition()
+    started = t
+    soundStart = t
+    partial = ""
+    do {
+      try asr.begin(
+        preRoll: audio.preRoll(ms),
+        contextualStrings: ["Jarvis", "Hey Jarvis", "Jarvis wake up", "Wake up Jarvis"])
+    } catch { failedRecognition() }
+  }
+  func cancelRecognition() {
+    started = nil
+    finalDeadline = nil
+    partialQuietDeadline = nil
+    asr.cancel()
+    partial = ""
+    m.heard = ""
+  }
+  func endRecognition() {
+    guard started != nil else { return }
+    started = nil
+    partialQuietDeadline = nil
+    finalDeadline = .now.advanced(by: .seconds(2))
+    asr.end()
+  }
+  func failedRecognition() {
+    if let usable = m.state.transcript(final: nil, partial: partial) {
+      final(usable)
+      return
+    }
+    cancelRecognition()
+    if case .capturing = m.state {
+      event(.error(.audio))
+      showProblem("I didn’t catch that. Try Talk now or check the mic level.")
+    } else if case .followUp = m.state {
+      event(.escape)
+    }
+  }
+  func vad(_ e: AudioEvent, _ t: Instant) {
+    if e == .vadStart {
+      soundStart = t
+      switch m.state {
+      case .listening:
+        guard quietUntil.map({ $0 <= t }) ?? true, budget.admit(t) else { return }
+        turn()
+        clock.record(.vadStart)
+        begin(400, t)
+      case .speaking where audio.usingVoiceProcessing:
+        interrupt()
+      case .followUp:
+        started = t
+        turn()
+        clock.record(.vadStart)
+        event(.vadStart)
+      case .confirming:
+        if let end = cfg.readbackEnd, t >= end.advanced(by: .milliseconds(150)) {
+          let elapsed = end.duration(to: t).components
+          let elapsedMs =
+            Int(elapsed.seconds) * 1000
+            + Int(elapsed.attoseconds / 1_000_000_000_000_000)
+          begin(min(100, (elapsedMs - 150).clamped), t)
+        }
+      default: break
+      }
+    } else {
+      clock.record(.vadEnd)
+      switch m.state {
+      case .listening:
+        if let soundStart, soundStart.duration(to: t) >= .seconds(4) {
+          quietUntil = t.advanced(by: .seconds(1))
+        }
+        // A short wake may arrive only as the final result after endAudio.
+        endRecognition()
+      case .confirming: endRecognition()
+      default: event(.vadEnd)
+      }
+    }
+  }
+  func heard(_ text: String) {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    let changed = trimmed != partial
+    partial = trimmed
+    if case .followUp = m.state {
+      // Transition even if EnergyVAD didn't cross threshold on a quiet studio mic.
+      started = .now
+      turn()
+      clock.record(.vadStart)
+      m.heard = trimmed
+      event(.vadStart)
+      partialQuietDeadline = Instant.now.advanced(by: .milliseconds(1400))
+      return
+    }
+    if case .capturing = m.state {
+      m.heard = trimmed
+      if changed { partialQuietDeadline = Instant.now.advanced(by: .milliseconds(1400)) }
+      return
+    }
+    if case .listening = m.state, let wake = WakeMatcher().match(trimmed) {
+      kill.reset()
+      started = .now
+      clock.record(.wakeMatched)
+      prefetch()
+      m.heard = wake.remainder ?? ""
+      event(.wakeMatched(remainder: wake.remainder))
+      partialQuietDeadline = Instant.now.advanced(by: .milliseconds(1400))
+    }
+  }
+  func final(_ result: String) {
+    guard let text = m.state.transcript(final: result, partial: partial) else {
+      failedRecognition()
+      return
+    }
+    // Some on-device tasks deliver a final with no preceding partial or VAD start.
+    switch m.state {
+    case .listening, .followUp: heard(text)
+    default: break
+    }
+    let time = started ?? soundStart ?? .now
+    cancelRecognition()
+    clock.record(.asrFinal)
+    if case .confirming = m.state {
+      pendingInput = .transcript(text)
+      event(.transcriptFinal(text, audioStart: time))
+      return
+    }
+    guard case .capturing = m.state else { return }
+    let wake = WakeMatcher().match(text)
+    if wake != nil && wake?.remainder == nil {
+      m.countdown = 20
+      m.state = .followUp(deadline: Instant.now.advanced(by: .seconds(20)))
+      arm(true)
+      begin(0, .now)
+      windows.refresh()
+      return
+    }
+    event(.transcriptFinal(wake?.remainder ?? text, audioStart: time))
+  }
+  func finished(_ t: UInt32) {
+    guard t == cfg.turn else { return }
+    audio.speechEnded()
+    if generating { return }
+    clock.record(.ttsDone)
+    if case .confirming = m.state {
+      cfg.readbackEnd = .now
+      return
+    }
+    guard case .speaking = m.state else { return }
+    if audio.usingVoiceProcessing {
+      event(.ttsFinished)
+    } else {
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+        guard let self, self.cfg.turn == t, case .speaking = self.m.state else { return }
+        self.event(.ttsFinished)
+      }
+    }
+  }
+  func enqueueSpeech(_ text: String, localOnly: Bool = false) {
+    sink.enqueue(text, turn: cfg.turn, localOnly: localOnly)
+  }
+  func say(_ raw: String, localOnly: Bool = false) {
+    let text = TextCleaner.clean(raw)
+    guard !text.isEmpty else {
+      event(.escape)
+      return
+    }
+    lastReply = text
+    lastReplyLocal = localOnly
+    m.reply = ""
+    event(.replyReady)
+    clock.record(.ttsFirstChunkQueued)
+    if m.config.voiceEngine == .gemini && !localOnly {
+      var chunker = SentenceChunker()
+      let parts = chunker.delta(text) + chunker.finish()
+      for part in parts.isEmpty ? [text] : parts { enqueueSpeech(part) }
+    } else {
+      enqueueSpeech(text, localOnly: localOnly)
+    }
+  }
+  func ask(_ kind: PendingAction.Kind) {
+    let p = PendingAction(kind, timeout: cfg.timeout)
+    stopSpeech()
+    cancelRecognition()
+    cfg.readbackEnd = nil
+    cfg.reprompted = false
+    pendingInput = nil
+    m.pending = p
+    m.countdown = cfg.timeout
+    event(.pendingCreated(p.id))
+    enqueueSpeech(p.readback, localOnly: true)
+  }
+  func answer(_ input: ConfirmInput) {
+    guard let p = m.pending else { return }
+    pendingInput = input
+    stopSpeech()
+    event(.pendingResolved)
+    resolved(resolve(p, input, reprompted: true) == .confirmed)
+  }
+  func resolved(_ ok: Bool) {
+    guard let p = m.pending else { return }
+    let input = pendingInput ?? .timeout
+    m.pending = nil
+    pendingInput = nil
+    windows.refresh()
+    let allowed = ok && !kill.isEngaged && resolve(p, input, reprompted: true) == .confirmed
+    if let cb = onConfirmed {
+      onConfirmed = nil
+      cb(allowed)
+      return
+    }
+    guard allowed else {
+      audio.play(.cancel)
+      return
+    }
+    m.state = .thinking(turn: cfg.turn)
+    arm(true)
+    job = Task {
+      do {
+        clock.record(.t3CliStart)
+        try await runner.dispatch(p, input: input, context: await cache.context(), kill: kill)
+        clock.record(.t3CliEnd)
+        try Task.checkCancellation()
+        say("Sent.")
+        prefetch()
+      } catch { if !Task.isCancelled { say("I couldn't verify delivery. Check T3.") } }
+    }
+  }
+}
+extension Int { fileprivate var clamped: Int { Swift.max(0, self) } }

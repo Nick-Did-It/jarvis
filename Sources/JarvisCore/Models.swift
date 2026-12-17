@@ -1,0 +1,198 @@
+import Foundation
+
+public enum Command: Equatable, Sendable {
+  case stop, mute, repeatLast, goQuiet
+  case studio(on: Bool)
+  case openApp(String)
+  case openFolder(String)
+  case scroll(Direction, amount: Int)
+  case zoom(in: Bool)
+  case tab(TabOp)
+  case shortcut(String)
+  case t3Read(String)
+  case t3Status(T3StatusQuery)
+  case readWaitingQuestion(index: Int?)
+  case confirm, cancel
+  case computerUse(ComputerUseMode?)  // nil = off
+}
+public enum Tier0Result: Equatable, Sendable {
+  case command(Command)
+  case passThrough(String)
+}
+
+public struct ResourceSnapshot: Equatable, Sendable {
+  public var pressureLevel: Int  // sysctl kern.memorystatus_vm_pressure_level
+  public var availableBytes: UInt64  // host_statistics64: (free + inactive + purgeable) × page size
+  public var heavyLockHeld: Bool
+  public var heavyAppsRunning: Set<String>  // bundle ids from NSWorkspace.runningApplications
+  public var loadedModels: [String]  // /api/ps
+  public var modelBytes: UInt64
+  public init(
+    pressureLevel: Int, availableBytes: UInt64, heavyLockHeld: Bool, heavyAppsRunning: Set<String>,
+    loadedModels: [String], modelBytes: UInt64
+  ) {
+    self.pressureLevel = pressureLevel
+    self.availableBytes = availableBytes
+    self.heavyLockHeld = heavyLockHeld
+    self.heavyAppsRunning = heavyAppsRunning
+    self.loadedModels = loadedModels
+    self.modelBytes = modelBytes
+  }
+}
+public enum GateVerdict: Equatable, Sendable {
+  case allow
+  case deny(GateReason)
+}
+
+public enum ThreadBucket: Sendable { case working, waitingOnUser, recentlyFinished, other }
+public struct ThreadSummary: Decodable, Equatable, Sendable {
+  public let threadId, projectId, title, status: String
+  public let providerInstanceId, model: String
+  public let waitingForInput, settled, blockedOnThreadWait: Bool
+  public let pendingBackgroundTaskCount: Int  // custom init(from:): count of `pendingBackgroundTasks`
+  public let parentThreadId: String?
+  public let updatedAt: Date
+}
+
+public enum Preset: String, CaseIterable, Sendable {
+  case opus, sonnet, astra, neon, hydrogen
+  public var provider: String {
+    switch self {
+    case .opus, .sonnet: "claudeAgent"
+    case .astra: "codex"
+    case .neon, .hydrogen: "antigravity"
+    }
+  }
+  public var model: String {
+    switch self {
+    case .opus: "claude-opus-5-5"
+    case .sonnet: "claude-sonnet-5-5"
+    case .astra: "gpt-6.3-astra"
+    case .neon: "gemini-4-neon"
+    case .hydrogen: "gemini-4-hydrogen"
+    }
+  }
+  public var option: String {
+    switch self {
+    case .opus: "effort=high"
+    case .sonnet: "effort=medium"
+    case .astra: "reasoningEffort=high"
+    case .neon: "thought_level=high"
+    case .hydrogen: "thought_level=medium"
+    }
+  }
+  public var spokenAliases: [String] {
+    [rawValue] + (self == .astra ? ["codex"] : self == .neon ? ["gemini"] : [])
+  }  // "opus", "sonnet", "astra"/"codex", "neon"/"gemini", "hydrogen"
+}
+public let allowedProviders: Set<String> = ["claudeAgent", "codex", "antigravity"]
+
+public struct PendingAction: Identifiable, Equatable, Sendable {
+  public enum Kind: Equatable, Sendable {
+    case t3Start(T3StartPlan)
+    case t3Send(T3SendPlan)
+    case ui(UIAction, RiskReason)
+  }
+  public let id: UUID
+  public let kind: Kind  // .t3Start(T3StartPlan), .t3Send(T3SendPlan), .ui(UIAction, RiskReason)
+  public let readback: String
+  public let createdAt: ContinuousClock.Instant
+  public let timeout: Duration  // default 12 s, config 8–20 s
+}
+public enum ConfirmInput: Sendable {
+  case transcript(String)
+  case click(isSynthetic: Bool)
+  case escape, timeout
+}
+public enum ConfirmOutcome: Equatable, Sendable { case confirmed, cancelled, reprompt }
+
+public enum ComputerUseMode: String, Codable, Sendable { case dryRun, guide, background, drive }
+public enum Permission: Sendable {
+  case microphone, speechRecognition, screenRecording, accessibility
+}
+
+public struct TargetSpec: Codable, Equatable, Sendable {
+  public var bundleID: String
+  public var role: String?
+  public var title: String?
+  public var identifier: String?
+  public var axPath: [Int]?  // child indices from the focused window
+  public var point: CGPointCodable?  // global top-left coordinates, from vision only
+  public init(
+    bundleID: String, role: String? = nil, title: String? = nil, identifier: String? = nil,
+    axPath: [Int]? = nil, point: CGPointCodable? = nil
+  ) {
+    self.bundleID = bundleID
+    self.role = role
+    self.title = title
+    self.identifier = identifier
+    self.axPath = axPath
+    self.point = point
+  }
+}
+public enum UIAction: Codable, Equatable, Sendable {
+  case openApp(String)
+  case locate(TargetSpec, label: String)
+  case highlight(TargetSpec, label: String, style: HighlightStyle)  // .circle .pointer .box
+  case say(String)  // ≤ 200 chars
+  case axPress(TargetSpec)
+  case axFocus(TargetSpec)
+  case axSetValue(TargetSpec, value: String)
+  case click(TargetSpec, button: MouseButton, count: Int)  // count 1...2
+  case typeText(String)  // ≤ 500 chars
+  case keyCombo(key: KeyName, modifiers: Set<Modifier>)
+  case scroll(dx: Int, dy: Int)  // |d| ≤ 20 lines
+  case wait(ms: Int)  // ≤ 3000
+  case done(summary: String)
+}
+public struct ActionStep: Encodable, Sendable {
+  public var action: UIAction
+  public var why: String
+}
+
+public struct GateContext: Sendable {
+  public var mode: ComputerUseMode
+  public var killEngaged: Bool
+  public var frontmostBundleID: String
+  public var windowTitle: String?
+  public var target: TargetFacts?  // role, subrole, title, identifier, label, isSecure
+  public var secureInputActive: Bool  // IsSecureEventInputEnabled()
+  public var actionsInLastSecond: Int
+  public init(
+    mode: ComputerUseMode, killEngaged: Bool, frontmostBundleID: String, windowTitle: String? = nil,
+    target: TargetFacts? = nil, secureInputActive: Bool, actionsInLastSecond: Int
+  ) {
+    self.mode = mode
+    self.killEngaged = killEngaged
+    self.frontmostBundleID = frontmostBundleID
+    self.windowTitle = windowTitle
+    self.target = target
+    self.secureInputActive = secureInputActive
+    self.actionsInLastSecond = actionsInLastSecond
+  }
+}
+public enum GateDecision: Equatable, Sendable {
+  case allow
+  case confirm(RiskReason)
+  case deny(DenyReason)
+}
+
+public enum LatencyMark: String, CaseIterable, Sendable {
+  case vadStart, wakeMatched, pttDown, pttUp, vadEnd, asrFinal
+  case tier0Done, tier1Start, tier1FirstToken, tier1Done, tier2Start, tier2FirstToken, tier2Done
+  case ttsFirstChunkQueued, ttsFirstAudio, ttsDone
+  case bargeInEvent, speechStopped
+  case t3CacheRead, t3CliStart, t3CliEnd
+  case stepPlanned, stepPosted, killEvent, killDone
+}
+public enum Metric: String, CaseIterable, Sendable {
+  case wakeToListen  // vadStart → wakeMatched
+  case speechEndToAsr  // vadEnd → asrFinal
+  case tier0  // asrFinal → tier0Done
+  case tier1TTFT  // tier1Start → tier1FirstToken
+  case endToFirstAudio  // vadEnd (or pttUp) → ttsFirstAudio
+  case bargeInStop  // bargeInEvent → speechStopped
+  case kill  // killEvent → killDone
+  case t3Status  // asrFinal → t3CacheRead
+  case t3Cli  // t3CliStart → t3CliEnd
+}
