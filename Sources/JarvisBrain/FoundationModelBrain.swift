@@ -47,20 +47,21 @@ public final class FoundationModelBrain: LanguageBrain {
           }
           continuation.finish()
         } catch {
-          if #available(macOS 27, *), let modern = error as? LanguageModelError {
-            switch modern {
-            case .contextSizeExceeded: continuation.finish(throwing: ErrorCode.overflow)
-            case .guardrailViolation, .refusal: continuation.finish(throwing: ErrorCode.guardrail)
-            default: continuation.finish(throwing: error)
-            }
-          } else if let legacy = error as? LanguageModelSession.GenerationError {
+          if let legacy = error as? LanguageModelSession.GenerationError {
             switch legacy {
             case .exceededContextWindowSize: continuation.finish(throwing: ErrorCode.overflow)
             case .guardrailViolation, .refusal: continuation.finish(throwing: ErrorCode.guardrail)
             default: continuation.finish(throwing: error)
             }
           } else {
-            continuation.finish(throwing: error)
+            let desc = String(describing: error)
+            if desc.contains("contextSizeExceeded") || desc.contains("exceededContextWindowSize") {
+              continuation.finish(throwing: ErrorCode.overflow)
+            } else if desc.contains("guardrailViolation") || desc.contains("refusal") {
+              continuation.finish(throwing: ErrorCode.guardrail)
+            } else {
+              continuation.finish(throwing: error)
+            }
           }
         }
       }

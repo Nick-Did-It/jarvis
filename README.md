@@ -30,9 +30,9 @@ make open
 
 **On screen.** Stop cancels the current reply or computer task and keeps the conversation. End clears the conversation and follow-up timer, then hides the HUD. The menu bar has the same End call control. Jarvis stays open and listens for its wake word.
 
-**Speech.** Claude and Gemini stream reply text into the HUD over server-sent events (SSE). Speech starts with the first sentence or long clause. Gemini Natural Voice can prepare up to three chunks at once and plays them in order. Settings → Speech offers speeds from 1.0x to 1.3x.
+**Speech.** Claude and Gemini stream replies over server-sent events (SSE) so speech starts with the first sentence or long clause while captions print word by word in sync with playback. Gemini Natural Voice can prepare up to three chunks at once and plays them in order. Settings → Speech offers speeds from 1.0x to 1.3x.
 
-**Interruptions.** Speak over a reply to take another turn. On inputs without echo cancellation, including multi-channel USB interfaces, Jarvis measures speaker bleed and listens for 160 ms of sustained louder sound. It keeps 400 ms of mic audio in memory to catch the start of your words. If loud speakers trigger interruptions, turn off **Interrupt Jarvis by speaking** and use push-to-talk or Stop.
+**Interruptions.** Speak over a reply to take another turn. On inputs without echo cancellation, including multi-channel USB interfaces, Jarvis measures speaker bleed and listens for 360 ms of sustained louder sound so brief phone beeps do not cut him off. It keeps 400 ms of mic audio in memory to catch the start of your words. If loud speakers trigger interruptions, turn off **Interrupt Jarvis by speaking** and use push-to-talk or Stop.
 
 **Rebuild.** Quit Jarvis before running `make app`. Open the signed bundle with `make open`. Running the executable through `swift run` skips the bundle's privacy declarations.
 
