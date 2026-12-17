@@ -4,6 +4,9 @@ import JarvisControl
 import JarvisCore
 import SwiftUI
 
+@MainActor final class MicMeterModel: ObservableObject {
+  @Published var level: Float = 0
+}
 @MainActor final class AppModel: ObservableObject {
   @Published var state = AudioState.muted(.permissionMissing)
   @Published var caption = "Starting"
@@ -12,7 +15,7 @@ import SwiftUI
   @Published var problem = ""
   @Published var activePTT = ""
   @Published var activeMic = ""
-  @Published var micLevel: Float = 0
+  let micMeter = MicMeterModel()
   @Published var warning = ""
   @Published var voiceWarning = ""
   @Published var countdown = 0
@@ -59,8 +62,15 @@ import SwiftUI
     testStatus.removeAll()
   }
   func refreshKeys() {
-    for choice: BrainChoice in [.claudeHaiku, .geminiFlash] {
-      keyStatus[choice] = KeychainStore.status(choice)
+    Task.detached(priority: .userInitiated) {
+      let statuses: [(BrainChoice, String)] = [
+        (.claudeHaiku, KeychainStore.status(.claudeHaiku)),
+        (.geminiFlash, KeychainStore.status(.geminiFlash)),
+      ]
+      await MainActor.run { [weak self] in
+        guard let self else { return }
+        for (choice, status) in statuses { self.keyStatus[choice] = status }
+      }
     }
   }
   func changeKey(_ choice: BrainChoice, value: String?) {
@@ -115,6 +125,12 @@ import SwiftUI
     }
   }
 }
+struct MicMeterBar: View {
+  @ObservedObject var meter: MicMeterModel
+  var body: some View {
+    ProgressView(value: Double(meter.level), total: 1).tint(meter.level > 0.25 ? .green : .gray)
+  }
+}
 struct StatusView: View {
   @ObservedObject var m: AppModel
   var body: some View {
@@ -125,7 +141,7 @@ struct StatusView: View {
       if !m.activeMic.isEmpty {
         VStack(alignment: .leading, spacing: 4) {
           Text("Mic: " + m.activeMic).font(.caption).foregroundStyle(.secondary)
-          ProgressView(value: Double(m.micLevel), total: 1).tint(m.micLevel > 0.25 ? .green : .gray)
+          MicMeterBar(meter: m.micMeter)
         }
       }
       if !m.warning.isEmpty {
@@ -408,17 +424,24 @@ private final class ConfirmationPanel: NSPanel {
     controller.view = NSHostingView(rootView: StatusView(m: m))
     popover.contentViewController = controller
     popover.behavior = .transient
-    settings.onClose = { [weak m] in m?.resetKeys() }
+    settings.onClose = { [weak self] in
+      self?.model.resetKeys()
+      self?.settings.contentViewController = nil
+    }
     settings.title = "Jarvis"
     settings.isReleasedWhenClosed = false
-    settings.contentView = NSHostingView(rootView: SettingsView(m: m))
-    settings.setContentSize(NSSize(width: 580, height: 680))
-    settings.center()
     m.settings = { [weak self] in
-      self?.popover.performClose(nil)
+      guard let self else { return }
+      self.popover.performClose(nil)
+      if self.settings.contentViewController == nil {
+        self.settings.contentViewController = NSHostingController(
+          rootView: SettingsView(m: self.model))
+        self.settings.setContentSize(NSSize(width: 580, height: 680))
+        self.settings.center()
+      }
       NSApp.activate(ignoringOtherApps: true)
-      self?.model.refreshKeys()
-      self?.settings.makeKeyAndOrderFront(nil)
+      self.model.refreshKeys()
+      self.settings.makeKeyAndOrderFront(nil)
     }
     panel.cancel = { [weak m] in m?.confirm?(.escape) }
     panel.isOpaque = false

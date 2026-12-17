@@ -100,13 +100,13 @@ import JarvisT3
     audio.onFrames = { [weak self] frames, _ in self?.asr.append(frames) }
     audio.onEvent = { [weak self] event, time in self?.vad(event, time) }
     audio.onLevel = { [weak self] peak in
-      guard let self else { return }
+      guard let self, self.windows.popover.isShown else { return }
       let now = Instant.now
       if let last = self.lastLevelAt, last.duration(to: now) < .milliseconds(80) { return }
       self.lastLevelAt = now
       // Logarithmic meter mapping (-60 dBFS..0 dBFS -> 0..1) so studio preamps are visible.
       let db = 20 * log10(max(peak, 0.00001))
-      self.m.micLevel = Float(max(0, min(1, (db + 60) / 60)))
+      self.m.micMeter.level = Float(max(0, min(1, (db + 60) / 60)))
     }
     asr.onPartial = { [weak self] text in self?.heard(text) }
     asr.onFinal = { [weak self] text in self?.final(text) }
