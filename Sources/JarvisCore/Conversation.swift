@@ -11,20 +11,41 @@ public struct Conversation: Sendable {
   public var activeProject: Project?
   public var lastToolName: String?
 
-  // One-turn clarification only. Never add the pending dictation to model history.
-  private var draft: (preset: Preset, message: String)?
+  // Never add the pending dictation to model history.
+  private var draft: (preset: Preset, message: String, retried: Bool)?
   public mutating func requestProject(_ preset: Preset, message: String) -> String {
-    draft = (preset, message)
+    draft = (preset, message, false)
     return "Which project should I start that thread in?"
   }
-  public mutating func takeDraft(_ answer: String, projects: [Project]) -> T3StartPlan? {
-    defer { draft = nil }
+  public mutating func takeDraft(
+    _ answer: String, projects: [Project], recentThreads: [ThreadSummary] = [],
+    threadProjects: [String: String] = [:]
+  ) -> T3StartPlan? {
     guard let draft else { return nil }
     let name = TextCleaner.normalize(answer)
-    let context = BrainContext(projects)
-    guard let project = context.project(name)
-      ?? (name.hasPrefix("in ") ? context.project(String(name.dropFirst(3))) : nil)
-    else { return nil }
+    if ["no", "cancel"].contains(name) {
+      self.draft = nil
+      return nil
+    }
+    let context = BrainContext(projects, recentThreads, threadProjects: threadProjects)
+    let project: Project?
+    if !name.isEmpty && (BrainContext.defaultProjectPhrases.contains(name)
+      || ["first", "doesnt need a project"].contains(name)) {
+      project = context.recentProject ?? projects.first
+    } else if let direct = context.project(name) {
+      project = direct
+    } else {
+      let padded = " " + name + " "
+      let mentioned = projects.filter {
+        $0.spokenNames.contains { padded.contains(" " + $0 + " ") }
+      }
+      project = mentioned.count == 1 ? mentioned.first : nil
+    }
+    guard let project else {
+      if draft.retried { self.draft = nil } else { self.draft?.retried = true }
+      return nil
+    }
+    self.draft = nil
     return T3StartPlan(project, draft.preset, draft.message)
   }
   public var hasDraft: Bool { draft != nil }
@@ -57,6 +78,25 @@ public struct Conversation: Sendable {
     guard let target else { return nil }
     return threads.first {
       $0.threadId == target.threadId && $0.projectId == target.projectId && !$0.settled && $0.parentThreadId == nil
+    }
+  }
+
+  // Call only after dispatch succeeds. Neither the dictation nor the agent's reply belongs here.
+  public mutating func recordDelivery(_ action: PendingAction) -> String {
+    switch action.kind {
+    case .t3Start(let plan):
+      let agent = action.harnessKind == .t3 ? plan.preset.rawValue.capitalized : action.harnessKind.label
+      let target = "\(agent) thread in \(plan.project.name)"
+      append("Start " + target, "Started " + target + ".")
+      activeProject = plan.project
+      activeThread = nil
+      lastThreads = []
+      return "Started in \(plan.project.name)."
+    case .t3Send(let plan):
+      append("Reply to " + plan.thread.title, "Sent reply to " + plan.thread.title + ".")
+      activeThread = plan.thread
+      return "Sent."
+    case .ui: return ""
     }
   }
 

@@ -96,13 +96,21 @@ extension Orchestrator {
       }
       do {
         try Task.checkCancellation()
-        if conversation.hasDraft {
-          let draft = conversation.takeDraft(text, projects: checkedProjects)
-          if case .passThrough = result, let draft {
-            conversation.activeProject = draft.project
+        if conversation.hasDraft, case .passThrough = result {
+          let cached = await cache.context()
+          try Task.checkCancellation()
+          let answer = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
+          if let draft = conversation.takeDraft(
+            answer, projects: checkedProjects, recentThreads: cached.threads,
+            threadProjects: cached.threadProjects)
+          {
             ask(.t3Start(draft))
-            return
+          } else if conversation.hasDraft {
+            say("I missed the project name. Say it again or say most recent.", localOnly: true)
+          } else {
+            say("Cancelled.", localOnly: true)
           }
+          return
         }
         switch result {
         case .command(let cmd): try await command(cmd, request: text)
@@ -172,7 +180,6 @@ extension Orchestrator {
               say(conversation.requestProject(preset, message: message), localOnly: true)
             }
           case .pending(let kind):
-            if case .t3Start(let plan) = kind { conversation.activeProject = plan.project }
             ask(kind)
           case .open(let name): try await command(.openApp(name), request: override ? nil : text)
           case .status: try await command(.t3Status(.all), request: override ? nil : text)
@@ -203,10 +210,8 @@ extension Orchestrator {
           explanation = "That conversation is too long. Try a shorter request."
         default: explanation = "I couldn't finish that request. Please try again."
         }
+        // A failed routing request can contain unvalidated agent dictation.
         say(explanation)
-        if BrainRouter.explicitLocalPrompt(text) == nil {
-          conversation.append(text, explanation)
-        }
       }
     }
   }

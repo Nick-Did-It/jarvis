@@ -129,11 +129,18 @@ public actor T3StatusCache {
     }?.project
   }
   public func context() -> BrainContext {
-    .init(
+    var projectByID = [String: String]()
+    for entry in entries.values {
+      for thread in entry.threads {
+        projectByID[thread.projectId] = entry.project.name
+      }
+    }
+    return .init(
       entries.values.map(\.project),
       entries.values.flatMap(\.threads).filter { $0.parentThreadId == nil }.sorted {
         $0.updatedAt > $1.updatedAt
-      })
+      },
+      threadProjects: projectByID)
   }
   public func refresh(_ projects: [Project], background: Bool = true, lockFiles: [String] = []) async {
     if let flight {

@@ -77,9 +77,14 @@ public struct BrainContext: Sendable {
   public var exchanges = [Conversation.Exchange]()
   public var projects: [Project]
   public var threads: [ThreadSummary]
-  public init(_ projects: [Project] = [], _ threads: [ThreadSummary] = []) {
+  public var threadProjects: [String: String]
+  public init(
+    _ projects: [Project] = [], _ threads: [ThreadSummary] = [],
+    threadProjects: [String: String] = [:]
+  ) {
     self.projects = projects
     self.threads = threads
+    self.threadProjects = threadProjects
   }
 }
 public struct RouterDecisionSnapshot: Codable, Sendable {

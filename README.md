@@ -1,5 +1,7 @@
 # Jarvis
 
+**v0.2.1** gives you up to 30 seconds to dictate a task. You can pause for about two seconds between phrases. Wake recognition renews during sustained room noise within the existing listening budget.
+
 Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-free from anywhere on your Mac. Jarvis lives in the menu bar, listens on-device, and connects your voice to local tools, your coding agents, and your screen once you turn them on. Common commands skip the language model.
 
 | | What runs |
@@ -84,7 +86,7 @@ You can also ask for an app nickname, a different shortcut or a CLI bridge. Use 
 
 Both switches in Settings → Brain start off. **Local-only mode** uses Apple on-device and the Mac voice. It disables provider key tests, cloud tool summaries, Cloud Vision and Qwen, even if you ask for Qwen by name. You can still read agent status and replies. Turn local-only off to send work to an agent. Your previous brain and voice choices stay saved.
 
-With Claude or Gemini selected, **Local-first routing** tries Apple for simple requests of up to 14 words. If Apple is unavailable, fails or sounds unsure, Jarvis tries the selected provider. Longer questions, complex tasks, tool follow-ups and agent dictation can go directly to that provider. Use local-only if the question must stay on your Mac.
+With Claude or Gemini selected, **Local-first routing** tries Apple for simple requests of up to 14 words when the conversation history is empty. With earlier turns in memory, follow-up questions go to the selected provider. If Apple is unavailable, fails or sounds unsure, Jarvis tries the selected provider. Longer questions, complex tasks, tool follow-ups and agent dictation can go directly to that provider. Use local-only if the question must stay on your Mac.
 
 The HUD shows **Local**, **Qwen** or **Cloud** beside today's estimated spend. The label identifies the route used for the turn. Gemini speech is a separate setting and can add cost even when a command runs locally. Say “Jarvis, what's my spend?” to hear the counts and estimate in the Mac voice. Qwen counts as local. A turn counts once, regardless of how many speech chunks or vision steps it uses. The estimate covers Jarvis API calls and excludes work billed separately by coding agents.
 
@@ -102,11 +104,11 @@ Install and sign in to your chosen CLI first. Run `make doctor` to check which C
 
 For `claude`, `codex` and `agy`, Jarvis checks `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin` in order. Enter an absolute **CLI path** to override discovery. Changing the picker clears this override. These three adapters show only sessions started in this chat. Jarvis keeps their latest replies and handles in memory until End, New chat, a settings change or five idle minutes. A plain-text Claude or Antigravity reply can be read aloud, but resuming requires an ID. Each CLI may keep its own history, use remote services or bill your account.
 
-Say “Start a task in Demo to check the build.” If you omit the project, Jarvis uses the active project or the only configured project. Otherwise it asks which one. Naming an agent by voice leaves the picker unchanged. T3 also accepts “Spin up a new T3 thread in Demo with Codex to check the build.” T3 maps Codex to Astra, Claude to Opus and Gemini to Neon, the default. You can also name Sonnet or Hydrogen.
+Say “Start a task in Demo to check the build.” If you omit the project, Jarvis checks the active project, then the most recently updated unsettled top-level thread that matches a configured project, then the only configured project. If it still needs a name, Jarvis asks and keeps your task for one retry. Say “most recent” to use the latest matching project or the first configured project if none matches. Naming an agent by voice leaves the picker unchanged. T3 also accepts “Spin up a new T3 thread in Demo with Codex to check the build.” T3 maps Codex to Astra, Claude to Opus and Gemini to Neon, the default. You can also name Sonnet or Hydrogen.
 
 Check the target and full message on the HUD. Say “confirm” or click Confirm to dispatch once. If the message exceeds 25 words, Jarvis reads only the first 25 and requires you to click Confirm on the HUD. Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
 
-Ask “Agent status” or “What's working?” and then “Read the second one.” Jarvis uses the order you heard. Say “Read the latest reply” or “What did the agent say?” for the active session or the most recent one. “Reply to that session, run the tests” asks for a new confirmation. Agent replies use the Mac voice.
+Ask “Agent status” or “What's working?” and then “Read the second one.” Jarvis uses the order you heard. Say “Read the latest reply” or “What did the agent say?” for the active session or the most recent one. “Reply to that session, run the tests” asks for a new confirmation. Agent replies use the Mac voice. Conversation history records successful starts and replies by project or thread title and leaves out the message bodies.
 
 ### Custom JSON Harness
 

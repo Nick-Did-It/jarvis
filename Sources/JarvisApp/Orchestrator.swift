@@ -67,6 +67,7 @@ import JarvisT3
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
+  private var vadActive = false
   var pendingInput: ConfirmInput?, tail = [String](), lastReply: String?, partial = "",
     streamed = false, generating = false, firstTokenRecorded = false
   var lastReplyLocal = false
@@ -312,11 +313,21 @@ import JarvisT3
         endRecognition()
       }
     }
+    if m.state == .listening, vadActive, let quietUntil, now >= quietUntil {
+      // A new VAD start during cooldown won't fire again until the next silence.
+      startWakeWindow(now)
+    }
     if let start = started {
-      if case .listening = m.state, start.duration(to: now) >= .milliseconds(3500) {
-        cancelRecognition()
+      if case .listening = m.state {
+        switch budget.window(start: start, now: now, vadActive: vadActive) {
+        case .keep: break
+        case .restart: begin(400, now)
+        case .cancel: cancelRecognition()
+        }
       } else if case .followUp = m.state {
         // The follow-up window owns the deadline until speech starts.
+      } else if case .capturing = m.state {
+        if start.duration(to: now) >= RecognitionPolicy.captureLimit { endRecognition() }
       } else if start.duration(to: now) >= .seconds(12) {
         endRecognition()
       }
@@ -398,8 +409,9 @@ import JarvisT3
       m.state = new
     }
     if case .capturing = new {
-      audio.hang = 1100
+      audio.capturing = true
     } else {
+      audio.capturing = false
       audio.hang = new == .listening ? 750 : 1100
     }
     if case .speaking = new {
@@ -527,6 +539,9 @@ import JarvisT3
     pendingInput = nil
     resetSession(clearCache: !preserveCache)
     audio.clear()
+    vadActive = false
+    quietUntil = nil
+    soundStart = nil
     partial = ""
   }
   func shutdown() {
@@ -539,12 +554,13 @@ import JarvisT3
   func begin(_ ms: Int, _ t: Instant) {
     cancelRecognition()
     started = t
-    soundStart = t
+    // Rolling a wake window must preserve the start of the ambient sound.
+    if m.state != .listening { soundStart = t }
     partial = ""
     do {
       try asr.begin(
         preRoll: audio.preRoll(ms),
-        contextualStrings: ["Jarvis", "Hey Jarvis", "Jarvis wake up", "Wake up Jarvis"])
+        contextualStrings: RecognitionPolicy.contextualStrings(m.config.projects))
     } catch { failedRecognition() }
   }
   func cancelRecognition() {
@@ -575,15 +591,21 @@ import JarvisT3
       event(.escape)
     }
   }
+  private func startWakeWindow(_ time: Instant) {
+    quietUntil = nil
+    guard budget.admit(time) else { return }
+    turn()
+    clock.record(.vadStart)
+    begin(400, time)
+  }
   func vad(_ e: AudioEvent, _ t: Instant) {
     if e == .vadStart {
+      vadActive = true
       soundStart = t
       switch m.state {
       case .listening:
-        guard quietUntil.map({ $0 <= t }) ?? true, budget.admit(t) else { return }
-        turn()
-        clock.record(.vadStart)
-        begin(400, t)
+        if let quietUntil, t < quietUntil { return }
+        startWakeWindow(t)
       case .speaking where audio.usingVoiceProcessing:
         interrupt()
       case .followUp:
@@ -601,13 +623,12 @@ import JarvisT3
         }
       default: break
       }
-    } else {
+    } else if e == .vadEnd {
+      vadActive = false
       clock.record(.vadEnd)
       switch m.state {
       case .listening:
-        if let soundStart, soundStart.duration(to: t) >= .seconds(4) {
-          quietUntil = t.advanced(by: .seconds(1))
-        }
+        quietUntil = soundStart.flatMap { WakeBudget.quietUntil(after: $0, end: t) }
         // A short wake may arrive only as the final result after endAudio.
         endRecognition()
       case .confirming: endRecognition()
@@ -627,12 +648,12 @@ import JarvisT3
       clock.record(.vadStart)
       m.heard = trimmed
       event(.vadStart)
-      partialQuietDeadline = Instant.now.advanced(by: .milliseconds(1400))
+      partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout())
       return
     }
     if case .capturing = m.state {
       m.heard = trimmed
-      if changed { partialQuietDeadline = Instant.now.advanced(by: .milliseconds(1400)) }
+      if changed { partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout()) }
       return
     }
     if case .listening = m.state, let wake = WakeMatcher().match(trimmed) {
@@ -642,7 +663,8 @@ import JarvisT3
       prefetch()
       m.heard = wake.remainder ?? ""
       event(.wakeMatched(remainder: wake.remainder))
-      partialQuietDeadline = Instant.now.advanced(by: .milliseconds(1400))
+      partialQuietDeadline = Instant.now.advanced(
+        by: RecognitionPolicy.partialTimeout(bareWake: wake.remainder == nil))
     }
   }
   func final(_ result: String) {
@@ -773,6 +795,7 @@ import JarvisT3
         let receipt = try await runner.dispatch(p, input: input, context: context, kill: kill)
         clock.record(.t3CliEnd)
         try Task.checkCancellation()
+        let acknowledgement = conversation.recordDelivery(p)
         switch p.kind {
         case .t3Send(let plan):
           if m.config.harnessKind != .t3, let project = await cache.project(for: plan.thread),
@@ -782,9 +805,6 @@ import JarvisT3
             try await remember(plan.thread)
           }
         case .t3Start(let plan):
-          conversation.activeProject = plan.project
-          conversation.activeThread = nil
-          conversation.lastThreads = []
           if let threadID = receipt.threadId {
             let thread = await cache.startedThread(threadID, in: plan.project)
             try Task.checkCancellation()
@@ -793,10 +813,10 @@ import JarvisT3
         case .ui: break
         }
         try Task.checkCancellation()
-        let reply = receipt.reply.map(TextCleaner.clean) ?? ""
-        say(reply.isEmpty ? "Sent." : reply.count <= 180 ? reply : "Done. Ask me to read the reply.",
-          localOnly: true)
         prefetch()
+        let reply = receipt.reply.map(TextCleaner.clean) ?? ""
+        say(reply.isEmpty ? acknowledgement : reply.count <= 180 ? reply : "Done. Ask me to read the reply.",
+          localOnly: true)
       } catch { if !Task.isCancelled { say("I couldn't verify delivery. Check \(m.config.harnessKind.label).") } }
     }
   }

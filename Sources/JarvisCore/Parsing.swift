@@ -149,8 +149,6 @@ public func parseTier0(
   case "yes", "send it", "yes send it", "confirm": if context.pending { return .command(.confirm) }
   case "no", "cancel", "dont", "nope": if context.pending { return .command(.cancel) }
   default:
-    if ["open ", "launch "].contains(where: s.hasPrefix),
-      s.split(separator: " ").contains("thread") { return .passThrough(text) }
     let reads = [
       #"^what did (?:codex|claude|gemini|neo|astra|opus|sonnet|the agent) say (?:in|on) (?:the )?(.+?)(?: thread)?$"#,
       #"^read (?:me )?(?:the )?(?:latest|last)(?: message| reply| update)? (?:from|in|on) (?:the )?(.+?)(?: thread)?$"#,
@@ -169,14 +167,26 @@ public func parseTier0(
       if [" and ", " then ", " click "].contains(where: name.contains) {
         return .passThrough(text)
       }
+      let words = name.split(separator: " ")
       if name.hasPrefix("my ") { name.removeFirst(3) }
       if name.hasPrefix("the ") { name.removeFirst(4) }
+      if p != "show ", ["t3 code", "t 3 code", "t three code"].contains(name) {
+        return .command(.openApp("t3 code"))
+      }
+      let agentWords: Set<Substring> = [
+        "thread", "threads", "agent", "agents", "handoff", "handoffs", "session", "sessions",
+        "task", "tasks", "t3", "recent", "latest", "started", "new",
+      ]
+      let padded = " " + name + " "
+      if !agentWords.isDisjoint(with: words) || padded.contains(" t 3 ") || padded.contains(" t three ") {
+        return .passThrough(text)
+      }
       if p == "show " || name.hasSuffix(" folder") {
         if name.hasSuffix(" folder") { name.removeLast(7) }
         if !name.isEmpty, folderPath(name, customFolders) != nil {
           return .command(.openFolder(name))
         }
-      } else if !name.isEmpty {
+      } else if !name.isEmpty, words.count <= 4 {
         return .command(.openApp(name))
       }
     }

@@ -57,24 +57,51 @@ public struct EchoGate {
   }
 }
 
+public enum RecognitionPolicy {
+  public static let captureLimit: Duration = .seconds(30)
+  static let captureQuietMs = 2200
+
+  public static func partialTimeout(bareWake: Bool = false) -> Duration {
+    .milliseconds(bareWake ? 1800 : captureQuietMs)
+  }
+
+  public static func contextualStrings(_ projects: [Project]) -> [String] {
+    var hints = [
+      "Jarvis", "Hey Jarvis", "Jarvis wake up", "Wake up Jarvis", "T3", "T3 Code",
+      "Neon", "Codex", "Astra", "Claude", "Opus", "Sonnet", "Hydrogen", "handoff", "confirm", "cancel",
+    ]
+    var seen = Set(hints.map { $0.lowercased() })
+    for project in projects {
+      for raw in [project.name] + project.aliases {
+        let hint = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !hint.isEmpty, seen.insert(hint.lowercased()).inserted { hints.append(hint) }
+        if hints.count == 60 { return hints }
+      }
+    }
+    return hints
+  }
+}
+
 public struct EnergyVAD {
   public private(set) var floor: Float = 0.0015, speaking = false
   private var frames = 0, speakingFrames = 0
   public init() {}
-  public mutating func feed(_ samples: UnsafeBufferPointer<Float>, hang: Int) -> AudioEvent? {
+  public mutating func feed(
+    _ samples: UnsafeBufferPointer<Float>, hang: Int, capturing: Bool = false
+  ) -> AudioEvent? {
     guard !samples.isEmpty else { return nil }
     let rms = sqrt(samples.reduce(Float(0)) { $0 + $1 * $1 } / Float(samples.count))
     if speaking {
       speakingFrames += 1
       frames = rms < floor * 2 ? frames + 1 : 0
-      if frames * 20 >= hang {
+      if frames * 20 >= (capturing ? RecognitionPolicy.captureQuietMs : hang) {
         frames = 0
         speakingFrames = 0
         speaking = false
         return .vadEnd
       }
       // Recover if steady room hum or preamp noise keeps RMS above floor indefinitely.
-      if speakingFrames >= 400 {
+      if !capturing && speakingFrames >= 400 {
         floor = max(0.00015, 0.9 * floor + 0.1 * rms)
         frames = 0
         speakingFrames = 0
@@ -99,6 +126,16 @@ public struct EnergyVAD {
 public struct WakeBudget {
   private var attempts = [Instant](), pause: Instant?
   public init() {}
+  public static func quietUntil(after soundStart: Instant, end: Instant) -> Instant? {
+    soundStart.duration(to: end) >= .seconds(4) ? end.advanced(by: .milliseconds(250)) : nil
+  }
+
+  public enum Window: Equatable { case keep, restart, cancel }
+  public mutating func window(start: Instant, now: Instant, vadActive: Bool) -> Window {
+    guard start.duration(to: now) >= .milliseconds(3500) else { return .keep }
+    return vadActive && admit(now) ? .restart : .cancel
+  }
+
   public mutating func admit(_ t: Instant) -> Bool {
     if let pause, t < pause { return false }
     attempts.removeAll { $0.duration(to: t) >= .seconds(60) }

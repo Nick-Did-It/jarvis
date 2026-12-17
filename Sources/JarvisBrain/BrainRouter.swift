@@ -244,7 +244,9 @@ public actor BrainRouter {
       }
     }
     if choice.provider != nil {
-      if localFirst, Self.simpleTurn(text, lastToolName: context.references.lastToolName) {
+      if localFirst, context.exchanges.isEmpty,
+        Self.simpleTurn(text, lastToolName: context.references.lastToolName)
+      {
         do {
           if let result = try await tryApple(text, context: context) {
             try Task.checkCancellation()
@@ -359,9 +361,11 @@ public actor BrainRouter {
         else { throw ErrorCode.t3ProjectUnknown }
         let project = (d.project ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let p: Project
-        if project.isEmpty {
+        if BrainContext.defaultProjectPhrases.contains(TextCleaner.normalize(project)) {
           if let active = context.references.activeProject, context.projects.contains(active) {
             p = active
+          } else if let recent = context.recentProject {
+            p = recent
           } else if context.projects.count == 1 {
             p = context.projects[0]
           } else {

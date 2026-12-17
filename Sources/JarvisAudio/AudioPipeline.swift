@@ -133,7 +133,7 @@ public final class AudioPipeline: AudioInput {
   public var onFrames: ((UnsafeBufferPointer<Float>, Instant) -> Void)?,
     onEvent: ((AudioEvent, Instant) -> Void)?, onLevel: ((Float) -> Void)?
   public private(set) var activeMicName = ""
-  public var hang = 600
+  public var hang = 600, capturing = false
   public private(set) var usingVoiceProcessing = false
   private var vad = EnergyVAD(), echo = EchoGate(), explicitDevice = false
   public func speechBegan() {
@@ -238,7 +238,7 @@ public final class AudioPipeline: AudioInput {
           return
         }
         self.ring.append(contentsOf: frames)
-        let event = self.vad.feed(frames, hang: self.hang)
+        let event = self.vad.feed(frames, hang: self.hang, capturing: self.capturing)
         self.onFrames?(frames, time)
         if let event { self.onEvent?(event, time) }
       }

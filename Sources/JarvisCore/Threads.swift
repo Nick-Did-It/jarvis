@@ -71,11 +71,78 @@ public enum ThreadMatcher {
     return best.0
   }
 }
+extension Project {
+  var spokenNames: [String] {
+    ([name] + aliases).map(TextCleaner.normalize).filter { !$0.isEmpty }
+  }
+}
+
 extension BrainContext {
-  public func project(_ name: String) -> Project? {
-    let filtered = projects.filter {
-      ([$0.name] + $0.aliases).map(TextCleaner.normalize).contains(TextCleaner.normalize(name))
+  public static let defaultProjectPhrases: Set<String> = [
+    "", "default", "most recent", "the most recent one", "recent", "latest", "none", "any", "no project",
+  ]
+
+  public var recentProject: Project? {
+    var latest: (project: Project, date: Date)?
+    for thread in threads where !thread.settled && thread.parentThreadId == nil {
+      if let latest, latest.date >= thread.updatedAt { continue }
+      // Resolve T3 UUID project IDs through the cache map before falling back to project name.
+      let targetName = threadProjects[thread.projectId] ?? thread.projectId
+      let candidates = projects.filter { $0.name == targetName }
+      if candidates.count == 1 { latest = (candidates[0], thread.updatedAt) }
     }
-    return filtered.count == 1 ? filtered.first : nil
+    return latest?.project
+  }
+
+  public func project(_ name: String) -> Project? {
+    let normalized = TextCleaner.normalize(name)
+    let names = projects.map(\.spokenNames)
+    func exact(_ value: String) -> [Int] { names.indices.filter { names[$0].contains(value) } }
+    let direct = exact(normalized)
+    if !direct.isEmpty { return direct.count == 1 ? projects[direct[0]] : nil }
+
+    let filler: Set<Substring> = ["in", "the", "project", "repo", "folder", "my"]
+    var words = normalized.split(separator: " ")[...]
+    while let word = words.first, filler.contains(word) { words.removeFirst() }
+    while let word = words.last, filler.contains(word) { words.removeLast() }
+    let stripped = words.joined(separator: " ")
+    let clean = exact(stripped)
+    if !clean.isEmpty { return clean.count == 1 ? projects[clean[0]] : nil }
+
+    let input = Array(stripped)
+    guard input.count >= 4 else { return nil }
+    let limit = input.count >= 6 ? 2 : 1
+    var best = limit + 1
+    var match: Project?
+    for index in names.indices {
+      let distance = names[index].map { Self.distance(input, $0, limit: limit) }.min() ?? limit + 1
+      if distance < best {
+        best = distance
+        match = projects[index]
+      } else if distance == best {
+        match = nil
+      }
+    }
+    return match
+  }
+
+  // Only cells within the allowed edit distance of the diagonal can affect a match.
+  private static func distance(_ input: [Character], _ name: String, limit: Int) -> Int {
+    let miss = limit + 1
+    guard abs(input.count - name.count) <= limit else { return miss }
+    var previous = Array(0...input.count)
+    var row = previous
+    for (offset, letter) in name.enumerated() {
+      let i = offset + 1
+      let low = max(1, i - limit), high = min(input.count, i + limit)
+      row[low - 1] = low == 1 ? i : miss
+      if high < input.count { row[high + 1] = miss }
+      for j in low...high {
+        row[j] = min(previous[j] + 1, row[j - 1] + 1,
+          previous[j - 1] + (letter == input[j - 1] ? 0 : 1))
+      }
+      swap(&row, &previous)
+    }
+    return previous[input.count]
   }
 }

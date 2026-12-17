@@ -149,6 +149,26 @@ struct SentenceChunkerTests {
   }
 }
 struct Tier0ParserTests {
+  @Test func threadRequestsBypassLaunches() {
+    for request in [
+      "pull up the recent handoff from T3", "pull up a new T3 thread", "open my sessions",
+      "launch the latest task", "open T three status", "pull up T 3", "open last started",
+      "open the report we discussed yesterday", "show the recent handoff",
+    ] {
+      #expect(parseTier0(request) == .passThrough(request))
+    }
+    let folder = "files from the summer trip"
+    let custom = [folder: "Trips"]
+    for request in ["show " + folder, "open " + folder + " folder"] {
+      #expect(parseTier0(request, customFolders: custom) == .command(.openFolder(folder)))
+    }
+    #expect(parseTier0("pull up T3 Code") == .command(.openApp("t3 code")))
+    #expect(parseTier0("open Chrome") == .command(.openApp("chrome")))
+    #expect(parseTier0("open TextEdit") == .command(.openApp("textedit")))
+    #expect(parseTier0("open Downloads folder") == .command(.openFolder("downloads")))
+    #expect(parseTier0("launch News") == .command(.openApp("news")))
+  }
+
   @Test func table() {
     let table: [(String, Command)] = [
       ("stop|stop talking|shut up|that's enough", .stop), ("go quiet|be quiet", .goQuiet),
@@ -403,5 +423,56 @@ extension HybridSpeechTests {
     late.resume()
     for _ in 0..<200 where playback.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
     #expect(playback == [2] && !system.isSpeaking && !sink.isSpeaking)
+  }
+}
+
+extension VoiceRecoveryTests {
+  @Test func dictationCanPauseAndContinuePastNoiseReset() {
+    #expect(RecognitionPolicy.captureLimit == .seconds(30))
+    #expect(RecognitionPolicy.partialTimeout() == .milliseconds(2200))
+    #expect(RecognitionPolicy.partialTimeout(bareWake: true) == .milliseconds(1800))
+    var vad = EnergyVAD()
+    func feed(_ sample: Float) -> AudioEvent? {
+      [sample].withUnsafeBufferPointer { vad.feed($0, hang: 1100, capturing: true) }
+    }
+    for _ in 0..<3 { _ = feed(0.1) }
+    for _ in 0..<650 { #expect(feed(0.1) == nil) }
+    for _ in 0..<90 { #expect(feed(0) == nil) }
+    #expect(feed(0.1) == nil)
+    for _ in 0..<109 { #expect(feed(0) == nil) }
+    #expect(feed(0) == .vadEnd)
+  }
+
+  @Test func recognitionHintsAreBoundedAndLocal() {
+    let projects = [Project("Demo", "/private", aliases: [" demo ", "T3", "  ", "Sky Lab"])]
+      + (0..<70).map { Project("Page \($0)", "/private") }
+    let hints = RecognitionPolicy.contextualStrings(projects)
+    #expect(hints.count == 60 && Set(hints.map { $0.lowercased() }).count == 60)
+    for hint in ["Jarvis", "Hey Jarvis", "Jarvis wake up", "Wake up Jarvis", "T3", "T3 Code",
+      "Neon", "Codex", "Astra", "Claude", "Opus", "Sonnet", "Hydrogen", "handoff", "confirm",
+      "cancel", "Demo", "Sky Lab"] {
+      #expect(hints.contains(hint))
+    }
+    #expect(!hints.contains("/private") && !hints.contains(""))
+  }
+}
+
+extension WakeMatcherTests {
+  @Test func continuousSoundRollsOnlyWithinBudget() {
+    let start = Instant.now, end = start.advanced(by: .milliseconds(3500))
+    var budget = WakeBudget()
+    let initial = budget.admit(start)
+    #expect(initial)
+    #expect(budget.window(start: start, now: start.advanced(by: .milliseconds(3499)), vadActive: true) == .keep)
+    #expect(budget.window(start: start, now: end, vadActive: false) == .cancel)
+    #expect(budget.window(start: start, now: end, vadActive: true) == .restart)
+    for _ in 0..<38 {
+      let admitted = budget.admit(end)
+      #expect(admitted)
+    }
+    #expect(budget.window(start: start, now: end, vadActive: true) == .cancel)
+    #expect(WakeBudget.quietUntil(after: start, end: end) == nil)
+    let stop = start.advanced(by: .seconds(4))
+    #expect(WakeBudget.quietUntil(after: start, end: stop) == stop.advanced(by: .milliseconds(250)))
   }
 }

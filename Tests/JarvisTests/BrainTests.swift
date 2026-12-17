@@ -250,6 +250,7 @@ private final class CloudStub: URLProtocol, @unchecked Sendable {
         data.append(contentsOf: buffer.prefix(n))
       }
     }
+    if value == "follow-up-test" { Self.bodies.withLock { $0["follow-up-test"] = data } }
     if value == "stub-credential" { Self.bodies.withLock { $0[url.host!] = data } }
     let primary = url.path.contains("gemini-3.1-flash-tts-preview:")
     let status: Int
@@ -853,6 +854,7 @@ struct LocalRoutingTests {
       #expect(PendingAction(kind).readback.contains(preset.rawValue.capitalized))
     }
     ctx.projects.append(.init("second", "/second"))
+    ctx.threads = []
     let result = try await router.route(text, context: ctx)
     guard case .chooseProject(let preset, let message) = result else {
       Issue.record("Expected project clarification")
@@ -864,6 +866,7 @@ struct LocalRoutingTests {
     #expect(chat.takeDraft("Demo", projects: ctx.projects) == nil)
     ctx.references.activeProject = demo
     #expect(try await router.route(text, context: ctx) == .pending(.t3Start(.init(demo, .neon, "Let's check tomorrow."))))
+    ctx.threads = list
     ctx.references.activeThread = list[1]
     apple.snapshot = .init("t3Reply", nil, nil, nil, "it", "Run catch up.")
     #expect(try await router.route("run catch up on that thread", context: ctx)
@@ -931,5 +934,157 @@ extension BrainRouterTests {
       let route = try await router.route("reply to that session run tests", context: ctx)
       #expect(route == .pending(.t3Send(.init(thread, "run tests"))))
     }
+  }
+}
+
+struct ProjectClarificationTests {
+  let other = Project("other", "/other")
+  let notebook = Project("quick-brain", "/demo", aliases: ["notes", "notez"])
+
+  @Test func speechMatchesOnlyUniqueProjects() {
+    let context = BrainContext([demo, notebook])
+    #expect(context.project("Quick Brian") == notebook)
+    #expect(context.project("in my quick brain repo") == notebook)
+    #expect(context.project("the notes project") == notebook)
+    #expect(context.project("notex") == notebook)
+    #expect(context.project("dema") == demo)
+    #expect(context.project("dem") == nil)
+    #expect(context.project("dina") == nil)
+    let pair = BrainContext([demo, Project("demy", "/test", aliases: ["demo alias"])])
+    #expect(pair.project("demo") == demo)
+    #expect(pair.project("dema") == nil)
+    #expect(BrainContext([demo, Project("second", "/second", aliases: ["demo"])])
+      .project("demo") == nil)
+  }
+
+  private func recentThreads() throws -> [ThreadSummary] {
+    try JSONDecoder().decode([ThreadSummary].self, from: Data("""
+      [
+        {"threadId":"a","projectId":"demo","updatedAt":"2026-01-01T00:00:00Z"},
+        {"threadId":"b","projectId":"other","updatedAt":"2026-02-01T00:00:00Z"},
+        {"threadId":"c","projectId":"demo","updatedAt":"2026-03-01T00:00:00Z","settled":true},
+        {"threadId":"d","projectId":"demo","updatedAt":"2026-04-01T00:00:00Z","parentThreadId":"a"},
+        {"threadId":"e","projectId":"dema","updatedAt":"2026-05-01T00:00:00Z"}
+      ]
+      """.utf8))
+  }
+
+  @Test func fallbackPriority() async throws {
+    let apple = FakeBrain(), task = "find the handoff"
+    let router = BrainRouter(apple, FakeServer())
+    var context = BrainContext([demo, other], try recentThreads())
+    context.references.activeProject = notebook
+    for phrase in ["", "Default", "most recent", "the most recent one", "recent", "Latest!",
+      "none", "any", "no project"] {
+      apple.snapshot = .init("t3Start", nil, phrase, nil, nil, task)
+      #expect(try await router.route(task, context: context) == .pending(.t3Start(.init(other, .neon, task))))
+    }
+    context.references.activeProject = demo
+    #expect(try await router.route(task, context: context) == .pending(.t3Start(.init(demo, .neon, task))))
+    context.references.activeProject = nil
+    context.threads = []
+    #expect(try await router.route(task, context: context) == .chooseProject(.neon, task))
+    context.projects = [other]
+    #expect(try await router.route(task, context: context) == .pending(.t3Start(.init(other, .neon, task))))
+    let prompt = RoutingPrompt.instructions(context, cloud: true)
+    #expect(prompt.contains("find the handoff") && prompt.contains("put T3 at the front"))
+  }
+
+  @Test func noisyAnswersPreserveDictationForOneRetry() throws {
+    var chat = Conversation()
+    let task = "private task", projects = [demo, other, notebook]
+    let recent = try recentThreads()
+    for answer in ["the most recent one", "most recent", "latest", "default", "first",
+      "doesn't need a project"] {
+      _ = chat.requestProject(.astra, message: task)
+      #expect(chat.takeDraft(answer, projects: projects, recentThreads: recent) == .init(other, .astra, task))
+    }
+    _ = chat.requestProject(.astra, message: task)
+    #expect(chat.takeDraft("most recent", projects: projects) == .init(demo, .astra, task))
+    _ = chat.requestProject(.astra, message: task)
+    #expect(chat.takeDraft("unrecognized", projects: projects) == nil)
+    #expect(chat.hasDraft && chat.history().isEmpty)
+    #expect(chat.takeDraft("not Quick Brian, Quick Brain", projects: projects) == .init(notebook, .astra, task))
+    #expect(!chat.hasDraft)
+    for answer in ["no", "cancel", "demo or other"] {
+      _ = chat.requestProject(.astra, message: task)
+      #expect(chat.takeDraft(answer, projects: projects) == nil)
+      if answer == "demo or other" {
+        #expect(chat.hasDraft)
+        #expect(chat.takeDraft("nothing matches", projects: projects) == nil)
+      }
+      #expect(!chat.hasDraft)
+    }
+  }
+}
+
+extension LocalRoutingTests {
+  @Test func dispatchHistoryContainsOnlyMetadata() throws {
+    var chat = Conversation()
+    let thread = try threads()[0]
+    chat.lastThreads = [thread]
+    chat.activeThread = thread
+    let start = PendingAction(.t3Start(.init(demo, .neon, "private task body")))
+    let send = PendingAction(.t3Send(.init(thread, "private reply body")))
+    #expect(chat.history().isEmpty)
+    #expect(chat.recordDelivery(start) == "Started in demo.")
+    #expect(chat.activeProject == demo && chat.activeThread == nil && chat.lastThreads.isEmpty)
+    #expect(chat.recordDelivery(send) == "Sent.")
+    #expect(chat.activeThread == thread)
+    let history = chat.history()
+    #expect(history.map(\.user) == ["Start Neon thread in demo", "Reply to Paper Kites 0"])
+    #expect(history.map(\.assistant) == ["Started Neon thread in demo.", "Sent reply to Paper Kites 0."])
+  }
+}
+
+extension LocalRoutingTests {
+  @MainActor @Test func shortFollowUpsStayOnSelectedCloudBrain() async throws {
+    let apple = FakeBrain(), server = FakeServer()
+    let key = "follow-up-test"
+    let client = CloudBrainClient(spend: SpendTracker(), stub: CloudStub.self) { _ in key }
+    let router = BrainRouter(apple, server, cloud: client)
+    var context = BrainContext()
+    var chat = Conversation()
+    _ = chat.recordDelivery(PendingAction(.t3Start(.init(demo, .neon, "private task body"))))
+    _ = chat.recordDelivery(PendingAction(.t3Send(.init(try threads()[0], "private reply body"))))
+    context.references = chat
+    context.exchanges = chat.history()
+    var badges = [RouteBadge]()
+    apple.errors = [.invalid]
+    for text in ["I already did", "use that one"] {
+      #expect(BrainRouter.simpleTurn(text))
+      let result = try await router.route(text, context: context, choice: .claudeHaiku,
+        localFirst: true, badge: { badges.append($0) })
+      #expect(result == .reply("Because the render is running."))
+    }
+    #expect(apple.errors == [.invalid] && badges == [.cloud, .cloud])
+    #expect(await server.probes == 0)
+    let data = try #require(CloudStub.bodies.withLock { $0[key] })
+    let request = String(decoding: data, as: UTF8.self)
+    #expect(request.contains("Started Neon thread in demo."))
+    #expect(request.contains("Sent reply to Paper Kites 0."))
+    #expect(!request.contains("private task body") && !request.contains("private reply body"))
+  }
+
+  @Test func recentProjectResolvesT3UUIDThroughProjectMap() throws {
+    let uuid = "11111111-2222-3333-4444-555555555555"
+    let other = Project("other", "/tmp/other")
+    let json = """
+      {"threadId":"t-1","projectId":"\(uuid)","title":"Demo Thread","status":"completed",
+       "providerInstanceId":"antigravity","model":"gemini-4-neon","waitingForInput":false,
+       "settled":false,"blockedOnThreadWait":false,"pendingBackgroundTaskCount":0,
+       "updatedAt":"2026-12-17T20:00:00Z"}
+      """
+    let dec = JSONDecoder()
+    dec.dateDecodingStrategy = .iso8601
+    let thread = try dec.decode(ThreadSummary.self, from: Data(json.utf8))
+    let map = [uuid: other.name]
+    let ctx = BrainContext([demo, other], [thread], threadProjects: map)
+    #expect(ctx.recentProject == other)
+    var chat = Conversation()
+    _ = chat.requestProject(.neon, message: "find the handoff")
+    #expect(
+      chat.takeDraft("most recent", projects: [demo, other], recentThreads: [thread], threadProjects: map)
+        == .init(other, .neon, "find the handoff"))
   }
 }
