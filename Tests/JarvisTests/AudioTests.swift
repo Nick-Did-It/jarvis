@@ -116,6 +116,22 @@ struct EnergyVADTests {
     for i in 1...3 { #expect(feed(tone) == (i == 3 ? .vadStart : nil)) }
     for i in 1...30 { #expect(feed(quiet) == (i == 30 ? .vadEnd : nil)) }
   }
+
+  @Test func continuousMusicDoesNotPushFloorAboveSpeech() {
+    var v = EnergyVAD()
+    func feed(_ x: [Float]) -> AudioEvent? { x.withUnsafeBufferPointer { v.feed($0, hang: 750) } }
+    // Simulate ~40 seconds of continuous fingerpicked acoustic guitar around RMS 0.04.
+    let guitar = (0..<320).map { Float(0.056 * sin(Double($0) * 220 * 2 * Double.pi / 16000)) }
+    for _ in 0..<2000 { _ = feed(guitar) }
+    #expect(v.floor <= 0.012)
+    // Quiet gap to reset speaking, then a normal speech burst (~0.05 RMS) must still trigger vadStart.
+    let quiet = [Float](repeating: 0, count: 320)
+    for _ in 0..<50 { _ = feed(quiet) }
+    let speech = (0..<320).map { Float(0.07 * sin(Double($0) * 300 * 2 * Double.pi / 16000)) }
+    var triggered = false
+    for _ in 0..<5 { if feed(speech) == .vadStart { triggered = true } }
+    #expect(triggered)
+  }
 }
 struct RingBufferTests {
   @Test func wrap() {
@@ -155,6 +171,7 @@ struct Tier0ParserTests {
     }
     #expect(parseTier0("Can you please open up Ableton Live") == .command(.openApp("ableton live")))
     #expect(parseTier0("Open up Logic Pro") == .command(.openApp("logic pro")))
+    #expect(parseTier0("Please open up") == .passThrough("Please open up"))
     #expect(parseTier0("Please open Voice Memos") == .command(.openApp("voice memos")))
     let request = "Okay, open Mail and click Send"
     #expect(parseTier0(request) == .passThrough(request))
@@ -207,6 +224,23 @@ struct Tier0ParserTests {
     #expect(AppResolver.resolve("Pro-Tools", in: compactConflict) == other)
     #expect(AppResolver.resolve("Pro To Ols", in: compactConflict) == nil)
     #expect(AppResolver.resolve("Pro To Ols 11", in: compactConflict) == nil)
+
+    // Short filler words never match substrings like "audio midi setup".
+    let midi = URL(filePath: "/System/Applications/Utilities/Audio MIDI Setup.app")
+    #expect(AppResolver.resolve("up", in: ["audio midi setup": midi]) == nil)
+    #expect(AppResolver.resolve("set", in: ["audio midi setup": midi]) == nil)
+    // Speech mishearings (e.g. "Mableton" / "Appleton") resolve locally for voice launches only.
+    #expect(AppResolver.resolve("Mableton", in: dawApps) == live11)
+    #expect(AppResolver.resolve("Appleton", in: dawApps) == live11)
+    #expect(AppResolver.resolve("Mableton live 11", in: dawApps) == live11)
+    #expect(AppResolver.resolve("Appleton live 11", in: dawApps) == live11)
+    #expect(AppResolver.resolve("Mableton", in: dawApps, controlled: true) == nil)
+    #expect(AppResolver.resolve("Mableton", in: twoLives) == nil)
+    // Unrelated close-spelling app names must never hijack another installed app.
+    let mail = URL(filePath: "/System/Applications/Mail.app")
+    let motion = URL(filePath: "/Applications/Motion.app")
+    #expect(AppResolver.resolve("Gmail", in: ["email": mail, "mail": mail]) == nil)
+    #expect(AppResolver.resolve("Notion", in: ["motion": motion]) == nil)
   }
 
   @Test func threadRequestsBypassLaunches() {

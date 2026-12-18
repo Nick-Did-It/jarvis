@@ -1,3 +1,4 @@
+import ApplicationServices
 import CoreGraphics
 import Foundation
 import JarvisCore
@@ -264,6 +265,59 @@ extension ComputerStepTests {
     for role in ["AXLink", "AXGroup", "AXButton"] {
       #expect(match([(.init(role: role, title: "Demo build"), left)]) == 0)
     }
+    // Grouped T3 threads repeat the title in a "<title> N threads..." header, even when scrolled to 1pt height.
+    let clampedHeader = CGRect(x: -1190, y: 136, width: 278, height: 1)
+    let clampedHeaderText = CGRect(x: -1161, y: 136, width: 181, height: 1)
+    let clampedRow = CGRect(x: -1168, y: 136, width: 256, height: 1)
+    let clampedRowText = CGRect(x: -1125, y: 136, width: 161, height: 1)
+    let grouped: [(TargetFacts, CGRect?)] = [
+      (.init(role: "AXButton", title: "Demo Build 2 threads with a pull request 2"), clampedHeader),
+      (.init(role: "AXGroup"), clampedHeader),
+      (.init(role: "AXStaticText", title: "Demo Build"), clampedHeaderText),
+      (.init(role: "AXButton", label: "Demo Build, Working, Demo"), clampedRow),
+      (.init(role: "AXStaticText", title: "Demo Build"), clampedRowText),
+    ]
+    let groupedPaths = [[0, 1], [0, 1, 0], [0, 1, 0, 0], [0, 2], [0, 2, 0]]
+    #expect(T3Sidebar.match("Demo Build", in: grouped, window: window, paths: groupedPaths) == 4)
+    // A collapsed group (only header present) still resolves to its single match.
+    #expect(
+      T3Sidebar.match(
+        "Demo Build", in: Array(grouped.prefix(3)), window: window,
+        paths: Array(groupedPaths.prefix(3))) == 2)
+    // Geometry fallback without paths also filters non-overlapping group headers.
+    let topRow = CGRect(x: -1180, y: 100, width: 260, height: 28)
+    let secondRow = CGRect(x: -1160, y: 134, width: 240, height: 28)
+    let ungroupedGeometry: [(TargetFacts, CGRect?)] = [
+      (.init(role: "AXButton", title: "Demo Build 2 threads"), topRow),
+      (.init(role: "AXStaticText", title: "Demo Build"), topRow.insetBy(dx: 8, dy: 4)),
+      (.init(role: "AXButton", label: "Demo Build, Ready, Demo"), secondRow),
+      (.init(role: "AXStaticText", title: "Demo Build"), secondRow.insetBy(dx: 8, dy: 4)),
+    ]
+    #expect(T3Sidebar.match("Demo Build", in: ungroupedGeometry, window: window) == 3)
+  }
+
+  @Test func catalystSubroleToleranceAndKeycodes() {
+    for err: AXError in [.attributeUnsupported, .noValue] {
+      #expect(AXInspector.attributeErrorAllowed(index: 1, role: "AXTextField", error: err))
+      #expect(AXInspector.attributeErrorAllowed(index: 4, role: "AXGroup", error: err))
+    }
+    for role in ["AXGroup", "AXButton", "AXScrollArea"] {
+      #expect(AXInspector.attributeErrorAllowed(index: 1, role: role, error: .failure))
+      #expect(!AXInspector.attributeErrorAllowed(index: 1, role: role, error: .cannotComplete))
+      #expect(!AXInspector.attributeErrorAllowed(index: 2, role: role, error: .failure))
+      #expect(!AXInspector.attributeErrorAllowed(index: 4, role: role, error: .failure))
+    }
+    for inputRole in [
+      "AXTextField", "AXSecureTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXWebArea",
+    ] {
+      #expect(!AXInspector.attributeErrorAllowed(index: 1, role: inputRole, error: .failure))
+    }
+    for key in KeyName.allCases {
+      #expect(CGEventActuator.keyCode(for: key) != nil)
+    }
+    #expect(CGEventActuator.keyCode(for: .l) == 37)
+    #expect(CGEventActuator.keyCode(for: .r) == 15)
+    #expect(CGEventActuator.keyCode(for: .f) == 3)
   }
 
   @Test func localSidebarGateAllowsCodingThreadTitles() {

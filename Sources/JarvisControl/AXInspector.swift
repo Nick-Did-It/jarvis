@@ -49,6 +49,14 @@ struct AXInspector {
     kAXRoleAttribute, kAXSubroleAttribute, kAXDescriptionAttribute,
     kAXIdentifierAttribute, kAXTitleAttribute, kAXPositionAttribute, kAXSizeAttribute,
   ]
+  private static let inputRoles: Set<String> = [
+    "AXTextField", "AXSecureTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXWebArea",
+  ]
+  static func attributeErrorAllowed(index: Int, role: String, error: AXError) -> Bool {
+    if error == .attributeUnsupported || error == .noValue { return true }
+    // Mac Catalyst containers (e.g. Voice Memos AXGroup) can return .failure for optional AXSubrole.
+    return index == 1 && error == .failure && !inputRoles.contains(role)
+  }
   static func node(_ el: AXUIElement, _ path: [Int]) throws -> Node {
     var result: CFArray?
     guard
@@ -56,12 +64,12 @@ struct AXInspector {
       let values = result as? [AnyObject], values.count == attributes.count,
       let role = values[0] as? String
     else { throw ErrorCode.denied }
-    for value in values where CFGetTypeID(value) == AXValueGetTypeID() {
+    for (index, value) in values.enumerated() where CFGetTypeID(value) == AXValueGetTypeID() {
       let ax = value as! AXValue
       if AXValueGetType(ax) == .axError {
         var error = AXError.failure
         guard AXValueGetValue(ax, .axError, &error),
-          error == .attributeUnsupported || error == .noValue
+          attributeErrorAllowed(index: index, role: role, error: error)
         else { throw ErrorCode.denied }
       }
     }
@@ -185,7 +193,21 @@ enum AXActuator {
 public enum T3Sidebar {
   private static let roles: Set<String> = ["AXButton", "AXLink", "AXStaticText", "AXRow", "AXGroup"]
 
-  static func match(_ title: String, in items: [(TargetFacts, CGRect?)], window: CGRect) -> Int? {
+  private static let containerRoles: Set<String> = ["AXButton", "AXLink", "AXRow"]
+
+  private static func isGroupHeader(_ facts: TargetFacts, key: String) -> Bool {
+    guard facts.role != "AXStaticText" else { return false }
+    let names = [facts.title, facts.label].compactMap { $0 }.map(TextCleaner.normalize)
+    return names.contains { name in
+      guard name.hasPrefix(key + " ") else { return false }
+      let rest = name.dropFirst(key.count + 1)
+      return rest.range(of: #"^\d+\s+threads?\b"#, options: .regularExpression) != nil
+    }
+  }
+
+  static func match(
+    _ title: String, in items: [(TargetFacts, CGRect?)], window: CGRect, paths: [[Int]]? = nil
+  ) -> Int? {
     let key = TextCleaner.normalize(title)
     guard !key.isEmpty else { return nil }
     var exact = [Int](), partial = [Int]()
@@ -201,11 +223,37 @@ public enum T3Sidebar {
     }
     let hits = exact.isEmpty ? partial : exact
     // Electron can report both a labelled row and its own static text.
-    let distinct = hits.filter { i in
+    var distinct = hits.filter { i in
       guard items[i].0.role == "AXStaticText", let text = items[i].1 else { return true }
       return !hits.contains { j in
         items[j].0.role != "AXStaticText" && items[j].1?.contains(text) == true
       }
+    }
+    // Grouped T3 threads repeat the title inside a "<title> N threads..." group header.
+    if distinct.count > 1 {
+      let hasPaths = paths?.count == items.count
+      func isGroupedHeaderHit(_ i: Int) -> Bool {
+        if isGroupHeader(items[i].0, key: key) { return true }
+        guard items[i].0.role == "AXStaticText" else { return false }
+        if hasPaths, let paths {
+          let path = paths[i]
+          let ancestor = items.indices.filter { j in
+            j != i && containerRoles.contains(items[j].0.role ?? "")
+              && paths[j].count < path.count && path.starts(with: paths[j])
+          }.max { paths[$0].count < paths[$1].count }
+          return ancestor.map { isGroupHeader(items[$0].0, key: key) } ?? false
+        }
+        guard let rect = items[i].1 else { return false }
+        let container = items.indices.filter { j in
+          j != i && containerRoles.contains(items[j].0.role ?? "")
+            && items[j].1?.contains(rect) == true
+        }.min { a, b in
+          let fa = items[a].1!, fb = items[b].1!
+          return fa.width * fa.height < fb.width * fb.height
+        }
+        return container.map { isGroupHeader(items[$0].0, key: key) } ?? false
+      }
+      distinct = distinct.filter { !isGroupedHeaderHit($0) }
     }
     return distinct.count == 1 ? distinct.first : nil
   }
@@ -256,7 +304,8 @@ public enum T3Sidebar {
           }
           return (facts, node.frame)
         }
-        guard let i = match(title, in: items, window: window) else { return nil }
+        guard let i = match(
+          title, in: items, window: window, paths: info.nodes.map(\.path)) else { return nil }
         let node = info.nodes[i]
         return Node(element: node.element, path: node.path, facts: items[i].0, frame: node.frame)
       }.value

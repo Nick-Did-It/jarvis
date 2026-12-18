@@ -60,6 +60,7 @@ struct AppIndex: Sendable {
           addAlias("proton", file)
         }
         if name == "mail" { appleMail.insert(file) }
+        if name == "claude" { addAlias("claude desktop", file) }
         if name == "spotify" { addAlias("music", file) }
         if name.contains("unreal") { addAlias("unreal", file) }
       }
@@ -71,6 +72,9 @@ struct AppIndex: Sendable {
       apps[alias] = files.first
     }
     names = Array(Set(apps.values.map { $0.deletingPathExtension().lastPathComponent })).sorted()
+  }
+  func resolveName(_ name: String) -> String? {
+    AppResolver.resolve(name, in: apps, controlled: false)?.deletingPathExtension().lastPathComponent
   }
   @discardableResult func open(_ name: String, controlled: Bool = false) async throws -> pid_t {
     guard let url = AppResolver.resolve(name, in: apps, controlled: controlled) else {
@@ -116,6 +120,8 @@ extension Orchestrator {
           }
         }
       }
+      var effective = result
+      var attemptedAppLaunch = false
       do {
         try Task.checkCancellation()
         if conversation.hasDraft, case .passThrough = result {
@@ -134,7 +140,11 @@ extension Orchestrator {
           }
           return
         }
-        switch result {
+        // If Tier 0's local app guess misses (e.g. ASR misheard the app name), fall back to the brain.
+        if case .command(.openApp(let name)) = effective, await index.value.resolveName(name) == nil {
+          effective = .passThrough(text)
+        }
+        switch effective {
         case .command(let cmd): try await command(cmd, request: text)
         case .passThrough:
           if !tail.isEmpty, continuation {
@@ -204,7 +214,9 @@ extension Orchestrator {
             }
           case .pending(let kind):
             ask(kind)
-          case .open(let name): try await command(.openApp(name), request: override ? nil : text)
+          case .open(let name):
+            attemptedAppLaunch = true
+            try await command(.openApp(name), request: override ? nil : text)
           case .status: try await command(.t3Status(.all), request: override ? nil : text)
           case .computer(let goal): await control(goal)
           }
@@ -222,12 +234,16 @@ extension Orchestrator {
         case ErrorCode.ollamaUnreachable: explanation = "The local model isn't available."
         case ErrorCode.timeout: explanation = "That took too long. Try again in a few seconds."
         case ErrorCode.invalid:
-          switch result {
-          case .command(.openApp): explanation = "I couldn't find that app in Applications."
-          case .command(.openFolder): explanation = "I couldn't open that folder."
-          case .command(.t3Read), .command(.readWaitingQuestion):
-            explanation = "I couldn't read the agent's latest reply."
-          default: explanation = "I couldn't understand that request. Try saying it another way."
+          if attemptedAppLaunch {
+            explanation = "I couldn't find that app in Applications."
+          } else {
+            switch effective {
+            case .command(.openApp): explanation = "I couldn't find that app in Applications."
+            case .command(.openFolder): explanation = "I couldn't open that folder."
+            case .command(.t3Read), .command(.readWaitingQuestion):
+              explanation = "I couldn't read the agent's latest reply."
+            default: explanation = "I couldn't understand that request. Try saying it another way."
+            }
           }
         case ErrorCode.overflow:
           explanation = "That conversation is too long. Try a shorter request."
@@ -330,9 +346,10 @@ extension Orchestrator {
       m.config.driveEnabled = false
       settingsChanged()
     case .openApp(let app):
+      let label = await index.value.resolveName(app) ?? app
       try await index.value.open(app)
       try Task.checkCancellation()
-      acknowledge("Opened " + app + ".")
+      acknowledge("Opened " + label + ".")
     case .openFolder(let name):
       guard let path = resolveFolder(name, customFolders: m.config.customFolders),
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
@@ -384,7 +401,7 @@ extension Orchestrator {
     default: event(.escape)
     }
   }
-  private func readThread(_ t: ThreadSummary) async throws {
+  func readThread(_ t: ThreadSummary) async throws {
     do {
       try Task.checkCancellation()
       clock.record(.t3CliStart)

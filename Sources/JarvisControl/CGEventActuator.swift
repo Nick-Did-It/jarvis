@@ -82,13 +82,17 @@ import JarvisCore
         try await Task.sleep(for: .milliseconds(8))
       }
     case .keyCombo(let key, let m):
-      let codes: [KeyName: UInt16] = [
-        .q: 12, .w: 13, .t: 17, .n: 45, .delete: 51, .escape: 53, .return: 36, .tab: 48, .plus: 24,
-        .minus: 27, .left: 123, .right: 124, .up: 126, .down: 125, .space: 49,
-      ]
-      guard let code = codes[key] else { throw ErrorCode.invalid }
+      guard let code = Self.keyCode(for: key) else { throw ErrorCode.invalid }
       post(.key(code, m))
     default: throw ErrorCode.invalid
     }
+  }
+  nonisolated static func keyCode(for key: KeyName) -> UInt16? {
+    let codes: [KeyName: UInt16] = [
+      .a: 0, .c: 8, .f: 3, .l: 37, .n: 45, .q: 12, .r: 15, .t: 17, .v: 9, .w: 13, .z: 6,
+      .delete: 51, .escape: 53, .return: 36, .tab: 48, .plus: 24, .minus: 27,
+      .left: 123, .right: 124, .up: 126, .down: 125, .space: 49,
+    ]
+    return codes[key]
   }
 }

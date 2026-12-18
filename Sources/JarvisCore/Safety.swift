@@ -283,8 +283,19 @@ public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> Gate
     if shell { return .confirm(.terminal) }
     if matches(s, risks) { return .confirm(.sensitive) }
   case .keyCombo(let k, let m):
-    if k == .delete || (m.contains(.command) && [.q, .w, .escape, .return].contains(k)) {
+    if k == .delete || (m.contains(.command) && [.q, .w, .escape, .return, .c, .v, .z].contains(k)) {
       return .confirm(.shortcut)
+    }
+    if shell {
+      if (m.contains(.command) && k == .r) || (m.contains(.control) && [.c, .z].contains(k)) {
+        return .confirm(.terminal)
+      }
+      let printable: Set<KeyName> = [
+        .a, .c, .f, .l, .n, .q, .r, .t, .v, .w, .z, .plus, .minus, .space,
+      ]
+      if m.isDisjoint(with: [.command, .control]) && printable.contains(k) {
+        return .confirm(.terminal)
+      }
     }
     if isMailApp(id), m.contains(.command) || k == .return {
       return .confirm(.sensitive)

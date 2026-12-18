@@ -620,6 +620,7 @@ extension CloudBrainTests {
       if claude {
         #expect(json["system"] as? String == RoutingPrompt.stepInstructions)
         #expect(body.contains("json_schema"))
+        #expect(body.contains(#""enum""#) && body.contains(#""l""#))
       } else {
         let system = try #require(json["systemInstruction"] as? [String: [[String: String]]])
         #expect(system["parts"]?.first?["text"] == RoutingPrompt.stepInstructions)
@@ -1168,5 +1169,43 @@ extension ProjectClarificationTests {
     #expect(
       conversation.resolve(
         "bounty game", in: tied, read: true, projects: [bounty], threadProjects: map) == nil)
+  }
+
+  @Test func nonT3HarnessesSupportSessionPhrasingAndIgnoreHarnessPresets() async throws {
+    #expect(parseTier0("Open the Demo session") == .command(.t3Open("demo")))
+    #expect(parseTier0("Pull up the session we just started")
+      == .command(.t3Open("the session we just started")))
+    #expect(parseTier0("Open up that session") == .command(.t3Open("that session")))
+    #expect(parseTier0("Read the Demo session") == .command(.t3Read("demo")))
+    #expect(parseTier0("Read that session") == .command(.t3Read("that thread")))
+    #expect(parseTier0("What did Cursor say in Demo?") == .command(.t3Read("demo")))
+    #expect(parseTier0("What did Antigravity say in the Demo session?") == .command(.t3Read("demo")))
+    #expect(parseTier0("What did Hermes say on Demo?") == .command(.t3Read("demo")))
+    #expect(parseTier0("Open a new session") == .passThrough("Open a new session"))
+
+    let demo = Project("demo", "/tmp/demo")
+    let apple = FakeBrain()
+    let router = BrainRouter(apple, FakeServer())
+    for (kind, spoken) in [
+      (HarnessKind.custom, "Cursor"),
+      (HarnessKind.custom, "Hermes"),
+      (HarnessKind.claudeCode, "Claude Code"),
+      (HarnessKind.codex, "Codex CLI"),
+      (HarnessKind.antigravity, "Antigravity"),
+    ] {
+      var context = BrainContext([demo], [])
+      context.harnessKind = kind
+      apple.snapshot = .init("t3Start", nil, "demo", spoken, nil, "check the build")
+      let route = try await router.route("ask \(spoken) to check the build in demo", context: context)
+      #expect(route == .pending(.t3Start(.init(demo, .neon, "check the build"))))
+      #expect(!RoutingPrompt.instructions(context, cloud: false).contains("Presets: opus"))
+    }
+    var t3Context = BrainContext([demo], [])
+    t3Context.harnessKind = .t3
+    apple.snapshot = .init("t3Start", nil, "demo", "Cursor", nil, "check the build")
+    await #expect(throws: ErrorCode.t3ProjectUnknown) {
+      try await router.route("ask Cursor to check the build in demo", context: t3Context)
+    }
+    #expect(RoutingPrompt.instructions(t3Context, cloud: false).contains("Presets: opus"))
   }
 }

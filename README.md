@@ -1,6 +1,6 @@
 # Jarvis
 
-**v0.2.3** resolves short and versionless app names (such as “Open up Ableton”, “Open Logic”, “Open FL Studio” or “Open Pro Tools”), extends DAW audio-input handling and local-model gating across major macOS DAWs, and matches T3 thread requests by partial title or configured project alias.
+**v0.2.4** extends session phrasing, start routing and “pull up that session” readback across Claude Code, Codex CLI, Antigravity and Custom JSON harnesses (Cursor, Hermes, OpenCode), alongside T3 Code sidebar switching.
 
 Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-free from anywhere on your Mac. Jarvis lives in the menu bar, listens on-device, and connects your voice to local tools, your coding agents, and your screen once you turn them on. Common commands skip the language model.
 
@@ -108,7 +108,7 @@ Say “Start a task in Demo to check the build.” If you omit the project, Jarv
 
 Check the target and full message on the HUD. Say “confirm” or click Confirm to dispatch once. If the message exceeds 25 words, Jarvis reads only the first 25 and requires you to click Confirm on the HUD. Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
 
-Say “Open T3 Code” to bring the app forward. In Background or Drive, say “Open the Demo thread” or “Pull up the thread we just started” to select a visible sidebar entry. Jarvis matches the title or configured project alias locally with Accessibility and uses the Mac voice. It takes no screenshot and only searches projects you added under **Settings → Coding agents**.
+Say “Open T3 Code” to bring T3 Code forward. With **T3 Code** (open source) in Background or Drive, say “Open the Demo thread” or “Pull up the thread we just started” to select a visible sidebar entry locally with Accessibility (no screenshot). With **Claude Code**, **Codex CLI**, **Antigravity** or a **Custom JSON CLI** (such as Cursor, Hermes or OpenCode), saying “Pull up the session we just started” or “Open the Demo session” reads that session's latest reply aloud locally (and brings Antigravity forward when installed). Jarvis matches titles or configured project aliases only inside projects you added under **Settings → Coding agents**.
 
 Ask “Agent status” or “What's working?” and then “Read the second one.” Jarvis uses the order you heard. Say “Read the latest reply” or “What did the agent say?” for the active session or the most recent one. “Reply to that session, run the tests” asks for a new confirmation. Agent replies use the Mac voice. Conversation history records successful starts and replies by project or thread title and leaves out the message bodies.
 

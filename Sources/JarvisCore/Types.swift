@@ -111,12 +111,13 @@ public struct CGPointCodable: Codable, Equatable, Sendable {
     self.y = y
   }
 }
-public enum HighlightStyle: String, Codable, Sendable { case circle, pointer, box }
-public enum MouseButton: String, Codable, Sendable { case left, right }
-public enum KeyName: String, Codable, Sendable {
-  case q, w, t, n, delete, escape, `return`, tab, plus, minus, left, right, up, down, space
+public enum HighlightStyle: String, Codable, CaseIterable, Sendable { case circle, pointer, box }
+public enum MouseButton: String, Codable, CaseIterable, Sendable { case left, right }
+public enum KeyName: String, Codable, CaseIterable, Sendable {
+  case a, c, f, l, n, q, r, t, v, w, z, delete, escape, `return`, tab, plus, minus, left, right,
+    up, down, space
 }
-public enum Modifier: String, Codable, Sendable { case command, shift, option, control }
+public enum Modifier: String, Codable, CaseIterable, Sendable { case command, shift, option, control }
 public enum HeldInput: Hashable, Sendable {
   case key(UInt16)
   case button(MouseButton)

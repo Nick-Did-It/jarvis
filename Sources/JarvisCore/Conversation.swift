@@ -57,9 +57,11 @@ public struct Conversation: Sendable {
   }
 
   static let recentReferences: Set<String> = [
-    "latest reply", "latest", "latest thread", "the latest thread", "most recent",
-    "most recent thread", "the most recent thread", "the thread we just started",
-    "thread we just started", "new thread", "the new thread",
+    "latest reply", "latest", "latest thread", "the latest thread", "latest session",
+    "the latest session", "most recent", "most recent thread", "the most recent thread",
+    "most recent session", "the most recent session", "the thread we just started",
+    "thread we just started", "the session we just started", "session we just started",
+    "new thread", "the new thread", "new session", "the new session",
   ]
 
   public func resolve(

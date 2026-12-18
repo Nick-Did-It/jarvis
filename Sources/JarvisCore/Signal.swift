@@ -84,7 +84,9 @@ public enum RecognitionPolicy {
   public static func contextualStrings(_ projects: [Project]) -> [String] {
     var hints = [
       "Jarvis", "Hey Jarvis", "Jarvis wake up", "Wake up Jarvis", "T3", "T3 Code",
-      "Neon", "Codex", "Astra", "Claude", "Opus", "Sonnet", "Hydrogen", "handoff", "confirm", "cancel",
+      "Claude Code", "Antigravity", "Cursor", "Hermes", "Ableton", "Ableton Live",
+      "Logic Pro", "GarageBand", "Pro Tools", "FL Studio", "Blender", "Neon", "Codex",
+      "Astra", "Claude", "Opus", "Sonnet", "Hydrogen", "handoff", "confirm", "cancel",
     ]
     var seen = Set(hints.map { $0.lowercased() })
     for project in projects {
@@ -99,6 +101,8 @@ public enum RecognitionPolicy {
 }
 
 public struct EnergyVAD {
+  // Cap the adaptive noise floor so continuous acoustic music/guitar never pushes wake above speech.
+  private static let maxFloor: Float = 0.012
   public private(set) var floor: Float = 0.0015, speaking = false
   private var frames = 0, speakingFrames = 0
   public init() {}
@@ -118,7 +122,7 @@ public struct EnergyVAD {
       }
       // Recover if steady room hum or preamp noise keeps RMS above floor indefinitely.
       if !capturing && speakingFrames >= 400 {
-        floor = max(0.00015, 0.9 * floor + 0.1 * rms)
+        floor = min(Self.maxFloor, max(0.00015, 0.9 * floor + 0.1 * rms))
         frames = 0
         speakingFrames = 0
         speaking = false
@@ -134,7 +138,7 @@ public struct EnergyVAD {
       }
     } else {
       frames = 0
-      floor = max(0.00015, 0.95 * floor + 0.05 * rms)
+      floor = min(Self.maxFloor, max(0.00015, 0.95 * floor + 0.05 * rms))
     }
     return nil
   }

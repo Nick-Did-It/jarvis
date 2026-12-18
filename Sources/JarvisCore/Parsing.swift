@@ -78,11 +78,19 @@ public enum AppResolver {
     "suite", "standard", "intro", "lite", "pro", "studio", "ultimate", "artist", "elements",
     "express", "free", "beta", "desktop", "app", "application", "edition", "x",
   ]
+  private static let ignoredWords: Set<String> = ["up", "it", "this", "that"]
+  // Known on-device ASR phonetic mishearings of app names (never applied under controlled: true).
+  private static let speechMishearings: [String: String] = [
+    "mableton": "ableton",
+    "appleton": "ableton",
+    "abelton": "ableton",
+    "abletonlive": "ableton live",
+  ]
 
   // AppIndex normalizes installed names and aliases once when it scans Applications.
   public static func resolve(_ name: String, in apps: [String: URL], controlled: Bool = false) -> URL? {
     let key = TextCleaner.normalize(name)
-    guard !key.isEmpty else { return nil }
+    guard !key.isEmpty, !ignoredWords.contains(key) else { return nil }
     enum Lookup { case found(URL), ambiguous, missing }
     func exactOrJoined(_ candidate: String) -> Lookup {
       if let exact = apps[candidate] { return .found(exact) }
@@ -91,32 +99,67 @@ public enum AppResolver {
       if joined.count == 1, let first = joined.first { return .found(first) }
       return joined.isEmpty ? .missing : .ambiguous
     }
+    func matchPartial(_ candidate: String) -> Lookup {
+      if candidate.count == 3 {
+        let padded = " " + candidate + " "
+        let boundary = Set(apps.filter { (" " + $0.key + " ").contains(padded) }.values)
+        if boundary.count == 1, let first = boundary.first { return .found(first) }
+        return boundary.isEmpty ? .missing : .ambiguous
+      }
+      if candidate.count >= 4 {
+        let partial = Set(apps.filter { $0.key.contains(candidate) }.values)
+        if partial.count == 1, let first = partial.first { return .found(first) }
+        return partial.isEmpty ? .missing : .ambiguous
+      }
+      return .missing
+    }
+    func resolveUncontrolled(_ candidateKey: String) -> Lookup {
+      switch exactOrJoined(candidateKey) {
+      case .found(let url): return .found(url)
+      case .ambiguous: return .ambiguous
+      case .missing: break
+      }
+      switch matchPartial(candidateKey) {
+      case .found(let url): return .found(url)
+      case .ambiguous: return .ambiguous
+      case .missing: break
+      }
+      // Peel trailing edition or version words (e.g. "Ableton Live 11 Suite" -> "ableton live 11" -> "ableton live").
+      var words = candidateKey.split(separator: " ")
+      while words.count > 1, let last = words.last,
+        editionTokens.contains(last) || last.allSatisfy(\.isNumber)
+      {
+        words.removeLast()
+        let trimmed = words.joined(separator: " ")
+        switch exactOrJoined(trimmed) {
+        case .found(let url): return .found(url)
+        case .ambiguous: return .ambiguous
+        case .missing: break
+        }
+        switch matchPartial(trimmed) {
+        case .found(let url): return .found(url)
+        case .ambiguous: return .ambiguous
+        case .missing: break
+        }
+      }
+      return .missing
+    }
     switch exactOrJoined(key) {
     case .found(let url): return url
     case .ambiguous: return nil
     case .missing: break
     }
     guard !controlled else { return nil }
-    let matches = Set(apps.filter { $0.key.contains(key) }.values)
-    if matches.count == 1 { return matches.first }
-    if matches.count > 1 { return nil }
-    // Peel trailing edition or version words (e.g. "Ableton Live 11 Suite" -> "ableton live 11" -> "ableton live").
-    var words = key.split(separator: " ")
-    while words.count > 1, let last = words.last,
-      editionTokens.contains(last) || last.allSatisfy(\.isNumber)
-    {
-      words.removeLast()
-      let trimmed = words.joined(separator: " ")
-      switch exactOrJoined(trimmed) {
-      case .found(let url): return url
-      case .ambiguous: return nil
-      case .missing: break
-      }
-      if trimmed.count >= 4 {
-        let partial = Set(apps.filter { $0.key.contains(trimmed) }.values)
-        if partial.count == 1 { return partial.first }
-        if partial.count > 1 { return nil }
-      }
+    switch resolveUncontrolled(key) {
+    case .found(let url): return url
+    case .ambiguous: return nil
+    case .missing: break
+    }
+    // Retry once if the leading word is a known speech-recognizer mishearing (e.g. "Mableton live 11").
+    let parts = key.split(separator: " ").map(String.init)
+    if let first = parts.first, let replacement = speechMishearings[first] {
+      let corrected = ([replacement] + parts.dropFirst()).joined(separator: " ")
+      if case .found(let url) = resolveUncontrolled(corrected) { return url }
     }
     return nil
   }
@@ -195,23 +238,27 @@ public func parseTier0(
   case "read the first one", "the first one": return .command(.readWaitingQuestion(index: 0))
   case "read the second one", "the second one": return .command(.readWaitingQuestion(index: 1))
   case "read the third one", "the third one": return .command(.readWaitingQuestion(index: 2))
-  case "read it", "read that one", "read that thread": return .command(.t3Read("that thread"))
+  case "read it", "read that one", "read that thread", "read that session":
+    return .command(.t3Read("that thread"))
   case "computer use off", "stop computer use": return .command(.computerUse(nil))
   case "yes", "send it", "yes send it", "confirm": if context.pending { return .command(.confirm) }
   case "no", "cancel", "dont", "nope": if context.pending { return .command(.cancel) }
   default:
-    // Keep explicit thread navigation local even when a cloud brain is selected.
+    // Keep explicit thread/session navigation local even when a cloud brain is selected.
     if let verb = ["open up ", "open ", "pull up ", "go to ", "switch to ", "focus "].first(where: s.hasPrefix),
       ![" and ", " then ", " click "].contains(where: s.contains)
     {
       let ref = String(s.dropFirst(verb.count))
-      if Conversation.recentReferences.contains(ref) || ["that thread", "this thread"].contains(ref) {
+      if Conversation.recentReferences.contains(ref)
+        || ["that thread", "this thread", "that session", "this session"].contains(ref)
+      {
         return .command(.t3Open(ref))
       }
-      if ref.hasSuffix(" thread"), !ref.hasPrefix("a new "), ref != "a thread" {
-        var title = String(ref.dropLast(7))
+      for suffix in [" thread", " session"] where ref.hasSuffix(suffix) {
+        guard !ref.hasPrefix("a new "), ref != "a" + suffix else { continue }
+        var title = String(ref.dropLast(suffix.count))
         if title.hasPrefix("the ") { title.removeFirst(4) }
-        if !["", "a", "the", "t3", "new t3"].contains(title) {
+        if !["", "a", "the", "t3", "new", "new t3"].contains(title) {
           return .command(.t3Open(title))
         }
       }
@@ -221,9 +268,9 @@ public func parseTier0(
       if Conversation.recentReferences.contains(ref) { return .command(.t3Read(ref)) }
     }
     let reads = [
-      #"^what did (?:codex|claude|gemini|neo|astra|opus|sonnet|the agent) say (?:in|on) (?:the )?(.+?)(?: thread)?$"#,
-      #"^read (?:me )?(?:the )?(?:latest|last)(?: message| reply| update)? (?:from|in|on) (?:the )?(.+?)(?: thread)?$"#,
-      #"^read (?:the )?(.+?) thread$"#,
+      #"^what did (?:codex|claude|gemini|neo|astra|opus|sonnet|antigravity|cursor|hermes|opencode|the agent) say (?:in|on) (?:the )?(.+?)(?: (?:thread|session))?$"#,
+      #"^read (?:me )?(?:the )?(?:latest|last)(?: message| reply| update)? (?:from|in|on) (?:the )?(.+?)(?: (?:thread|session))?$"#,
+      #"^read (?:the )?(.+?) (?:thread|session)$"#,
     ]
     for pattern in reads {
       if let match = try? NSRegularExpression(pattern: pattern).firstMatch(
@@ -257,7 +304,7 @@ public func parseTier0(
         if !name.isEmpty, folderPath(name, customFolders) != nil {
           return .command(.openFolder(name))
         }
-      } else if !name.isEmpty, words.count <= 4 {
+      } else if !name.isEmpty, !["up", "it", "this", "that"].contains(name), words.count <= 4 {
         return .command(.openApp(name))
       }
     }

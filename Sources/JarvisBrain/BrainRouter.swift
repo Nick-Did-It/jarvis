@@ -358,8 +358,17 @@ public actor BrainRouter {
       else { throw ErrorCode.invalid }
       if kind == "t3Start" {
         let name = (d.preset ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let preset = name.isEmpty ? Preset.neon : Preset(spoken: name)
-        else { throw ErrorCode.t3ProjectUnknown }
+        let preset: Preset
+        if name.isEmpty {
+          preset = .neon
+        } else if let parsed = Preset(spoken: name) {
+          preset = parsed
+        } else if context.harnessKind != .t3 {
+          // Non-T3 harnesses ignore T3 model presets; don't fail if the router echoed a harness name like "Cursor" or "Hermes".
+          preset = .neon
+        } else {
+          throw ErrorCode.t3ProjectUnknown
+        }
         let project = (d.project ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let p: Project
         if BrainContext.defaultProjectPhrases.contains(TextCleaner.normalize(project)) {

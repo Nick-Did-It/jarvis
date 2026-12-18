@@ -5,21 +5,26 @@ import JarvisCore
 
 extension Orchestrator {
   func openThread(_ ref: String) async throws {
-    guard m.config.harnessKind == .t3 else {
-      say("Select T3 Code in Settings to open a thread.", localOnly: true)
-      return
-    }
     let cached = try? await cache.read(m.config.projects)
     try Task.checkCancellation()
+    let unit = m.config.harnessKind == .t3 ? "thread" : "session"
     guard let (context, _) = cached,
       let thread = conversation.resolve(
         ref, in: context.threads, read: true, projects: context.projects,
         threadProjects: context.threadProjects) else {
       say(
         m.config.projects.isEmpty
-          ? "I couldn't find that thread."
-          : "I couldn't find that thread in your configured projects.",
+          ? "I couldn't find that \(unit)."
+          : "I couldn't find that \(unit) in your configured projects.",
         localOnly: true)
+      return
+    }
+    if m.config.harnessKind != .t3 {
+      if m.config.harnessKind == .antigravity {
+        _ = try? await index.value.open("Antigravity")
+        try Task.checkCancellation()
+      }
+      try await readThread(thread)
       return
     }
     try await remember(thread)
@@ -149,6 +154,7 @@ extension Orchestrator {
       guard !Task.isCancelled else { return }
       executor.cancel()
       event(.actingEnded)
+      DiagnosticsLog.error(cfg.turn, error as? ErrorCode ?? .unavailable)
       if let e = error as? CloudError {
         say(e.spoken, localOnly: true)
       } else if let e = error as? ResourceDenied {

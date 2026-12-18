@@ -25,7 +25,7 @@ import SwiftUI
   @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
   let installedVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.3")!
+    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.4")!
   @Published var checkingUpdates = false
   @Published var updateStatus: UpdateStatus?
   var checkUpdates: (() -> Void)?
@@ -602,10 +602,19 @@ private final class ConfirmationPanel: NSPanel {
     default:
       guard let screen = NSScreen.main else { return }
       let size = panel.contentView?.fittingSize ?? .zero
-      panel.setFrame(
-        .init(
+      // Keep the HUD out of bottom chat composers and top-center browser bars during Computer Use.
+      let frame: CGRect
+      if case .acting = model.state {
+        frame = CGRect(
+          x: screen.visibleFrame.maxX - size.width - 16,
+          y: screen.visibleFrame.maxY - size.height - 16,
+          width: size.width, height: size.height)
+      } else {
+        frame = CGRect(
           x: screen.visibleFrame.midX - size.width / 2, y: screen.visibleFrame.minY + 48,
-          width: size.width, height: size.height), display: true)
+          width: size.width, height: size.height)
+      }
+      panel.setFrame(frame, display: true)
       panel.orderFrontRegardless()
     }
   }

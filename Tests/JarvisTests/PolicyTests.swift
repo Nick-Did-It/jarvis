@@ -153,15 +153,32 @@ struct SafetyGateTests {
     }
     c.target?.title = nil
     for (k, m): (KeyName, Set<Modifier>) in [
-      (.w, []), (.w, [.shift]), (.q, []), (.delete, []), (.delete, [.shift]), (.delete, [.option]),
-      (.escape, [.option]), (.return, []),
+      (.w, []), (.w, [.shift]), (.q, []), (.c, []), (.v, []), (.z, []), (.delete, []),
+      (.delete, [.shift]), (.delete, [.option]), (.escape, [.option]), (.return, []),
     ] {
       #expect(evaluate(.keyCombo(key: k, modifiers: m.union([.command])), c) == .confirm(.shortcut))
     }
+    c.frontmostBundleID = "com.google.Chrome"
+    c.windowTitle = "Docs"
+    for k: KeyName in [.l, .f, .r, .a] {
+      #expect(evaluate(.keyCombo(key: k, modifiers: [.command]), c) == .allow)
+    }
+    c.windowTitle = nil
     c.frontmostBundleID = "com.apple.iChat"
     #expect(evaluate(.keyCombo(key: .return, modifiers: []), c) == .confirm(.terminal))
-    c.frontmostBundleID = "com.apple.Terminal"
-    #expect(evaluate(.typeText("a"), c) == .confirm(.terminal))
+    for devApp in ["com.apple.Terminal", "com.apple.dt.Xcode"] {
+      c.frontmostBundleID = devApp
+      #expect(evaluate(.typeText("a"), c) == .confirm(.terminal))
+      #expect(evaluate(.keyCombo(key: .r, modifiers: [.command]), c) == .confirm(.terminal))
+      #expect(evaluate(.keyCombo(key: .f, modifiers: [.command]), c) == .allow)
+      for k: KeyName in [.c, .z] {
+        #expect(evaluate(.keyCombo(key: k, modifiers: [.control]), c) == .confirm(.terminal))
+      }
+      for k: KeyName in [.a, .l, .n, .r, .space] {
+        #expect(evaluate(.keyCombo(key: k, modifiers: []), c) == .confirm(.terminal))
+        #expect(evaluate(.keyCombo(key: k, modifiers: [.shift]), c) == .confirm(.terminal))
+      }
+    }
     // Mail apps are allowed (not hard-denied) with mandatory confirm-before-send.
     for mailID in ["com.apple.mail", "ch.protonmail.desktop"] {
       #expect(!denied(mailID))
@@ -348,6 +365,12 @@ extension ActionGrammarTests {
     #expect(throws: ErrorCode.invalid) { try ActionStep.decode(Data(valid.utf8), bundle: "other") }
     let extra = valid.replacingOccurrences(of: "[1]", with: #"[1],"override":true"#)
     #expect(throws: ErrorCode.invalid) { try ActionStep.decode(Data(extra.utf8), bundle: "demo") }
+    let cmdL = #"{"action":{"keyCombo":{"key":"l","modifiers":["command"]}},"why":"focus address bar"}"#
+    #expect(
+      try ActionStep.decode(Data(cmdL.utf8), bundle: "demo").action
+        == .keyCombo(key: .l, modifiers: [.command]))
+    let badKey = #"{"action":{"keyCombo":{"key":"k","modifiers":["command"]}},"why":"unknown"}"#
+    #expect(throws: (any Error).self) { try ActionStep.decode(Data(badKey.utf8), bundle: "demo") }
   }
 }
 
