@@ -1,8 +1,8 @@
 # Jarvis
 
-**v0.2.5** makes single-step Computer Use actions finish quietly in one step, adds direct local `https://` website opening (`"go to gmail.com"`), raises browser password-masking inspection to 4,000 Accessibility nodes, and routes in-thread link questions to local readback.
-
 Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-free from anywhere on your Mac. Jarvis lives in the menu bar, listens on-device, and connects your voice to local tools, your coding agents, and your screen once you turn them on. Common commands skip the language model.
+
+https://github.com/user-attachments/assets/e25b1a0f-b5d0-4f5a-9e0f-6f2ec3288d85
 
 | | What runs |
 |---|---|
@@ -178,4 +178,4 @@ Use only trusted read-only programs. A tool can read a short query from standard
 
 The app routes audio through a local command parser before consulting the selected model. Swift code validates actions and handles confirmation. A timeout cancels a pending action. Voice recordings, screenshots and chat history stay out of the app's logs.
 
-[Agent guide](AGENTS.md) · [Design and acceptance tests](SPEC.md) · [Security and data flow](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+[Agent guide](AGENTS.md) · [Design and acceptance tests](SPEC.md) · [Security and data flow](SECURITY.md) · [Releases](https://github.com/Nick-Did-It/jarvis/releases) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
