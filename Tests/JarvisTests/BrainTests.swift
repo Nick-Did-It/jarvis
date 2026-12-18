@@ -1108,6 +1108,7 @@ extension ProjectClarificationTests {
 
   @Test func threadNavigation() async throws {
     #expect(parseTier0("Open T3 Code") == .command(.openApp("t3 code")))
+    #expect(parseTier0("Open up that thread") == .command(.t3Open("that thread")))
     #expect(parseTier0("Open that thread") == .command(.t3Open("that thread")))
     #expect(parseTier0("Switch to the demo thread") == .command(.t3Open("demo")))
     #expect(parseTier0("Pull up the thread we just started")
@@ -1127,5 +1128,45 @@ extension ProjectClarificationTests {
     await #expect(throws: ErrorCode.invalid) {
       try await router.route("open it", context: .init())
     }
+  }
+
+  @Test func readOnlyThreadMatchingSupportsPartialWordsAndProjectAliases() throws {
+    let data = """
+      [
+        {"threadId":"t1","projectId":"uuid-bounty","title":"Bounty Season Godot: feel fast (play P0)","status":"ready","updatedAt":"2026-11-02T12:00:00Z"},
+        {"threadId":"t2","projectId":"uuid-other","title":"Landing Page Polish","status":"ready","updatedAt":"2026-11-02T13:00:00Z"},
+        {"threadId":"t3","projectId":"uuid-bounty","title":"Shader Pass","status":"ready","updatedAt":"2026-11-02T14:00:00Z"}
+      ]
+      """.data(using: .utf8)!
+    let threads = try JSONDecoder().decode([ThreadSummary].self, from: data)
+    let conversation = Conversation()
+    let bounty = Project("bounty-hunter", "/tmp/bounty", aliases: ["bounty game"])
+    let map = ["uuid-bounty": "bounty-hunter", "uuid-other": "other"]
+
+    // Unique significant-word overlap works for read/open, never for dispatch.
+    #expect(conversation.resolve("bounty hunter", in: threads, read: true) == threads[0])
+    #expect(conversation.resolve("bounty hunter", in: threads, read: false) == nil)
+    // Project alias fallback picks the most recent open thread in that project.
+    #expect(
+      conversation.resolve(
+        "bounty game", in: threads, read: true, projects: [bounty], threadProjects: map)
+        == threads[2])
+    // Ambiguous ties never guess, even when a project alias also matches.
+    let tied = try JSONDecoder().decode(
+      [ThreadSummary].self,
+      from: """
+        [
+          {"threadId":"a","projectId":"uuid-bounty","title":"Bounty Alpha","status":"ready","updatedAt":"2026-11-02T12:00:00Z"},
+          {"threadId":"b","projectId":"uuid-bounty","title":"Bounty Beta","status":"ready","updatedAt":"2026-11-02T12:00:00Z"}
+        ]
+        """.data(using: .utf8)!)
+    #expect(conversation.resolve("bounty hunter", in: tied, read: true) == nil)
+    #expect(
+      conversation.resolve(
+        "bounty", in: tied, read: true, projects: [Project("bounty", "/tmp/bounty")],
+        threadProjects: ["uuid-bounty": "bounty"]) == nil)
+    #expect(
+      conversation.resolve(
+        "bounty game", in: tied, read: true, projects: [bounty], threadProjects: map) == nil)
   }
 }

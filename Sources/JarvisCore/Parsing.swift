@@ -74,17 +74,51 @@ public func resolveFolder(
 }
 
 public enum AppResolver {
+  private static let editionTokens: Set<Substring> = [
+    "suite", "standard", "intro", "lite", "pro", "studio", "ultimate", "artist", "elements",
+    "express", "free", "beta", "desktop", "app", "application", "edition", "x",
+  ]
+
   // AppIndex normalizes installed names and aliases once when it scans Applications.
   public static func resolve(_ name: String, in apps: [String: URL], controlled: Bool = false) -> URL? {
     let key = TextCleaner.normalize(name)
     guard !key.isEmpty else { return nil }
-    if let exact = apps[key] { return exact }
-    let compact = key.replacingOccurrences(of: " ", with: "")
-    let joined = Set(apps.filter { $0.key.replacingOccurrences(of: " ", with: "") == compact }.values)
-    if !joined.isEmpty { return joined.count == 1 ? joined.first : nil }
+    enum Lookup { case found(URL), ambiguous, missing }
+    func exactOrJoined(_ candidate: String) -> Lookup {
+      if let exact = apps[candidate] { return .found(exact) }
+      let compact = candidate.replacingOccurrences(of: " ", with: "")
+      let joined = Set(apps.filter { $0.key.replacingOccurrences(of: " ", with: "") == compact }.values)
+      if joined.count == 1, let first = joined.first { return .found(first) }
+      return joined.isEmpty ? .missing : .ambiguous
+    }
+    switch exactOrJoined(key) {
+    case .found(let url): return url
+    case .ambiguous: return nil
+    case .missing: break
+    }
     guard !controlled else { return nil }
     let matches = Set(apps.filter { $0.key.contains(key) }.values)
-    return matches.count == 1 ? matches.first : nil
+    if matches.count == 1 { return matches.first }
+    if matches.count > 1 { return nil }
+    // Peel trailing edition or version words (e.g. "Ableton Live 11 Suite" -> "ableton live 11" -> "ableton live").
+    var words = key.split(separator: " ")
+    while words.count > 1, let last = words.last,
+      editionTokens.contains(last) || last.allSatisfy(\.isNumber)
+    {
+      words.removeLast()
+      let trimmed = words.joined(separator: " ")
+      switch exactOrJoined(trimmed) {
+      case .found(let url): return url
+      case .ambiguous: return nil
+      case .missing: break
+      }
+      if trimmed.count >= 4 {
+        let partial = Set(apps.filter { $0.key.contains(trimmed) }.values)
+        if partial.count == 1 { return partial.first }
+        if partial.count > 1 { return nil }
+      }
+    }
+    return nil
   }
 }
 
@@ -167,7 +201,7 @@ public func parseTier0(
   case "no", "cancel", "dont", "nope": if context.pending { return .command(.cancel) }
   default:
     // Keep explicit thread navigation local even when a cloud brain is selected.
-    if let verb = ["open ", "pull up ", "go to ", "switch to ", "focus "].first(where: s.hasPrefix),
+    if let verb = ["open up ", "open ", "pull up ", "go to ", "switch to ", "focus "].first(where: s.hasPrefix),
       ![" and ", " then ", " click "].contains(where: s.contains)
     {
       let ref = String(s.dropFirst(verb.count))
@@ -199,7 +233,7 @@ public func parseTier0(
         return .command(.t3Read(String(s[range])))
       }
     }
-    if let p = ["open ", "launch ", "pull up ", "show "].first(where: { s.hasPrefix($0) }) {
+    if let p = ["open up ", "open ", "launch ", "pull up ", "show "].first(where: { s.hasPrefix($0) }) {
       var name = String(s.dropFirst(p.count))
       if [" and ", " then ", " click "].contains(where: name.contains) {
         return .passThrough(text)

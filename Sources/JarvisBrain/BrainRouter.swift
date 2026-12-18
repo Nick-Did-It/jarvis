@@ -53,7 +53,7 @@ public actor BrainRouter {
   }
   private func check() async {
     let s = await probe()
-    if s.pressureLevel != 1 || s.heavyLockHeld || !heavyApps.isDisjoint(with: s.heavyAppsRunning) {
+    if s.pressureLevel != 1 || s.heavyLockHeld || s.heavyAppsRunning.contains(where: isHeavyCreativeApp) {
       await stop()
     }
   }

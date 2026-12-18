@@ -8,6 +8,9 @@ struct AppIndex: Sendable {
   let names: [String]
   init() {
     apps["finder"] = URL(filePath: "/System/Library/CoreServices/Finder.app")
+    var aliases = [String: Set<URL>]()
+    var protonMail = Set<URL>(), appleMail = Set<URL>()
+    func addAlias(_ alias: String, _ file: URL) { aliases[alias, default: []].insert(file) }
     for dir in [
       "/System/Applications", "/System/Applications/Utilities", "/Applications",
       NSHomeDirectory() + "/Applications",
@@ -18,33 +21,54 @@ struct AppIndex: Sendable {
       for file in files where file.pathExtension == "app" {
         let name = TextCleaner.normalize(file.deletingPathExtension().lastPathComponent)
         apps[name] = file
-        if name.hasPrefix("ableton live") { apps["ableton"] = file }
+        if name.hasPrefix("ableton live") {
+          addAlias("ableton", file)
+          addAlias("ableton live", file)
+        }
+        if name.hasPrefix("logic pro") {
+          addAlias("logic", file)
+          addAlias("logic pro", file)
+        }
+        if name == "garageband" { addAlias("garage band", file) }
+        if name.hasPrefix("pro tools") { addAlias("pro tools", file) }
+        if name.hasPrefix("fl studio") {
+          addAlias("fl studio", file)
+          addAlias("fruity loops", file)
+        }
+        if name.hasPrefix("reaper") { addAlias("reaper", file) }
+        if name.hasPrefix("cubase") { addAlias("cubase", file) }
+        if name.hasPrefix("studio one") { addAlias("studio one", file) }
+        if name.hasPrefix("bitwig studio") {
+          addAlias("bitwig", file)
+          addAlias("bitwig studio", file)
+        }
+        if name == "reason" || name.hasPrefix("reason ") { addAlias("reason", file) }
         if name == "google chrome" {
-          apps["chrome"] = file
-          apps["browser"] = file
+          addAlias("chrome", file)
+          addAlias("browser", file)
         }
         if name == "visual studio code" {
-          apps["vs code"] = file
-          apps["code"] = file
+          addAlias("vs code", file)
+          addAlias("code", file)
         }
         if name == "t3 code" || name.hasPrefix("t3 code") {
-          apps["t3"] = file
-          apps["t3 code"] = file
+          addAlias("t3", file)
+          addAlias("t3 code", file)
         }
         if name == "proton mail" {
-          apps["email"] = file
-          apps["my email"] = file
-          apps["proton"] = file
-          apps["inbox"] = file
+          protonMail.insert(file)
+          addAlias("proton", file)
         }
-        if name == "mail" && apps["email"] == nil {
-          apps["email"] = file
-          apps["my email"] = file
-          apps["inbox"] = file
-        }
-        if name == "spotify" { apps["music"] = file }
-        if name.contains("unreal") { apps["unreal"] = file }
+        if name == "mail" { appleMail.insert(file) }
+        if name == "spotify" { addAlias("music", file) }
+        if name.contains("unreal") { addAlias("unreal", file) }
       }
+    }
+    for file in (protonMail.isEmpty ? appleMail : protonMail) {
+      for alias in ["email", "my email", "inbox"] { addAlias(alias, file) }
+    }
+    for (alias, files) in aliases where apps[alias] == nil && files.count == 1 {
+      apps[alias] = files.first
     }
     names = Array(Set(apps.values.map { $0.deletingPathExtension().lastPathComponent })).sorted()
   }
@@ -344,7 +368,9 @@ extension Orchestrator {
     case .t3Read(let ref):
       let (ctx, _) = try await cache.read(m.config.projects)
       try Task.checkCancellation()
-      guard let thread = conversation.resolve(ref, in: ctx.threads, read: true) else {
+      guard let thread = conversation.resolve(
+        ref, in: ctx.threads, read: true, projects: ctx.projects,
+        threadProjects: ctx.threadProjects) else {
         let names = ThreadMatcher.ranked(ref, ctx.threads).prefix(2).filter { $0.1 > 0 }.map {
           $0.0.title
         }

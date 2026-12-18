@@ -12,8 +12,14 @@ extension Orchestrator {
     let cached = try? await cache.read(m.config.projects)
     try Task.checkCancellation()
     guard let (context, _) = cached,
-      let thread = conversation.resolve(ref, in: context.threads, read: true) else {
-      say("I couldn't find that thread.", localOnly: true)
+      let thread = conversation.resolve(
+        ref, in: context.threads, read: true, projects: context.projects,
+        threadProjects: context.threadProjects) else {
+      say(
+        m.config.projects.isEmpty
+          ? "I couldn't find that thread."
+          : "I couldn't find that thread in your configured projects.",
+        localOnly: true)
       return
     }
     try await remember(thread)

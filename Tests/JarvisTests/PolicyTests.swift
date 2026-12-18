@@ -284,6 +284,37 @@ struct StudioPolicyTests {
     }
   }
 
+  @Test func majorDawsFollowMicOnlyRuleAndGateLocalModels() {
+    #expect(
+      heavyApps
+        == ["com.ableton.live", "org.blenderfoundation.blender", "com.epicgames.UnrealEditor"])
+    let daws = [
+      ("com.apple.logic10", "Logic Pro"),
+      ("com.apple.garageband10", "GarageBand"),
+      ("com.avid.ProTools", "Pro Tools"),
+      ("com.image-line.flstudio", "FL Studio"),
+      ("com.cockos.reaper", "REAPER"),
+      ("com.steinberg.cubase14", "Cubase"),
+      ("com.presonus.studioone2", "Studio One"),
+      ("com.bitwig.studio", "Bitwig Studio"),
+    ]
+    for (id, label) in daws {
+      #expect(!heavyApps.contains(id))
+      #expect(isHeavyCreativeApp(id))
+      var policy = StudioPolicy()
+      #expect(policy.update(front: id, inputs: [:], own: 1, other: true, now: .now) == nil)
+      #expect(policy.update(front: id, inputs: [2: id], own: 1, other: false, now: .now) == nil)
+      let cause = policy.update(front: id, inputs: [2: id], own: 1, other: true, now: .now)
+      #expect(cause == .otherAppInput(id))
+      #expect(cause?.label == "\(label) is using the mic")
+      let snap = ResourceSnapshot(
+        pressureLevel: 1, availableBytes: 12 << 30, heavyLockHeld: false,
+        heavyAppsRunning: [id], loadedModels: [], modelBytes: 4 << 30)
+      #expect(evaluateResourceGate(snap, model: "qwen3.5:9b") == .deny(.app(id)))
+      #expect(GateReason.app(id).message == "\(label) is open")
+    }
+  }
+
 
   @Test func causes() {
     let t = Instant.now

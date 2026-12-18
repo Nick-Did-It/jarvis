@@ -62,9 +62,10 @@ public struct Conversation: Sendable {
     "thread we just started", "new thread", "the new thread",
   ]
 
-  public func resolve(_ reference: String, in threads: [ThreadSummary], read: Bool = false)
-    -> ThreadSummary?
-  {
+  public func resolve(
+    _ reference: String, in threads: [ThreadSummary], read: Bool = false,
+    projects: [Project] = [], threadProjects: [String: String] = [:]
+  ) -> ThreadSummary? {
     let name = TextCleaner.normalize(reference)
     if read, Self.recentReferences.contains(name) {
       let available = threads.filter { !$0.settled && $0.parentThreadId == nil }
@@ -80,8 +81,27 @@ public struct Conversation: Sendable {
     case "second", "second one", "the second one", "2": target = listed(1, fallback: threads)
     case "third", "third one", "the third one", "3": target = listed(2, fallback: threads)
     default:
-      return read
-        ? ThreadMatcher.forRead(reference, threads) : ThreadMatcher.match(reference, threads)
+      if !read { return ThreadMatcher.match(reference, threads) }
+      switch ThreadMatcher.classifyRead(reference, threads) {
+      case .found(let matched): return matched
+      case .ambiguous: return nil
+      case .missing: break
+      }
+      if !projects.isEmpty,
+        let project = BrainContext(projects, threads, threadProjects: threadProjects).project(reference)
+      {
+        let candidates = threads.filter {
+          !$0.settled && $0.parentThreadId == nil
+            && (threadProjects[$0.projectId] ?? $0.projectId) == project.name
+        }.sorted { $0.updatedAt > $1.updatedAt }
+        if let newest = candidates.first,
+          candidates.count == 1 || newest.updatedAt > candidates[1].updatedAt
+        {
+          return newest
+        }
+        return nil
+      }
+      return ThreadMatcher.byUniqueWord(reference, threads)
     }
     guard let target else { return nil }
     return threads.first {

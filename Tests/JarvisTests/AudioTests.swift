@@ -153,6 +153,8 @@ struct Tier0ParserTests {
     for prefix in ["All right,", "Alright", "OK", "Okay", "Now", "So", "So, okay, now"] {
       #expect(parseTier0(prefix + " can you open Ableton?") == .command(.openApp("ableton")))
     }
+    #expect(parseTier0("Can you please open up Ableton Live") == .command(.openApp("ableton live")))
+    #expect(parseTier0("Open up Logic Pro") == .command(.openApp("logic pro")))
     #expect(parseTier0("Please open Voice Memos") == .command(.openApp("voice memos")))
     let request = "Okay, open Mail and click Send"
     #expect(parseTier0(request) == .passThrough(request))
@@ -174,6 +176,37 @@ struct Tier0ParserTests {
     #expect(AppResolver.resolve("Memos", in: apps) == voice)
     #expect(AppResolver.resolve("Memos", in: apps, controlled: true) == nil)
     #expect(AppResolver.resolve("...", in: apps) == nil)
+
+    let live11 = URL(filePath: "/Applications/Ableton Live 11 Standard.app")
+    let live12 = URL(filePath: "/Applications/Ableton Live 12 Suite.app")
+    let logic = URL(filePath: "/Applications/Logic Pro.app")
+    let fl = URL(filePath: "/Applications/FL Studio 2024.app")
+    let proTools = URL(filePath: "/Applications/Pro Tools.app")
+    let garage = URL(filePath: "/Applications/GarageBand.app")
+    let dawApps = [
+      "ableton live 11 standard": live11, "ableton": live11, "ableton live": live11,
+      "logic pro": logic, "logic": logic,
+      "fl studio 2024": fl, "fl studio": fl,
+      "pro tools": proTools,
+      "garageband": garage, "garage band": garage,
+    ]
+    #expect(AppResolver.resolve("Ableton Live Suite", in: dawApps) == live11)
+    #expect(AppResolver.resolve("Ableton Live 11 Suite", in: dawApps) == live11)
+    #expect(AppResolver.resolve("Ableton Live 11 Suite", in: dawApps, controlled: true) == nil)
+    #expect(AppResolver.resolve("Logic Pro X", in: dawApps) == logic)
+    #expect(AppResolver.resolve("FL Studio 21", in: dawApps) == fl)
+    #expect(AppResolver.resolve("Pro Tools Ultimate", in: dawApps) == proTools)
+    #expect(AppResolver.resolve("Garage Band", in: dawApps) == garage)
+
+    let twoLives = ["ableton live 11 standard": live11, "ableton live 12 suite": live12]
+    #expect(AppResolver.resolve("Ableton Live Suite", in: twoLives) == nil)
+    #expect(AppResolver.resolve("Ableton Live 11 Suite", in: twoLives) == live11)
+    let compactConflict = [
+      "protools": proTools, "pro tools": other, "pro to ols studio": live11,
+    ]
+    #expect(AppResolver.resolve("Pro-Tools", in: compactConflict) == other)
+    #expect(AppResolver.resolve("Pro To Ols", in: compactConflict) == nil)
+    #expect(AppResolver.resolve("Pro To Ols 11", in: compactConflict) == nil)
   }
 
   @Test func threadRequestsBypassLaunches() {

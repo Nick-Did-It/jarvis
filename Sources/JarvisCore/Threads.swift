@@ -47,21 +47,54 @@ public enum ThreadMatcher {
       return (t, Double(words.intersection(title).count) / Double(max(1, words.union(title).count)))
     }.sorted { $0.1 > $1.1 }
   }
+  private static let genericReadWords: Set<Substring> = [
+    "this", "that", "thread", "threads", "session", "sessions", "project", "projects", "game",
+    "code", "open", "pull", "read", "most", "recent", "latest", "with", "from", "about", "work",
+    "working", "just", "started",
+  ]
+
+  public enum ReadMatch: Equatable, Sendable {
+    case found(ThreadSummary), ambiguous, missing
+  }
+
   // A short project name can identify a long title for a read. Never relax
   // matching for dispatch, and never guess between multiple such titles.
-  public static func forRead(_ ref: String, _ threads: [ThreadSummary]) -> ThreadSummary? {
+  public static func classifyRead(_ ref: String, _ threads: [ThreadSummary]) -> ReadMatch {
     let name = TextCleaner.normalize(ref)
-    guard !name.isEmpty else { return nil }
-    let hits = threads.filter {
-      !$0.settled && $0.parentThreadId == nil
-        && (" " + TextCleaner.normalize($0.title) + " ").contains(" " + name + " ")
+    guard !name.isEmpty else { return .missing }
+    let open = threads.filter { !$0.settled && $0.parentThreadId == nil }
+    let hits = open.filter {
+      (" " + TextCleaner.normalize($0.title) + " ").contains(" " + name + " ")
     }
-    if hits.count == 1 { return hits.first }
+    if hits.count == 1, let first = hits.first { return .found(first) }
     if hits.count > 1 {
       let exact = hits.filter { TextCleaner.normalize($0.title) == name }
-      return exact.count == 1 ? exact.first : nil
+      if exact.count == 1, let first = exact.first { return .found(first) }
+      return .ambiguous
     }
-    return match(ref, threads)
+    let list = ranked(ref, open)
+    if let best = list.first, best.1 >= 0.5 {
+      return (list.count < 2 || best.1 - list[1].1 > 0.1) ? .found(best.0) : .ambiguous
+    }
+    return .missing
+  }
+  public static func forRead(_ ref: String, _ threads: [ThreadSummary]) -> ThreadSummary? {
+    if case .found(let thread) = classifyRead(ref, threads) { return thread }
+    return nil
+  }
+  public static func byUniqueWord(_ ref: String, _ threads: [ThreadSummary]) -> ThreadSummary? {
+    let name = TextCleaner.normalize(ref)
+    let open = threads.filter { !$0.settled && $0.parentThreadId == nil }
+    let queryWords = Set(name.split(separator: " ").filter {
+      $0.count >= 4 && !genericReadWords.contains($0)
+    })
+    guard !queryWords.isEmpty else { return nil }
+    let scored = open.map { thread -> (ThreadSummary, Int) in
+      let titleWords = Set(TextCleaner.normalize(thread.title).split(separator: " "))
+      return (thread, queryWords.intersection(titleWords).count)
+    }.filter { $0.1 > 0 }.sorted { $0.1 > $1.1 }
+    guard let best = scored.first, scored.count == 1 || best.1 > scored[1].1 else { return nil }
+    return best.0
   }
   public static func match(_ ref: String, _ threads: [ThreadSummary]) -> ThreadSummary? {
     let list = ranked(ref, threads)

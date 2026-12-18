@@ -1,6 +1,6 @@
 # Jarvis
 
-**v0.2.2** listens for confirmation even during steady room noise. Try “All right, can you open Ableton?” or “Open Voice Memos.”
+**v0.2.3** resolves short and versionless app names (such as “Open up Ableton”, “Open Logic”, “Open FL Studio” or “Open Pro Tools”), extends DAW audio-input handling and local-model gating across major macOS DAWs, and matches T3 thread requests by partial title or configured project alias.
 
 Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-free from anywhere on your Mac. Jarvis lives in the menu bar, listens on-device, and connects your voice to local tools, your coding agents, and your screen once you turn them on. Common commands skip the language model.
 
@@ -32,7 +32,7 @@ open /Applications/Jarvis.app
 
 **Open at login.** This starts off. Enable it in Jarvis Settings → General. If macOS asks for approval, click **Open Login Items…** and allow Jarvis. To request registration on launch, quit Jarvis and run `open /Applications/Jarvis.app --args --enable-login-item` once.
 
-**Shortcuts.** Hold Control–Space to talk or tap it and pause when done. If macOS switches input sources, pick Control–J or Option–J in Jarvis Settings. Option–M pauses or resumes listening. Pausing stops the mic and keeps the menu bar icon visible. Option–S toggles Studio mode. You can keep using voice commands with Ableton Live in front. Jarvis auto-mutes for Live only while Live uses audio input and **Mute while another app uses the mic** is on. Esc cancels a turn.
+**Shortcuts & DAWs.** Hold Control–Space to talk or tap it and pause when done. If macOS switches input sources, pick Control–J or Option–J in Jarvis Settings. Option–M pauses or resumes listening. Pausing stops the mic and keeps the menu bar icon visible. Option–S toggles Studio mode while recording or tracking. You can keep using voice commands with a DAW in front (Ableton Live, Logic Pro, GarageBand, Pro Tools, FL Studio, REAPER, Cubase, Studio One, Bitwig Studio or Reason). Jarvis auto-mutes for a DAW only while that DAW actively uses audio input and **Mute while another app uses the mic** is on, and keeps heavy local Qwen loads paused while a DAW, Blender, Unreal Editor or DaVinci Resolve is open. You do not need the full edition or version number to launch an app (“Open up Ableton”, “Open Logic”, “Open FL Studio”, “Open Pro Tools”, “Open GarageBand”). Esc cancels a turn.
 
 **On screen.** Stop cancels the current reply or computer task and keeps the conversation. End clears the conversation and follow-up timer, then hides the HUD. The menu bar has the same End call control. Jarvis stays open and listens for its wake word. Reopen Jarvis from Applications or Spotlight to see the current turn or confirmation. When idle, Jarvis opens Settings instead.
 
@@ -108,7 +108,7 @@ Say “Start a task in Demo to check the build.” If you omit the project, Jarv
 
 Check the target and full message on the HUD. Say “confirm” or click Confirm to dispatch once. If the message exceeds 25 words, Jarvis reads only the first 25 and requires you to click Confirm on the HUD. Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
 
-Say “Open T3 Code” to bring the app forward. In Background or Drive, say “Open the Demo thread” or “Pull up the thread we just started” to select a visible sidebar entry. Jarvis matches the title locally with Accessibility and uses the Mac voice. It takes no screenshot.
+Say “Open T3 Code” to bring the app forward. In Background or Drive, say “Open the Demo thread” or “Pull up the thread we just started” to select a visible sidebar entry. Jarvis matches the title or configured project alias locally with Accessibility and uses the Mac voice. It takes no screenshot and only searches projects you added under **Settings → Coding agents**.
 
 Ask “Agent status” or “What's working?” and then “Read the second one.” Jarvis uses the order you heard. Say “Read the latest reply” or “What did the agent say?” for the active session or the most recent one. “Reply to that session, run the tests” asks for a new confirmation. Agent replies use the Mac voice. Conversation history records successful starts and replies by project or thread title and leaves out the message bodies.
 

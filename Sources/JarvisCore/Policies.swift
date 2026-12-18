@@ -1,8 +1,37 @@
 import Foundation
 
+// Keep the 3-app screen-capture allowlist documented in SECURITY.md separate from resource gating.
 public let heavyApps: Set<String> = [
   "com.ableton.live", "org.blenderfoundation.blender", "com.epicgames.UnrealEditor",
 ]
+public func dawName(for bundleID: String) -> String? {
+  let id = bundleID.lowercased()
+  let prefixes: [(String, String)] = [
+    ("com.ableton.live", "Ableton Live"),
+    ("com.apple.logic", "Logic Pro"),
+    ("com.apple.garageband", "GarageBand"),
+    ("com.avid.protools", "Pro Tools"),
+    ("com.image-line.flstudio", "FL Studio"),
+    ("com.cockos.reaper", "REAPER"),
+    ("com.steinberg.cubase", "Cubase"),
+    ("com.presonus.studioone", "Studio One"),
+    ("com.bitwig.studio", "Bitwig Studio"),
+    ("se.propellerheads.reason", "Reason"),
+    ("se.reasonstudios.reason", "Reason"),
+  ]
+  return prefixes.first { id.hasPrefix($0.0) }?.1
+}
+public func heavyAppName(for bundleID: String) -> String? {
+  if let daw = dawName(for: bundleID) { return daw }
+  let id = bundleID.lowercased()
+  if id.contains("blender") { return "Blender" }
+  if id.contains("unrealeditor") { return "Unreal Editor" }
+  if id.contains("davinciresolve") { return "DaVinci Resolve" }
+  return nil
+}
+public func isHeavyCreativeApp(_ bundleID: String) -> Bool {
+  heavyApps.contains(bundleID) || heavyAppName(for: bundleID) != nil
+}
 public enum GateReason: Equatable, Sendable {
   case memory, render
   case app(String)
@@ -13,16 +42,17 @@ public enum GateReason: Equatable, Sendable {
     case .render: return "a render is running"
     case .model: return "another model is loaded"
     case .app(let id):
-      return
-        (id.contains("blender") ? "Blender" : id.contains("ableton") ? "Ableton" : "Unreal Editor")
-        + " is open"
+      let name = heavyAppName(for: id) ?? "a creative app"
+      return (name == "Ableton Live" ? "Ableton" : name) + " is open"
     }
   }
 }
 public func evaluateResourceGate(_ s: ResourceSnapshot, model: String) -> GateVerdict {
   guard s.pressureLevel == 1 else { return .deny(.memory) }
   if s.heavyLockHeld { return .deny(.render) }
-  if let id = s.heavyAppsRunning.intersection(heavyApps).first { return .deny(.app(id)) }
+  if let id = s.heavyAppsRunning.first(where: isHeavyCreativeApp) {
+    return .deny(.app(id))
+  }
   guard s.modelBytes > 0, s.availableBytes >= s.modelBytes,
     s.availableBytes - s.modelBytes >= 2 << 30
   else { return .deny(.memory) }
@@ -78,7 +108,7 @@ public struct StudioPolicy {
       cause = .abletonInput
     } else if let id = ids.first(where: Self.calls.contains) {
       cause = .callApp(id)
-    } else if other, let id = ids.first {
+    } else if other, let id = ids.first(where: { dawName(for: $0) != nil }) ?? ids.first {
       cause = .otherAppInput(id)
     } else {
       if clearSince == nil { clearSince = now }

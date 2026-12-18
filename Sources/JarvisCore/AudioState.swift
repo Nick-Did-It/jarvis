@@ -16,6 +16,7 @@ public enum StudioCause: Equatable, Sendable {
     case .callApp(let id): return "Call active (\(id))"
     case .otherAppInput(let id):
       if id == "com.apple.inputmethod.ironwood" { return "macOS Dictation is using the mic" }
+      if let daw = dawName(for: id) { return "\(daw) is using the mic" }
       return "Another app is using the mic (\(id))"
     }
   }
