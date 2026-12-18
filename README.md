@@ -28,6 +28,17 @@ open /Applications/Jarvis.app
 
 `make install` builds and signs `/Applications/Jarvis.app`. You can find Jarvis in Spotlight or open it from Applications. To choose another folder, run `JARVIS_INSTALL_DIR="$HOME/Applications" make install`.
 
+## What you can say
+
+| Goal | Examples | How it runs |
+|---|---|---|
+| Open apps & DAWs | "Open Ableton", "Open Logic", "Open Chrome" | Instant local launch, no version or edition needed |
+| Open websites | "Go to gmail.com", "Open Chrome and go to my Gmail" | Local `https://` open, zero screenshot upload |
+| Run coding agents | "Start a task in Demo to check the build", "What's working?", "Read the latest reply" | T3 Code, Claude Code, Codex CLI, Antigravity or Custom JSON CLI; confirms every start and reply |
+| Switch sessions | "Open the Demo thread", "Pull up the session we just started" | Local T3 sidebar click or local readback on other harnesses |
+| Control the screen | "Start recording a new voice memo", "Scroll down", "Click Continue" | Opt-in Computer Use; single-step actions finish quietly, double-Esc stops immediately |
+| Studio & local tools | "Studio mode on", "Git status", "What's my spend?" | Local mic/DAW gating and read-only CLI tools |
+
 **First run.** Look for Jarvis in the menu bar. Allow Microphone and Speech Recognition when prompted. If you missed a prompt, open System Settings → Privacy & Security and enable Jarvis under each permission. Say **"Hey Jarvis"** and tell him what you want to start working on — or ask what time it is for an instant local test. The orange microphone indicator stays on while Jarvis listens.
 
 **Open at login.** This starts off. Enable it in Jarvis Settings → General. If macOS asks for approval, click **Open Login Items…** and allow Jarvis. To request registration on launch, quit Jarvis and run `open /Applications/Jarvis.app --args --enable-login-item` once.
