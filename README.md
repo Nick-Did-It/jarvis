@@ -4,6 +4,8 @@ Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-
 
 https://github.com/user-attachments/assets/e25b1a0f-b5d0-4f5a-9e0f-6f2ec3288d85
 
+<sub>On GitHub mobile? <a href="https://github.com/Nick-Did-It/jarvis/releases/download/v0.2.5/jarvis-release-film-v4-github.mp4">Watch the demo directly</a>.</sub>
+
 | | What runs |
 |---|---|
 | Idle | Zero idle API cost. A voice activity detector listens locally. Mute stops the audio engine. |
