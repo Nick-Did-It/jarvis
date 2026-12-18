@@ -73,14 +73,31 @@ public func resolveFolder(
   return resolved
 }
 
+public enum AppResolver {
+  // AppIndex normalizes installed names and aliases once when it scans Applications.
+  public static func resolve(_ name: String, in apps: [String: URL], controlled: Bool = false) -> URL? {
+    let key = TextCleaner.normalize(name)
+    guard !key.isEmpty else { return nil }
+    if let exact = apps[key] { return exact }
+    let compact = key.replacingOccurrences(of: " ", with: "")
+    let joined = Set(apps.filter { $0.key.replacingOccurrences(of: " ", with: "") == compact }.values)
+    if !joined.isEmpty { return joined.count == 1 ? joined.first : nil }
+    guard !controlled else { return nil }
+    let matches = Set(apps.filter { $0.key.contains(key) }.values)
+    return matches.count == 1 ? matches.first : nil
+  }
+}
+
 public func parseTier0(
   _ text: String, context: Tier0Context = .init(), customFolders: [String: String] = [:],
   tools: [LocalTool] = []
 ) -> Tier0Result {
   var s = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
-  while let polite = ["please ", "can you ", "could you ", "would you "].first(where: {
-    s.hasPrefix($0)
-  }) {
+  let prefixes = [
+    "please ", "can you ", "could you ", "would you ", "all right ", "alright ",
+    "ok ", "okay ", "now ", "so ",
+  ]
+  while let polite = prefixes.first(where: s.hasPrefix) {
     s = String(s.dropFirst(polite.count))
   }
   if !tools.isEmpty {
@@ -149,6 +166,26 @@ public func parseTier0(
   case "yes", "send it", "yes send it", "confirm": if context.pending { return .command(.confirm) }
   case "no", "cancel", "dont", "nope": if context.pending { return .command(.cancel) }
   default:
+    // Keep explicit thread navigation local even when a cloud brain is selected.
+    if let verb = ["open ", "pull up ", "go to ", "switch to ", "focus "].first(where: s.hasPrefix),
+      ![" and ", " then ", " click "].contains(where: s.contains)
+    {
+      let ref = String(s.dropFirst(verb.count))
+      if Conversation.recentReferences.contains(ref) || ["that thread", "this thread"].contains(ref) {
+        return .command(.t3Open(ref))
+      }
+      if ref.hasSuffix(" thread"), !ref.hasPrefix("a new "), ref != "a thread" {
+        var title = String(ref.dropLast(7))
+        if title.hasPrefix("the ") { title.removeFirst(4) }
+        if !["", "a", "the", "t3", "new t3"].contains(title) {
+          return .command(.t3Open(title))
+        }
+      }
+    }
+    if s.hasPrefix("read ") {
+      let ref = String(s.dropFirst(5))
+      if Conversation.recentReferences.contains(ref) { return .command(.t3Read(ref)) }
+    }
     let reads = [
       #"^what did (?:codex|claude|gemini|neo|astra|opus|sonnet|the agent) say (?:in|on) (?:the )?(.+?)(?: thread)?$"#,
       #"^read (?:me )?(?:the )?(?:latest|last)(?: message| reply| update)? (?:from|in|on) (?:the )?(.+?)(?: thread)?$"#,

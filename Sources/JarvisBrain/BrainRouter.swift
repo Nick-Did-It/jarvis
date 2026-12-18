@@ -7,6 +7,7 @@ public enum Route: Sendable, Equatable {
   case chooseProject(Preset, String)
   case tool(name: String, query: String)
   case read(String)
+  case openThread(String)
   case status
   case open(String)
   case computer(String)
@@ -344,11 +345,11 @@ public actor BrainRouter {
         throw ErrorCode.invalid
       }
       return .tool(name: name, query: d.message ?? "")
-    case "t3Read":
+    case "t3Read", "t3Open":
       guard let ref = d.threadRef, !TextCleaner.normalize(ref).isEmpty else {
         throw ErrorCode.invalid
       }
-      return .read(ref)
+      return kind == "t3Open" ? .openThread(ref) : .read(ref)
     case "t3Status": return .status
     case "t3Start", "t3Reply":
       guard let msg = d.message, !msg.isEmpty, msg.count <= 2000,

@@ -4,6 +4,50 @@ import JarvisControl
 import JarvisCore
 
 extension Orchestrator {
+  func openThread(_ ref: String) async throws {
+    guard m.config.harnessKind == .t3 else {
+      say("Select T3 Code in Settings to open a thread.", localOnly: true)
+      return
+    }
+    let cached = try? await cache.read(m.config.projects)
+    try Task.checkCancellation()
+    guard let (context, _) = cached,
+      let thread = conversation.resolve(ref, in: context.threads, read: true) else {
+      say("I couldn't find that thread.", localOnly: true)
+      return
+    }
+    try await remember(thread)
+    guard !kill.isEngaged else { return }
+    let pid: pid_t
+    do {
+      pid = try await index.value.open("T3 Code")
+    } catch {
+      try Task.checkCancellation()
+      say("I couldn't open T3 Code.", localOnly: true)
+      return
+    }
+    try Task.checkCancellation()
+    guard let mode = m.config.mode, broker.status(mode).contains(.accessibility) else {
+      say("Opened T3 Code. Grant Accessibility in Settings so Jarvis can select \(thread.title).",
+        localOnly: true)
+      return
+    }
+    guard mode == .background || (mode == .drive && m.config.driveEnabled), tap.running else {
+      say("Opened T3 Code. Selecting a thread needs Background or Drive with Input Monitoring.",
+        localOnly: true)
+      return
+    }
+    let result = await T3Sidebar.select(thread.title, pid: pid, mode: mode, kill: kill, tap: tap)
+    try Task.checkCancellation()
+    switch result {
+    case .opened: say("Opened \(thread.title).", localOnly: true)
+    case .missing:
+      say("Opened T3 Code, but I couldn't find \(thread.title) in the sidebar.", localOnly: true)
+    case .blocked:
+      say("Opened T3 Code, but I couldn't select \(thread.title).", localOnly: true)
+    }
+  }
+
   func wireControl() {
     release = { [weak self] in self?.executor.release() }
     cancelControl = { [weak self] in self?.executor.cancel() }
@@ -41,8 +85,11 @@ extension Orchestrator {
     if broker.authorizedForControl && m.grants.contains(.accessibility) {
       tapActive = tap.start(broker)
     }
+    let warning = "Input monitoring is unavailable. Background and Drive are disabled."
     if !tapActive && (mode == .drive || mode == .background) {
-      m.warning = "Input monitoring is unavailable. Background and Drive are disabled."
+      m.warning = warning
+    } else if m.warning == warning {
+      m.warning = ""
     }
     arm(false)
   }
@@ -58,7 +105,7 @@ extension Orchestrator {
       let allowQwen = config.effectiveBrain == .ollamaQwen
       let result = try await executor.execute(
         goal, direct: action, config: config,
-        openApp: { [self] in try await index.value.open($0, controlled: true) },
+        openApp: { [self] in _ = try await index.value.open($0, controlled: true) },
         visionCheck: { [self] in
           guard allowQwen else { throw ErrorCode.unavailable }
           try await brain.checkResources()

@@ -56,6 +56,7 @@ public enum Command: Equatable, Sendable {
   case shortcut(String)
   case runTool(name: String, query: String)
   case t3Read(String)
+  case t3Open(String)
   case t3Status(T3StatusQuery)
   case readWaitingQuestion(index: Int?)
   case confirm, cancel
@@ -184,7 +185,7 @@ public enum ConfirmOutcome: Equatable, Sendable { case confirmed, cancelled, rep
 
 public enum ComputerUseMode: String, Codable, Sendable { case dryRun, guide, background, drive }
 public enum Permission: Sendable {
-  case microphone, speechRecognition, screenRecording, accessibility
+  case microphone, speechRecognition, screenRecording, accessibility, inputMonitoring
 }
 
 public struct TargetSpec: Codable, Equatable, Sendable {

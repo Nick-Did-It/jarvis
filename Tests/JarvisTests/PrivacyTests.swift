@@ -241,3 +241,58 @@ extension ComputerStepTests {
     }
   }
 }
+
+extension ComputerStepTests {
+  @Test func localSidebarMatching() {
+    let window = CGRect(x: -1200, y: 50, width: 1100, height: 800)
+    let left = CGRect(x: -1180, y: 100, width: 200, height: 30)
+    let right = left.offsetBy(dx: 700, dy: 0)
+    let text = TargetFacts(role: "AXStaticText", label: "DEMO: build")
+    let row = TargetFacts(role: "AXRow", title: "Demo build · 2m")
+    func match(_ items: [(TargetFacts, CGRect?)]) -> Int? {
+      T3Sidebar.match("Demo Build", in: items, window: window)
+    }
+    #expect(match([(text, right), (row, left), (text, left)]) == 2)
+    #expect(match([(text, right), (row, left)]) == 1)
+    let link = TargetFacts(role: "AXLink", title: "Demo build")
+    #expect(match([(text, left.insetBy(dx: 5, dy: 5)), (link, left)]) == 1)
+    #expect(match([(text, left), (text, left.offsetBy(dx: 0, dy: 45))]) == nil)
+    #expect(match([(row, left), (row, left.offsetBy(dx: 0, dy: 45))]) == nil)
+    #expect(match([(text, nil), (text, right), (row, .zero)]) == nil)
+    #expect(match([(.init(role: "AXTextField", title: "Demo build"), left),
+      (.init(role: "AXButton", title: "Demo build", isSecure: true), left)]) == nil)
+    for role in ["AXLink", "AXGroup", "AXButton"] {
+      #expect(match([(.init(role: role, title: "Demo build"), left)]) == 0)
+    }
+  }
+
+  @Test func localSidebarGateAllowsCodingThreadTitles() {
+    let bundle = "com.t3tools.t3code"
+    let installRow = TargetFacts(role: "AXButton", title: "Freefall install evaluation")
+    let deployRow = TargetFacts(role: "AXStaticText", title: "Run deploy and publish v0.2.2")
+    let deleteButton = TargetFacts(role: "AXButton", title: "Demo", identifier: "delete-thread")
+    let secureField = TargetFacts(role: "AXButton", title: "Demo", isSecure: true)
+
+    #expect(T3Sidebar.canSelect(
+      facts: installRow, mode: .background, killEngaged: false, bundleID: bundle,
+      secureInputActive: false))
+    #expect(T3Sidebar.canSelect(
+      facts: deployRow, mode: .drive, killEngaged: false, bundleID: bundle,
+      secureInputActive: false))
+    #expect(!T3Sidebar.canSelect(
+      facts: installRow, mode: .dryRun, killEngaged: false, bundleID: bundle,
+      secureInputActive: false))
+    #expect(!T3Sidebar.canSelect(
+      facts: installRow, mode: .background, killEngaged: true, bundleID: bundle,
+      secureInputActive: false))
+    #expect(!T3Sidebar.canSelect(
+      facts: installRow, mode: .background, killEngaged: false, bundleID: bundle,
+      secureInputActive: true))
+    #expect(!T3Sidebar.canSelect(
+      facts: deleteButton, mode: .background, killEngaged: false, bundleID: bundle,
+      secureInputActive: false))
+    #expect(!T3Sidebar.canSelect(
+      facts: secureField, mode: .background, killEngaged: false, bundleID: bundle,
+      secureInputActive: false))
+  }
+}

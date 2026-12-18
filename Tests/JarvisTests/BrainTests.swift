@@ -1088,3 +1088,44 @@ extension LocalRoutingTests {
         == .init(other, .neon, "find the handoff"))
   }
 }
+
+extension ProjectClarificationTests {
+  @Test func recentReferencesAreReadOnly() throws {
+    let list = Array(try recentThreads().prefix(4))
+    var conversation = Conversation()
+    for ref in ["latest", "most recent", "the most recent thread", "the thread we just started",
+      "new thread", "the new thread"] {
+      conversation.activeThread = list[0]
+      #expect(conversation.resolve(ref, in: list, read: true) == list[0])
+      #expect(conversation.resolve(ref, in: list) == nil)
+      for stale in [nil, list[2], list[3]] {
+        conversation.activeThread = stale
+        #expect(conversation.resolve(ref, in: list, read: true) == list[1])
+      }
+      #expect(conversation.resolve(ref, in: Array(list.suffix(2)), read: true) == nil)
+    }
+  }
+
+  @Test func threadNavigation() async throws {
+    #expect(parseTier0("Open T3 Code") == .command(.openApp("t3 code")))
+    #expect(parseTier0("Open that thread") == .command(.t3Open("that thread")))
+    #expect(parseTier0("Switch to the demo thread") == .command(.t3Open("demo")))
+    #expect(parseTier0("Pull up the thread we just started")
+      == .command(.t3Open("the thread we just started")))
+    #expect(parseTier0("Read the new thread") == .command(.t3Read("the new thread")))
+    #expect(parseTier0("Read the thread we just started")
+      == .command(.t3Read("the thread we just started")))
+    let request = "open the demo thread and click send"
+    #expect(parseTier0(request) == .passThrough(request))
+    #expect(RoutingPrompt.kinds.contains("t3Open"))
+    let apple = FakeBrain()
+    let router = BrainRouter(apple, FakeServer())
+    apple.snapshot = .init("t3Open", nil, nil, nil, "most recent")
+    #expect(try await router.route("go to my last thread", context: .init())
+      == .openThread("most recent"))
+    apple.snapshot = .init("t3Open", nil, nil, nil, " ... ")
+    await #expect(throws: ErrorCode.invalid) {
+      try await router.route("open it", context: .init())
+    }
+  }
+}

@@ -149,6 +149,33 @@ struct SentenceChunkerTests {
   }
 }
 struct Tier0ParserTests {
+  @Test func conversationalLaunches() {
+    for prefix in ["All right,", "Alright", "OK", "Okay", "Now", "So", "So, okay, now"] {
+      #expect(parseTier0(prefix + " can you open Ableton?") == .command(.openApp("ableton")))
+    }
+    #expect(parseTier0("Please open Voice Memos") == .command(.openApp("voice memos")))
+    let request = "Okay, open Mail and click Send"
+    #expect(parseTier0(request) == .passThrough(request))
+  }
+
+  @Test func appNameResolution() {
+    let voice = URL(filePath: "/apps/VoiceMemos.app")
+    let other = URL(filePath: "/apps/Voice Memos.app")
+    for name in ["Voice Memos", "Face Time", "Text Edit"] {
+      let key = TextCleaner.normalize(name).replacingOccurrences(of: " ", with: "")
+      #expect(AppResolver.resolve(name, in: [key: voice], controlled: true) == voice)
+    }
+    var apps = ["voicememos": voice, "voice memos": other]
+    #expect(AppResolver.resolve("Voice-Memos", in: apps) == other)
+    #expect(AppResolver.resolve("VoiceMemos", in: apps) == voice)
+    #expect(AppResolver.resolve("Voice Me Mos", in: apps) == nil)
+    #expect(AppResolver.resolve("Memos", in: apps) == nil)
+    apps["voice memos"] = voice
+    #expect(AppResolver.resolve("Memos", in: apps) == voice)
+    #expect(AppResolver.resolve("Memos", in: apps, controlled: true) == nil)
+    #expect(AppResolver.resolve("...", in: apps) == nil)
+  }
+
   @Test func threadRequestsBypassLaunches() {
     for request in [
       "pull up the recent handoff from T3", "pull up a new T3 thread", "open my sessions",
@@ -427,6 +454,41 @@ extension HybridSpeechTests {
 }
 
 extension VoiceRecoveryTests {
+  @Test func confirmationStartsWithoutAnotherVoiceEdge() {
+    let end = Instant.now
+    let pending = AudioState.confirming(UUID(), deadline: end.advanced(by: .seconds(12)))
+    var config = AudioConfig()
+    config.readbackEnd = end
+    func start(_ state: AudioState, _ started: Instant? = nil) -> Bool {
+      RecognitionPolicy.canStartConfirmation(turn: 1, readback: end, config: config,
+        state: state, started: started)
+    }
+    #expect(RecognitionPolicy.confirmationDelayMs == 180)
+    #expect(RecognitionPolicy.confirmationQuiet == .milliseconds(700))
+    #expect(start(pending))
+    #expect(!start(pending, end.advanced(by: .milliseconds(155))))
+    #expect(!start(.listening))
+    config.readbackEnd = nil
+    #expect(!start(pending))
+    config.readbackEnd = end.advanced(by: .seconds(1))
+    #expect(!start(pending))
+    config.readbackEnd = end
+    config.turn = 2
+    #expect(!start(pending))
+  }
+
+  @Test func onlyRenewEmptyConfirmationDuringContinuousSound() {
+    let start = Instant.now
+    func renew(_ ms: Int, _ partial: String = "", active: Bool = true) -> Bool {
+      RecognitionPolicy.renewConfirmation(start: start, now: start.advanced(by: .milliseconds(ms)),
+        partial: partial, vadActive: active)
+    }
+    #expect(!renew(3499))
+    #expect(renew(3500))
+    #expect(!renew(4000, "yes"))
+    #expect(!renew(4000, active: false))
+  }
+
   @Test func dictationCanPauseAndContinuePastNoiseReset() {
     #expect(RecognitionPolicy.captureLimit == .seconds(30))
     #expect(RecognitionPolicy.partialTimeout() == .milliseconds(2200))

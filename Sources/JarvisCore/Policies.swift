@@ -49,7 +49,9 @@ public func requiredPermissions(_ mode: ComputerUseMode?) -> Set<Permission> {
   var p: Set<Permission> = [.microphone, .speechRecognition]
   if let mode {
     p.insert(.screenRecording)
-    if mode == .drive || mode == .background { p.insert(.accessibility) }
+    if mode == .drive || mode == .background {
+      p.formUnion([.accessibility, .inputMonitoring])
+    }
   }
   return p
 }
@@ -72,9 +74,7 @@ public struct StudioPolicy {
   ) -> StudioCause? {
     let ids = inputs.filter { $0.key != own && !Self.ignoredInputs.contains($0.value) }.values
     let live = "com.ableton.live"
-    if front == live {
-      cause = .abletonFrontmost
-    } else if ids.contains(live) {
+    if other && ids.contains(live) {
       cause = .abletonInput
     } else if let id = ids.first(where: Self.calls.contains) {
       cause = .callApp(id)

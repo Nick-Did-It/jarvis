@@ -83,12 +83,15 @@ struct AXInspector {
     }
     return Node(element: el, path: path, facts: facts, frame: rect(values[5], values[6]))
   }
-  init(_ pid: pid_t, enabled: Bool, tree: Bool = true) throws {
+  init(_ pid: pid_t, enabled: Bool, tree: Bool = true, sidebar: Bool = false) throws {
     app = AXUIElementCreateApplication(pid)
     guard enabled else { return }
     AXUIElementSetMessagingTimeout(app, 0.08)
     guard !IsSecureEventInputEnabled(), Self.get(app, kAXRoleAttribute) != nil else {
       throw ErrorCode.denied
+    }
+    if sidebar {
+      AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
     }
     window =
       Self.element(app, kAXFocusedWindowAttribute) ?? Self.element(app, kAXMainWindowAttribute)
@@ -99,9 +102,9 @@ struct AXInspector {
     if let focus = Self.element(app, kAXFocusedUIElementAttribute) {
       focused = try Self.node(focus, [])
     }
-    if tree { walk(window ?? app, []) }
+    if tree { walk(window ?? app, [], sidebar: sidebar) }
   }
-  private mutating func walk(_ el: AXUIElement, _ path: [Int]) {
+  private mutating func walk(_ el: AXUIElement, _ path: [Int], sidebar: Bool) {
     guard visited < 1200, path.count < 128 else {
       truncated = true
       return
@@ -111,7 +114,7 @@ struct AXInspector {
       complete = false
       return
     }
-    if nodes.count < 150 { nodes.append(node) }
+    if sidebar || nodes.count < 150 { nodes.append(node) }
     if node.facts.isSecure {
       if let rect = node.frame { secure.append(rect) } else { complete = false }
       return
@@ -128,7 +131,7 @@ struct AXInspector {
         truncated = true
         break
       }
-      walk(child, path + [i])
+      walk(child, path + [i], sidebar: sidebar)
     }
   }
   static func hit(_ point: CGPoint, pid: pid_t) throws -> Node {
@@ -175,5 +178,131 @@ enum AXActuator {
     default: throw ErrorCode.denied
     }
     guard result == .success else { throw ErrorCode.denied }
+  }
+}
+
+// This path never creates a screenshot, a model prompt or a control summary.
+public enum T3Sidebar {
+  private static let roles: Set<String> = ["AXButton", "AXLink", "AXStaticText", "AXRow", "AXGroup"]
+
+  static func match(_ title: String, in items: [(TargetFacts, CGRect?)], window: CGRect) -> Int? {
+    let key = TextCleaner.normalize(title)
+    guard !key.isEmpty else { return nil }
+    var exact = [Int](), partial = [Int]()
+    for (i, (facts, frame)) in items.enumerated() {
+      guard !facts.isSecure, roles.contains(facts.role ?? ""), let frame,
+        window.contains(frame), frame.midX < window.midX else { continue }
+      let names = [facts.title, facts.label].compactMap { $0 }.map(TextCleaner.normalize)
+      if names.contains(key) {
+        exact.append(i)
+      } else if names.contains(where: { (" " + $0 + " ").contains(" " + key + " ") }) {
+        partial.append(i)
+      }
+    }
+    let hits = exact.isEmpty ? partial : exact
+    // Electron can report both a labelled row and its own static text.
+    let distinct = hits.filter { i in
+      guard items[i].0.role == "AXStaticText", let text = items[i].1 else { return true }
+      return !hits.contains { j in
+        items[j].0.role != "AXStaticText" && items[j].1?.contains(text) == true
+      }
+    }
+    return distinct.count == 1 ? distinct.first : nil
+  }
+
+  static func canSelect(
+    facts: TargetFacts, mode: ComputerUseMode, killEngaged: Bool, bundleID: String,
+    secureInputActive: Bool
+  ) -> Bool {
+    // Thread titles come from T3's sidebar and may contain words like "install" or "run".
+    let target = TargetFacts(
+      role: facts.role, subrole: facts.subrole, title: "sidebar-thread",
+      identifier: facts.identifier, label: nil, isSecure: facts.isSecure)
+    let gate = GateContext(
+      mode: mode, killEngaged: killEngaged, frontmostBundleID: bundleID,
+      target: target, secureInputActive: secureInputActive, actionsInLastSecond: 0)
+    return evaluate(.axPress(.init(bundleID: bundleID)), gate) == .allow
+  }
+
+  public enum Selection { case opened, missing, blocked }
+
+  @MainActor public static func select(
+    _ title: String, pid: pid_t, mode: ComputerUseMode, kill: KillSwitch, tap: EventTapMonitor
+  ) async -> Selection {
+    // A manual click or keystroke while Electron activates supersedes this request.
+    let takeover = tap.takeoverCount
+    // Enable Chromium's accessibility tree before sleeping so the sidebar is populated on wake.
+    let app = AXUIElementCreateApplication(pid)
+    AXUIElementSetMessagingTimeout(app, 0.08)
+    AXUIElementSetAttributeValue(app, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+    try? await Task.sleep(for: .milliseconds(250))
+    func ready() -> Bool {
+      !Task.isCancelled && !kill.isEngaged && tap.running && tap.takeoverCount == takeover
+        && !IsSecureEventInputEnabled()
+        && NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+    guard ready(), let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+      id.lowercased().contains("t3code"), !denied(id) else { return .blocked }
+    func findCandidate() async -> Node? {
+      await Task.detached(priority: .userInitiated) { () -> Node? in
+        guard let info = try? AXInspector(pid, enabled: true, sidebar: true),
+          let window = info.frame, info.focused?.facts.isSecure != true else { return nil }
+        let items = info.nodes.map { node in
+          var facts = node.facts
+          // Chromium often exposes static text only through AXValue.
+          if facts.role == "AXStaticText", !facts.isSecure, facts.title?.isEmpty != false,
+            let rect = node.frame, window.contains(rect), rect.midX < window.midX {
+            facts.title = AXInspector.get(node.element, kAXValueAttribute) as? String
+          }
+          return (facts, node.frame)
+        }
+        guard let i = match(title, in: items, window: window) else { return nil }
+        let node = info.nodes[i]
+        return Node(element: node.element, path: node.path, facts: items[i].0, frame: node.frame)
+      }.value
+    }
+    var candidate = await findCandidate()
+    if candidate == nil, ready() {
+      try? await Task.sleep(for: .milliseconds(200))
+      if ready() { candidate = await findCandidate() }
+    }
+    guard ready() else { return .blocked }
+    guard let node = candidate else { return .missing }
+    // The sidebar can reorder during the walk. Recheck the live label and frame.
+    guard let current = try? AXInspector.node(node.element, node.path),
+      current.frame == node.frame, current.facts.role == node.facts.role,
+      current.facts.label == node.facts.label, current.facts.identifier == node.facts.identifier,
+      !current.facts.isSecure else { return .blocked }
+    var liveTitle = current.facts.title
+    if current.facts.role == "AXStaticText", liveTitle?.isEmpty != false {
+      liveTitle = AXInspector.get(current.element, kAXValueAttribute) as? String
+    }
+    guard liveTitle == node.facts.title else { return .blocked }
+    func press(_ item: Node) -> AXError {
+      var owner: pid_t = 0
+      guard canSelect(
+        facts: item.facts, mode: mode, killEngaged: kill.isEngaged, bundleID: id,
+        secureInputActive: IsSecureEventInputEnabled()),
+        AXUIElementGetPid(item.element, &owner) == .success, owner == pid, ready()
+      else { return .failure }
+      return AXUIElementPerformAction(item.element, kAXPressAction as CFString)
+    }
+    let result = press(node)
+    if result == .success { return .opened }
+    guard result == .actionUnsupported, node.facts.role == "AXStaticText",
+      let text = node.frame else { return .blocked }
+    var cursor = node.element
+    for _ in 0..<3 {
+      guard let parent = AXInspector.element(cursor, kAXParentAttribute),
+        let ancestor = try? AXInspector.node(parent, []),
+        roles.contains(ancestor.facts.role ?? ""),
+        let frame = ancestor.frame, frame.contains(text)
+      else { return .blocked }
+      let attempt = press(ancestor)
+      if attempt == .success { return .opened }
+      if attempt != .actionUnsupported { return .blocked }
+      cursor = parent
+    }
+    return .blocked
   }
 }

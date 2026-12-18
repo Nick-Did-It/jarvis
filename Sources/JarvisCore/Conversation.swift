@@ -56,16 +56,24 @@ public struct Conversation: Sendable {
     return scope.dropFirst(index).first
   }
 
+  static let recentReferences: Set<String> = [
+    "latest reply", "latest", "latest thread", "the latest thread", "most recent",
+    "most recent thread", "the most recent thread", "the thread we just started",
+    "thread we just started", "new thread", "the new thread",
+  ]
+
   public func resolve(_ reference: String, in threads: [ThreadSummary], read: Bool = false)
     -> ThreadSummary?
   {
-    let target: ThreadSummary?
-    switch TextCleaner.normalize(reference) {
-    case "latest reply" where read:
+    let name = TextCleaner.normalize(reference)
+    if read, Self.recentReferences.contains(name) {
       let available = threads.filter { !$0.settled && $0.parentThreadId == nil }
       return available.first {
         $0.threadId == activeThread?.threadId && $0.projectId == activeThread?.projectId
       } ?? available.max { $0.updatedAt < $1.updatedAt }
+    }
+    let target: ThreadSummary?
+    switch name {
     case "it", "that", "that session", "this session", "that thread", "that one", "this thread", "this one":
       target = activeThread ?? (lastThreads.count == 1 ? lastThreads.first : nil)
     case "first", "first one", "the first one", "1": target = listed(0, fallback: threads)

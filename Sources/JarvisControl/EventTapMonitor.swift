@@ -3,6 +3,7 @@ import JarvisCore
 
 public final class EventTapMonitor {
   private var port: CFMachPort?, source: CFRunLoopSource?, last: CGPoint?
+  private(set) var takeoverCount: UInt64 = 0
   public var onEscape: (() -> Void)?, onTakeover: (() -> Void)?, onLoss: (() -> Void)?
   public var running: Bool { port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
   public init() {}
@@ -58,6 +59,7 @@ public final class EventTapMonitor {
       guard hypot(e.location.x - origin.x, e.location.y - origin.y) > 4 else { return }
       last = e.location
     }
+    takeoverCount &+= 1
     onTakeover?()
   }
 }

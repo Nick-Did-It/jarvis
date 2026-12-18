@@ -23,6 +23,7 @@ import Speech
     if SFSpeechRecognizer.authorizationStatus() == .authorized { p.insert(.speechRecognition) }
     if mode != nil {
       if CGPreflightScreenCaptureAccess() { p.insert(.screenRecording) }
+      if CGPreflightListenEventAccess() { p.insert(.inputMonitoring) }
       if AXIsProcessTrusted() { p.insert(.accessibility) }
     }
     return p
@@ -47,6 +48,11 @@ import Speech
       authorizedForControl = true
       if CGRequestScreenCaptureAccess() { return }
       anchor = "ScreenCapture"
+    case .inputMonitoring:
+      guard mode != nil else { return }
+      authorizedForControl = true
+      if CGRequestListenEventAccess() { return }
+      anchor = "ListenEvent"
     case .accessibility:
       guard mode != nil else { return }
       authorizedForControl = true

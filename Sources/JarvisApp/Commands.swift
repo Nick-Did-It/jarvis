@@ -27,7 +27,6 @@ struct AppIndex: Sendable {
           apps["vs code"] = file
           apps["code"] = file
         }
-        if name == "textedit" { apps["text edit"] = file }
         if name == "t3 code" || name.hasPrefix("t3 code") {
           apps["t3"] = file
           apps["t3 code"] = file
@@ -49,16 +48,15 @@ struct AppIndex: Sendable {
     }
     names = Array(Set(apps.values.map { $0.deletingPathExtension().lastPathComponent })).sorted()
   }
-  func open(_ name: String, controlled: Bool = false) async throws {
-    let key = TextCleaner.normalize(name)
-    let matches = Set(apps.filter { $0.key.contains(key) }.values)
-    let url = apps[key] ?? (!controlled && matches.count == 1 ? matches.first : nil)
-    guard let url, !key.isEmpty else { throw ErrorCode.invalid }
+  @discardableResult func open(_ name: String, controlled: Bool = false) async throws -> pid_t {
+    guard let url = AppResolver.resolve(name, in: apps, controlled: controlled) else {
+      throw ErrorCode.invalid
+    }
     if controlled {
       guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else { throw ErrorCode.denied }
     }
     try Task.checkCancellation()
-    _ = try await NSWorkspace.shared.openApplication(at: url, configuration: .init())
+    return try await NSWorkspace.shared.openApplication(at: url, configuration: .init()).processIdentifier
   }
 }
 extension Orchestrator {
@@ -169,6 +167,7 @@ extension Orchestrator {
           switch result {
           case .tool(let name, let query):
             try await command(.runTool(name: name, query: query), request: text)
+          case .openThread(let ref): try await openThread(ref)
           case .read(let ref): try await command(.t3Read(ref))
           case .reply(let reply):
             if !override { conversation.append(text, reply) }
@@ -341,6 +340,7 @@ extension Orchestrator {
         return
       }
       try await readThread(t)
+    case .t3Open(let ref): try await openThread(ref)
     case .t3Read(let ref):
       let (ctx, _) = try await cache.read(m.config.projects)
       try Task.checkCancellation()

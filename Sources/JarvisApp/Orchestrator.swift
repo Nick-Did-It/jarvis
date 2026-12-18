@@ -290,7 +290,9 @@ import JarvisT3
       lastPoll.duration(to: now) >= .seconds(2)
     {
       lastPoll = now
+      let previous = m.grants
       m.grants = broker.status(m.config.mode)
+      if m.config.mode != nil, m.grants != previous { configureControl?() }
       enable()
     }
     if lastRefresh.duration(to: now) >= .seconds(60) {
@@ -311,6 +313,8 @@ import JarvisT3
         // Hold-to-talk ends on key release, not silence.
       } else if case .capturing = m.state, !partial.isEmpty {
         endRecognition()
+      } else if case .confirming = m.state, !partial.isEmpty {
+        endRecognition()
       }
     }
     if m.state == .listening, vadActive, let quietUntil, now >= quietUntil {
@@ -328,6 +332,10 @@ import JarvisT3
         // The follow-up window owns the deadline until speech starts.
       } else if case .capturing = m.state {
         if start.duration(to: now) >= RecognitionPolicy.captureLimit { endRecognition() }
+      } else if case .confirming = m.state,
+        RecognitionPolicy.renewConfirmation(start: start, now: now, partial: partial, vadActive: vadActive)
+      {
+        begin(0, now)
       } else if start.duration(to: now) >= .seconds(12) {
         endRecognition()
       }
@@ -614,7 +622,7 @@ import JarvisT3
         clock.record(.vadStart)
         event(.vadStart)
       case .confirming:
-        if let end = cfg.readbackEnd, t >= end.advanced(by: .milliseconds(150)) {
+        if started == nil, let end = cfg.readbackEnd, t >= end.advanced(by: .milliseconds(150)) {
           let elapsed = end.duration(to: t).components
           let elapsedMs =
             Int(elapsed.seconds) * 1000
@@ -654,6 +662,10 @@ import JarvisT3
     if case .capturing = m.state {
       m.heard = trimmed
       if changed { partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout()) }
+      return
+    }
+    if case .confirming = m.state {
+      if changed { partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.confirmationQuiet) }
       return
     }
     if case .listening = m.state, let wake = WakeMatcher().match(trimmed) {
@@ -706,7 +718,17 @@ import JarvisT3
     if generating { return }
     clock.record(.ttsDone)
     if case .confirming = m.state {
-      cfg.readbackEnd = .now
+      let end = Instant.now
+      cfg.readbackEnd = end
+      // Continuous sound may never produce another VAD start. Don't restart an
+      // earlier voice-triggered window or listen through a later reprompt.
+      DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(RecognitionPolicy.confirmationDelayMs)) {
+        [weak self] in
+        guard let self, self.finalDeadline == nil,
+          RecognitionPolicy.canStartConfirmation(turn: t, readback: end, config: self.cfg,
+            state: self.m.state, started: self.started) else { return }
+        self.begin(0, .now)
+      }
       return
     }
     guard case .speaking = m.state else { return }

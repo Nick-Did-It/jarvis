@@ -8,7 +8,7 @@ enum RoutingPrompt {
     Return plain speech without JSON or Markdown.
     """
   static let kinds = [
-    "reply", "openApp", "t3Status", "t3Read", "t3Start", "t3Reply", "computerTask", "runTool",
+    "reply", "openApp", "t3Status", "t3Read", "t3Open", "t3Start", "t3Reply", "computerTask", "runTool",
   ]
   private static let fields = [
     "kind", "spokenReply", "project", "preset", "threadRef", "message", "target", "tool",
@@ -54,7 +54,8 @@ enum RoutingPrompt {
       You are Jarvis, a Mac voice assistant. Return one JSON object with string fields. Write "kind" first and "spokenReply" second, before any other fields. Use empty strings for unused fields.
       reply: reason about questions and answer in spokenReply. Start with a short answer. Use one or two conversational sentences unless asked for more. For "why" use the conversation and explain the actual reason. Be specific about what you don't know. No live web access.
       openApp: for a simple launch or focus request like "open Chrome". target is the Mac app name, e.g. Claude, Mail, Chrome, Ableton, Blender, T3 Code. Jarvis resolves installed apps locally.
-      For "go to", "pull up" or "focus the thread we just started", or "put T3 at the front", use openApp with target "T3 Code". Use computerTask if asked to click a specific control.
+      For "open T3 Code" or "put T3 at the front", use openApp with target "T3 Code".
+      t3Open: open, pull up, go to, focus or switch to a specific T3 thread, including the thread we just started. Set threadRef to the spoken title or literal reference like "that thread", "the thread we just started", "most recent" or "latest". Jarvis selects it locally.
       The configured coding agent is \(context.harnessKind.label). A spoken name never changes the configured harness.
       t3Status: list working, waiting and recent coding sessions. t3Read: threadRef is the requested title. Jarvis reads the latest assistant message locally. Never guess its contents.
       t3Start: "start a task in Demo", "spin up a new T3 thread", "ask Claude Code to...", "ask Codex to...", "ask Antigravity to..." or "tell Hermes..." starts a coding task. Use t3Reply for a follow-up to an existing session. Use the spoken project alias or empty. Presets: opus (Claude), sonnet, astra (Codex), neon (Gemini, default), hydrogen. Leave omitted fields empty for Jarvis to resolve.

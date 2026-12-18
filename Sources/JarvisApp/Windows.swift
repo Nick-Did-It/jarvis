@@ -25,7 +25,7 @@ import SwiftUI
   @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
   let installedVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.0")!
+    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.2")!
   @Published var checkingUpdates = false
   @Published var updateStatus: UpdateStatus?
   var checkUpdates: (() -> Void)?
@@ -397,7 +397,10 @@ struct SettingsView: View {
         if m.config.mode != nil {
           permission(.screenRecording, "Screen & System Audio Recording")
           Text("macOS asks you to Quit & Reopen Jarvis after granting this.").font(.caption)
-          permission(.accessibility, "System & App Protection Override")
+          permission(.accessibility, "Accessibility (System & App Protection Override)")
+          permission(.inputMonitoring, "Input Monitoring")
+          Text("Background and Drive need Input Monitoring. macOS may ask you to Quit & Reopen Jarvis.")
+            .font(.caption)
         }
       }
       Section("Coding agents") {

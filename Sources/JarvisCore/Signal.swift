@@ -58,6 +58,22 @@ public struct EchoGate {
 }
 
 public enum RecognitionPolicy {
+  public static let confirmationDelayMs = 180
+  public static let confirmationQuiet: Duration = .milliseconds(700)
+
+  public static func canStartConfirmation(
+    turn: UInt32, readback: Instant, config: AudioConfig, state: AudioState, started: Instant?
+  ) -> Bool {
+    guard case .confirming = state else { return false }
+    return config.turn == turn && config.readbackEnd == readback && started == nil
+  }
+
+  public static func renewConfirmation(
+    start: Instant, now: Instant, partial: String, vadActive: Bool
+  ) -> Bool {
+    vadActive && partial.isEmpty && start.duration(to: now) >= .milliseconds(3500)
+  }
+
   public static let captureLimit: Duration = .seconds(30)
   static let captureQuietMs = 2200
 

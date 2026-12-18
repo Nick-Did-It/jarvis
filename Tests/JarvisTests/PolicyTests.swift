@@ -266,11 +266,25 @@ struct PermissionPolicyTests {
       #expect(
         requiredPermissions(m)
           == base.union(
-            m == .guide || m == .dryRun ? [.screenRecording] : [.screenRecording, .accessibility]))
+            m == .guide || m == .dryRun
+              ? [.screenRecording] : [.screenRecording, .accessibility, .inputMonitoring]))
     }
   }
 }
 struct StudioPolicyTests {
+  @Test func abletonNeedsActiveInputAndAutoMute() {
+    let live = "com.ableton.live"
+    for front in [live, "another.app"] {
+      for other in [false, true] {
+        var policy = StudioPolicy()
+        #expect(policy.update(front: front, inputs: [:], own: 1, other: other, now: .now) == nil)
+        let cause = policy.update(front: front, inputs: [2: live], own: 1, other: other, now: .now)
+        #expect(cause == (other ? .abletonInput : nil))
+      }
+    }
+  }
+
+
   @Test func causes() {
     let t = Instant.now
     for id in StudioPolicy.calls.union(["other", "com.ableton.live"]) {
@@ -290,8 +304,6 @@ struct StudioPolicyTests {
     for sys in StudioPolicy.ignoredInputs {
       #expect(p.update(front: "", inputs: [99: sys], own: 1, other: true, now: t) == nil)
     }
-    let cause = p.update(front: "com.ableton.live", inputs: [:], own: 1, other: false, now: t)
-    #expect(cause == .abletonFrontmost)
     for m: MuteReason in [.manual, .studioManual] {
       #expect(reduce(.muted(m), .studioChanged(nil), now: t, config: .init()).0 == .muted(m))
     }
