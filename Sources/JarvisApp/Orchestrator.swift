@@ -710,7 +710,8 @@ import JarvisT3
       windows.refresh()
       return
     }
-    event(.transcriptFinal(wake?.remainder ?? text, audioStart: time))
+    let routed = wake != nil ? WakeMatcher.stripPrefix(text) : text
+    event(.transcriptFinal(routed, audioStart: time))
   }
   func finished(_ t: UInt32) {
     guard t == cfg.turn else { return }

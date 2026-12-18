@@ -37,6 +37,8 @@ struct PrivacyLintTests {
       }
       if name == "CloudBrainClient.swift" {
         forbid(#""http(?!s"|s://(?:api\.anthropic\.com|generativelanguage\.googleapis\.com)/|s://(?:api\.github\.com/repos|github\.com)/Nick-Did-It/jarvis/releases/latest")"#)
+      } else if name == "Parsing.swift" {
+        forbid(#""http(?!s")|https://"#)
       } else {
         forbid(#""http(?!://127\.0\.0\.1:)|https://"#)
       }

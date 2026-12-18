@@ -105,6 +105,7 @@ import JarvisCore
       }
       guard gate(.say(""), info.focused) == .allow else { throw ErrorCode.denied }
       let action: UIAction
+      var isFinal = false
       var captured: CGRect?
       if let first, mode == .drive || (mode == .background && first.isScroll) {
         action = first
@@ -139,7 +140,9 @@ import JarvisCore
         let prompt = String(decoding: data, as: UTF8.self)
         let response = try await plan(prompt, image)
         try check(pid, mode)
-        action = try ActionStep.decode(Data(response.utf8), bundle: id).action
+        let step = try ActionStep.decode(Data(response.utf8), bundle: id)
+        action = step.action
+        isFinal = step.final == true
         if privateWindow {
           switch action {
           case .openApp, .say, .done: break
@@ -204,9 +207,13 @@ import JarvisCore
         try await openApp(name)
         posts.append(.now)
         marks?(.stepPosted)
+        if isFinal { return "" }
         try await Task.sleep(for: .milliseconds(400))
-      case .done(let text), .say(let text): return text
-      case .wait(let ms): try await Task.sleep(for: .milliseconds(ms))
+      case .done: return ""
+      case .say(let text): return text
+      case .wait(let ms):
+        try await Task.sleep(for: .milliseconds(ms))
+        if isFinal { return "" }
       case .locate(_, let label), .highlight(_, let label, _):
         let rect =
           point.map { CGRect(x: $0.x - 22, y: $0.y - 22, width: 44, height: 44) } ?? node?.frame
@@ -235,7 +242,7 @@ import JarvisCore
         }
         posts.append(.now)
         marks?(.stepPosted)
-        if first != nil { return "Done." }
+        if first != nil || isFinal { return "" }
         if mode == .drive && action.canSwitchApp {
           try await Task.sleep(for: .milliseconds(400))
         }

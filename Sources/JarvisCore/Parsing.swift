@@ -43,6 +43,21 @@ public struct WakeMatcher: KeywordSpotter {
     }
     return WakeMatch(remainder: rest.isEmpty ? nil : rest.joined(separator: " "))
   }
+
+  // Preserves original casing and punctuation (such as URLs and paths) after the wake phrase.
+  public static func stripPrefix(_ text: String) -> String {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let patterns = [
+      #"^(?:(?:hey|hi|ok|okay|yo|alright)[\s,.:;!?]+)?(?:jarvis|jervis|jarvus)(?:[\s,.:;!?]+wake\s+up|[\s,.:;!?]+listen)?[\s,.:;!?]+"#,
+      #"^wake\s+up[\s,.:;!?]+(?:jarvis|jervis|jarvus)[\s,.:;!?]+"#,
+    ]
+    for pattern in patterns {
+      if let range = trimmed.range(of: pattern, options: [.regularExpression, .caseInsensitive]) {
+        return String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+      }
+    }
+    return trimmed
+  }
 }
 public let folders = [
   "downloads": "Downloads", "documents": "Documents", "desktop": "Desktop", "repos": "Repos",
@@ -165,6 +180,124 @@ public enum AppResolver {
   }
 }
 
+public enum URLResolver {
+  private static let sites: [String: String] = [
+    "gmail": "mail.google.com",
+    "google drive": "drive.google.com",
+    "google calendar": "calendar.google.com",
+    "google docs": "docs.google.com",
+    "youtube": "youtube.com",
+    "github": "github.com",
+  ]
+  private static let browsers: Set<String> = [
+    "chrome", "google chrome", "safari", "firefox", "arc", "brave", "edge",
+  ]
+  private static let blockedTLDs: Set<String> = [
+    "local", "localhost", "internal", "lan", "home", "arpa", "corp",
+  ]
+
+  public static func validate(_ raw: String) -> URL? {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty, trimmed.count <= 256,
+      trimmed.rangeOfCharacter(from: .controlCharacters) == nil,
+      trimmed.rangeOfCharacter(from: .whitespacesAndNewlines) == nil
+    else { return nil }
+    let host: String
+    let path: String
+    if trimmed.contains("://") {
+      guard let parsed = URLComponents(string: trimmed),
+        parsed.scheme?.lowercased() == "https",
+        parsed.user == nil, parsed.password == nil, parsed.port == nil,
+        parsed.percentEncodedQuery == nil, parsed.fragment == nil,
+        let parsedHost = parsed.host
+      else { return nil }
+      host = parsedHost.lowercased()
+      path = parsed.percentEncodedPath
+    } else {
+      guard !trimmed.contains(":"), !trimmed.contains("@"), !trimmed.contains("#"),
+        !trimmed.contains("?"), !trimmed.contains("\\"), !trimmed.contains("..")
+      else { return nil }
+      let slash = trimmed.firstIndex(of: "/")
+      host = String(slash.map { trimmed[..<$0] } ?? Substring(trimmed)).lowercased()
+      path = slash.map { String(trimmed[$0...]) } ?? ""
+    }
+    guard !path.contains(".."), !path.contains("\\") else { return nil }
+    guard !host.isEmpty, host.count <= 253, host != "localhost" else { return nil }
+    let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+    guard labels.count >= 2,
+      labels.allSatisfy({ label in
+        !label.isEmpty && label.count <= 63 && label.first != "-" && label.last != "-"
+          && label.unicodeScalars.allSatisfy {
+            ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57) || $0 == "-"
+          }
+      }),
+      let tld = labels.last, (2...24).contains(tld.count),
+      tld.unicodeScalars.allSatisfy({ $0.value >= 97 && $0.value <= 122 }),
+      !blockedTLDs.contains(String(tld))
+    else { return nil }
+    if !path.isEmpty {
+      let allowedPath = CharacterSet(
+        charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._~/-")
+      guard path.unicodeScalars.allSatisfy({ allowedPath.contains($0) }) else { return nil }
+    }
+    var components = URLComponents()
+    components.scheme = "https"
+    components.host = host
+    if !path.isEmpty { components.percentEncodedPath = path }
+    return components.url
+  }
+
+  public static func parseCommand(_ text: String) -> (url: URL, browser: String?)? {
+    var s = WakeMatcher.stripPrefix(text)
+    while let last = s.last, ".!?,;:".contains(last) { s.removeLast() }
+    s = s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    let prefixes = [
+      "please ", "can you ", "could you ", "would you ", "all right ", "alright ",
+      "ok ", "okay ", "now ", "so ",
+    ]
+    while let polite = prefixes.first(where: { s.lowercased().hasPrefix($0) }) {
+      s = String(s.dropFirst(polite.count))
+    }
+    let lower = s.lowercased()
+    var browser: String?
+    var target: String
+    var allowAliases = false
+    let browserPattern =
+      #"^(?:open up|open|launch) (.+?) and (?:go to|open up|open|pull up|visit) (.+)$"#
+    if let regex = try? NSRegularExpression(pattern: browserPattern, options: .caseInsensitive),
+      let match = regex.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)),
+      let bRange = Range(match.range(at: 1), in: s),
+      let tRange = Range(match.range(at: 2), in: s)
+    {
+      let bName = TextCleaner.normalize(String(s[bRange]))
+      guard browsers.contains(bName) else { return nil }
+      browser = bName
+      target = String(s[tRange])
+      allowAliases = true
+    } else if let verb = ["go to ", "visit ", "open up ", "open ", "pull up "].first(where: {
+      lower.hasPrefix($0)
+    }) {
+      guard ![" and ", " then ", " click "].contains(where: lower.contains) else { return nil }
+      target = String(s.dropFirst(verb.count))
+      allowAliases = (verb == "go to " || verb == "visit ")
+    } else {
+      return nil
+    }
+    if target.lowercased().hasPrefix("my ") { target.removeFirst(3) }
+    if target.lowercased().hasPrefix("the ") { target.removeFirst(4) }
+    target = target.trimmingCharacters(in: .whitespacesAndNewlines)
+    if allowAliases, let host = sites[TextCleaner.normalize(target)], let url = validate(host) {
+      return (url, browser)
+    }
+    let dotted = target.replacingOccurrences(
+      of: " dot ", with: ".", options: .caseInsensitive)
+    guard dotted.contains("."), !dotted.contains(" "), let url = validate(dotted) else {
+      return nil
+    }
+    return (url, browser)
+  }
+}
+
 public func parseTier0(
   _ text: String, context: Tier0Context = .init(), customFolders: [String: String] = [:],
   tools: [LocalTool] = []
@@ -255,13 +388,18 @@ public func parseTier0(
         return .command(.t3Open(ref))
       }
       for suffix in [" thread", " session"] where ref.hasSuffix(suffix) {
-        guard !ref.hasPrefix("a new "), ref != "a" + suffix else { continue }
+        guard !ref.hasPrefix("a new "), ref != "a" + suffix,
+          ![" in ", " from ", " inside "].contains(where: ref.contains)
+        else { continue }
         var title = String(ref.dropLast(suffix.count))
         if title.hasPrefix("the ") { title.removeFirst(4) }
         if !["", "a", "the", "t3", "new", "new t3"].contains(title) {
           return .command(.t3Open(title))
         }
       }
+    }
+    if let web = URLResolver.parseCommand(text) {
+      return .command(.openURL(web.url.absoluteString, browser: web.browser))
     }
     if s.hasPrefix("read ") {
       let ref = String(s.dropFirst(5))

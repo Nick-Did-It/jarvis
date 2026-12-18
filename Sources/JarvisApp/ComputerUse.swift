@@ -149,7 +149,7 @@ extension Orchestrator {
         })
       try Task.checkCancellation()
       event(.actingEnded)
-      say(result, localOnly: true)
+      if !result.isEmpty { say(result, localOnly: true) }
     } catch {
       guard !Task.isCancelled else { return }
       executor.cancel()

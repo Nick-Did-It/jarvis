@@ -73,8 +73,11 @@ struct AppIndex: Sendable {
     }
     names = Array(Set(apps.values.map { $0.deletingPathExtension().lastPathComponent })).sorted()
   }
+  func resolveURL(_ name: String) -> URL? {
+    AppResolver.resolve(name, in: apps, controlled: false)
+  }
   func resolveName(_ name: String) -> String? {
-    AppResolver.resolve(name, in: apps, controlled: false)?.deletingPathExtension().lastPathComponent
+    resolveURL(name)?.deletingPathExtension().lastPathComponent
   }
   @discardableResult func open(_ name: String, controlled: Bool = false) async throws -> pid_t {
     guard let url = AppResolver.resolve(name, in: apps, controlled: controlled) else {
@@ -239,6 +242,7 @@ extension Orchestrator {
           } else {
             switch effective {
             case .command(.openApp): explanation = "I couldn't find that app in Applications."
+            case .command(.openURL): explanation = "I couldn't open that website."
             case .command(.openFolder): explanation = "I couldn't open that folder."
             case .command(.t3Read), .command(.readWaitingQuestion):
               explanation = "I couldn't read the agent's latest reply."
@@ -350,6 +354,22 @@ extension Orchestrator {
       try await index.value.open(app)
       try Task.checkCancellation()
       acknowledge("Opened " + label + ".")
+    case .openURL(let raw, let browser):
+      guard let url = URLResolver.validate(raw), let host = url.host else {
+        throw ErrorCode.invalid
+      }
+      if let browser {
+        guard let appURL = await index.value.resolveURL(browser),
+          let id = Bundle(url: appURL)?.bundleIdentifier, isBrowser(id), !denied(id)
+        else { throw ErrorCode.invalid }
+        try Task.checkCancellation()
+        _ = try await NSWorkspace.shared.open(
+          [url], withApplicationAt: appURL, configuration: .init())
+      } else {
+        guard NSWorkspace.shared.open(url) else { throw ErrorCode.invalid }
+      }
+      try Task.checkCancellation()
+      acknowledge("Opened " + host + ".")
     case .openFolder(let name):
       guard let path = resolveFolder(name, customFolders: m.config.customFolders),
         NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)

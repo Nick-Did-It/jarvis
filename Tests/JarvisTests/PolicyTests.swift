@@ -366,9 +366,15 @@ extension ActionGrammarTests {
     let extra = valid.replacingOccurrences(of: "[1]", with: #"[1],"override":true"#)
     #expect(throws: ErrorCode.invalid) { try ActionStep.decode(Data(extra.utf8), bundle: "demo") }
     let cmdL = #"{"action":{"keyCombo":{"key":"l","modifiers":["command"]}},"why":"focus address bar"}"#
-    #expect(
-      try ActionStep.decode(Data(cmdL.utf8), bundle: "demo").action
-        == .keyCombo(key: .l, modifiers: [.command]))
+    let decodedL = try ActionStep.decode(Data(cmdL.utf8), bundle: "demo")
+    #expect(decodedL.action == .keyCombo(key: .l, modifiers: [.command]) && decodedL.final == nil)
+    let finalTrue = #"{"action":{"typeText":{"_0":"hi"}},"why":"done","final":true}"#
+    let decodedFinal = try ActionStep.decode(Data(finalTrue.utf8), bundle: "demo")
+    #expect(decodedFinal.action == .typeText("hi") && decodedFinal.final == true)
+    let finalFalse = #"{"action":{"openApp":{"_0":"Chrome"}},"why":"switch","final":false}"#
+    #expect(try ActionStep.decode(Data(finalFalse.utf8), bundle: "demo").final == false)
+    let finalNull = #"{"action":{"typeText":{"_0":"hi"}},"why":"bad","final":null}"#
+    #expect(throws: ErrorCode.invalid) { try ActionStep.decode(Data(finalNull.utf8), bundle: "demo") }
     let badKey = #"{"action":{"keyCombo":{"key":"k","modifiers":["command"]}},"why":"unknown"}"#
     #expect(throws: (any Error).self) { try ActionStep.decode(Data(badKey.utf8), bundle: "demo") }
   }

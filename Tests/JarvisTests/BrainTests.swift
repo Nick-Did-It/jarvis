@@ -620,7 +620,7 @@ extension CloudBrainTests {
       if claude {
         #expect(json["system"] as? String == RoutingPrompt.stepInstructions)
         #expect(body.contains("json_schema"))
-        #expect(body.contains(#""enum""#) && body.contains(#""l""#))
+        #expect(body.contains(#""enum""#) && body.contains(#""l""#) && body.contains(#""final""#))
       } else {
         let system = try #require(json["systemInstruction"] as? [String: [[String: String]]])
         #expect(system["parts"]?.first?["text"] == RoutingPrompt.stepInstructions)

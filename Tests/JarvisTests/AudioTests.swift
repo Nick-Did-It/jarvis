@@ -263,6 +263,55 @@ struct Tier0ParserTests {
     #expect(parseTier0("launch News") == .command(.openApp("news")))
   }
 
+  @Test func websiteNavigationValidationAndParsing() {
+    #expect(
+      parseTier0("Can you go to gmail.com?")
+        == .command(.openURL("https://gmail.com", browser: nil)))
+    #expect(
+      parseTier0("Hey Jarvis, go to gmail dot com")
+        == .command(.openURL("https://gmail.com", browser: nil)))
+    #expect(
+      parseTier0("Open up Google Chrome and go to my Gmail")
+        == .command(.openURL("https://mail.google.com", browser: "google chrome")))
+    #expect(
+      parseTier0("Open Safari and go to github.com/Owner/Repo/blob/main/README.md")
+        == .command(.openURL("https://github.com/Owner/Repo/blob/main/README.md", browser: "safari")))
+    // Preserve domain punctuation and path casing across the wake-word stripping path used by Orchestrator.
+    let wakeSpeech = "Hey Jarvis, go to github.com/Owner/Repo/blob/main/README.md"
+    #expect(WakeMatcher().match(wakeSpeech)?.remainder != nil)
+    let stripped = WakeMatcher.stripPrefix(wakeSpeech)
+    #expect(stripped == "go to github.com/Owner/Repo/blob/main/README.md")
+    #expect(
+      parseTier0(stripped)
+        == .command(.openURL("https://github.com/Owner/Repo/blob/main/README.md", browser: nil)))
+    #expect(
+      parseTier0(WakeMatcher.stripPrefix("Hey, Jarvis: go to gmail.com"))
+        == .command(.openURL("https://gmail.com", browser: nil)))
+    #expect(
+      parseTier0("go to youtube")
+        == .command(.openURL("https://youtube.com", browser: nil)))
+    #expect(
+      parseTier0("open github.com")
+        == .command(.openURL("https://github.com", browser: nil)))
+    // Bare app names without a dot still route to app launch or Brain, not URL navigation.
+    #expect(parseTier0("open GitHub") == .command(.openApp("github")))
+    #expect(parseTier0("open Gmail") == .command(.openApp("gmail")))
+    #expect(
+      parseTier0("open Launchpad and click Atlas")
+        == .passThrough("open Launchpad and click Atlas"))
+    let preview = "can you go to the most recent preview page listed in that thread"
+    #expect(parseTier0(preview) == .passThrough(preview))
+    for bad in [
+      "http://gmail.com", "file:///etc/passwd", "javascript:alert(1)",
+      "https://user:pass@gmail.com", "https://gmail.com:8443", "https://gmail.com?q=1",
+      "https://gmail.com#frag", "https://gmail.com/../etc", "localhost", "127.0.0.1",
+      "router.local", "host.internal", "notadomain",
+    ] {
+      #expect(URLResolver.validate(bad) == nil)
+    }
+    #expect(URLResolver.validate("https://docs.google.com/document")?.absoluteString == "https://docs.google.com/document")
+  }
+
   @Test func table() {
     let table: [(String, Command)] = [
       ("stop|stop talking|shut up|that's enough", .stop), ("go quiet|be quiet", .goQuiet),

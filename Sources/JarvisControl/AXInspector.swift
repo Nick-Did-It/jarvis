@@ -112,8 +112,9 @@ struct AXInspector {
     }
     if tree { walk(window ?? app, [], sidebar: sidebar) }
   }
+  private static let maxVisited = 4000
   private mutating func walk(_ el: AXUIElement, _ path: [Int], sidebar: Bool) {
-    guard visited < 1200, path.count < 128 else {
+    guard visited < Self.maxVisited, path.count < 128 else {
       truncated = true
       return
     }
@@ -135,7 +136,7 @@ struct AXInspector {
       return
     }
     for (i, child) in children.enumerated() {
-      if visited >= 1200 {
+      if visited >= Self.maxVisited {
         truncated = true
         break
       }

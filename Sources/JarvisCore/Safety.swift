@@ -225,11 +225,12 @@ extension ActionStep: Decodable {
     guard sameFields(raw, encoded) else { throw ErrorCode.invalid }
     return step
   }
-  enum Keys: String, CodingKey { case action, why }
+  enum Keys: String, CodingKey { case action, why, final }
   public init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: Keys.self)
     action = try c.decode(UIAction.self, forKey: .action)
     why = try c.decode(String.self, forKey: .why)
+    final = try c.decodeIfPresent(Bool.self, forKey: .final)
     try action.validate()
   }
 }

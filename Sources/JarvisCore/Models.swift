@@ -49,6 +49,7 @@ public enum Command: Equatable, Sendable {
   case stop, mute, repeatLast, goQuiet, usageSummary
   case studio(on: Bool)
   case openApp(String)
+  case openURL(String, browser: String?)
   case openFolder(String)
   case scroll(Direction, amount: Int)
   case zoom(in: Bool)
@@ -225,6 +226,12 @@ public enum UIAction: Codable, Equatable, Sendable {
 public struct ActionStep: Encodable, Sendable {
   public var action: UIAction
   public var why: String
+  public var final: Bool?
+  public init(action: UIAction, why: String, final: Bool? = nil) {
+    self.action = action
+    self.why = why
+    self.final = final
+  }
 }
 
 public struct GateContext: Sendable {

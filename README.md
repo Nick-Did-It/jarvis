@@ -1,6 +1,6 @@
 # Jarvis
 
-**v0.2.4** extends session phrasing, start routing and “pull up that session” readback across Claude Code, Codex CLI, Antigravity and Custom JSON harnesses (Cursor, Hermes, OpenCode), alongside T3 Code sidebar switching.
+**v0.2.5** makes single-step Computer Use actions finish quietly in one step, adds direct local `https://` website opening (`"go to gmail.com"`), raises browser password-masking inspection to 4,000 Accessibility nodes, and routes in-thread link questions to local readback.
 
 Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-free from anywhere on your Mac. Jarvis lives in the menu bar, listens on-device, and connects your voice to local tools, your coding agents, and your screen once you turn them on. Common commands skip the language model.
 
