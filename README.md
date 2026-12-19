@@ -2,9 +2,9 @@
 
 Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-free from anywhere on your Mac. Jarvis lives in the menu bar, listens on-device, and connects your voice to local tools, your coding agents, and your screen once you turn them on. Common commands skip the language model.
 
-https://github.com/user-attachments/assets/e25b1a0f-b5d0-4f5a-9e0f-6f2ec3288d85
+[![Watch the Jarvis v0.2.5 voice demo](docs/demo-poster.jpg)](https://port.nickdidit.net/demo/jarvis/)
 
-<sub>On GitHub mobile? <a href="https://github.com/Nick-Did-It/jarvis/releases/download/v0.2.5/jarvis-release-film-v4-github.mp4">Watch the demo directly</a>.</sub>
+<sub><a href="https://port.nickdidit.net/demo/jarvis/">Watch the 80-second voice demo</a> · <a href="https://github.com/Nick-Did-It/jarvis/releases/download/v0.2.5/jarvis-release-film-v4-github.mp4">Direct MP4 download</a></sub>
 
 | | What runs |
 |---|---|
