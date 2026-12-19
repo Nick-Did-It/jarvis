@@ -55,8 +55,8 @@ if command -v ollama >/dev/null; then
     model=${file#"$manifests"/}
     ok "Local Ollama manifest ${model/\//:}"
   done
-  [[ -f "$manifests/qwen3.5/9b" ]] || warn "Optional Qwen missing. Run ollama pull qwen3.5:9b"
-else warn "Optional Ollama absent. For Qwen install Ollama, then run ollama pull qwen3.5:9b"; fi
+  [[ -f "$manifests/qwen3.5/9b" ]] || warn "Optional Qwen missing. Pull the official tag (https://ollama.com/library/qwen3.5) with: ollama pull qwen3.5:9b"
+else warn "Optional Ollama absent. Install from https://ollama.com/download or 'brew install ollama', start 'brew services start ollama' (or 'ollama serve'), then run 'ollama pull qwen3.5:9b'"; fi
 
 if (( failed == 0 )); then
   if ! /usr/bin/swift - <<'SWIFT'
