@@ -196,6 +196,7 @@ import JarvisT3
       try audio.start()
       cfg.voiceProcessing = audio.usingVoiceProcessing
       m.activeMic = audio.activeMicName
+      m.activeChannels = audio.activeChannels
       m.caption = "Ready. Say \"Jarvis\" or use push-to-talk."
     } catch {
       m.state = .muted(.permissionMissing)
@@ -211,6 +212,7 @@ import JarvisT3
     audio.speechRate = usePitch ? m.config.speechRate : 1
     localSpeech.speechRate = usePitch ? 1 : m.config.speechRate
     audio.micUID = m.config.micUID
+    audio.micChannel = m.config.micChannel
     studio.other = m.config.muteWhenOtherAppUsesMic
     localSpeech.voiceID = m.config.voiceID
     if m.config.effectiveVoice == .system { m.voiceWarning = "" }
@@ -274,7 +276,8 @@ import JarvisT3
     }
     if !m.config.driveEnabled && m.config.mode == .drive { m.config.mode = .dryRun }
     let restart =
-      (audio.voiceProcessing != m.config.voiceProcessing || audio.micUID != m.config.micUID)
+      (audio.voiceProcessing != m.config.voiceProcessing || audio.micUID != m.config.micUID
+        || audio.micChannel != m.config.micChannel)
       && audio.engine.isRunning
     let keepCache = harnessConfig.harnessKind == .t3 && m.config.harnessKind == .t3
       && harnessConfig.projects == m.config.projects && harnessConfig.t3Path == m.config.t3Path

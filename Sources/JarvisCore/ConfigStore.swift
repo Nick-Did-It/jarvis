@@ -29,6 +29,7 @@ public enum VoiceEngine: String, Codable, CaseIterable, Sendable {
 public struct Config: Codable, Equatable, Sendable {
   public var localFirstRouting = false
   public var voiceConfirmOnWake = false
+  public var micChannel = 0  // 0 mixes the first two, otherwise one channel counted from 1
   public var strictLocalOnly = false
   public var checkUpdatesWeekly = false
   public var lastUpdateCheck: Date?
@@ -67,7 +68,7 @@ public struct Config: Codable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey {
     case checkUpdatesWeekly, lastUpdateCheck
     case harnessKind, harnessPath, customHarness
-    case localFirstRouting, voiceConfirmOnWake, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
+    case localFirstRouting, voiceConfirmOnWake, micChannel, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
     case brainChoice, dailyBudgetUSD, voiceEngine, geminiVoice, voiceID, micUID, driveEnabled, mode,
       singleApp, timeout,
       voiceProcessing,
@@ -95,6 +96,8 @@ public struct Config: Codable, Equatable, Sendable {
       geminiVoice = voice
     }
     voiceID = (try? c.decodeIfPresent(String.self, forKey: .voiceID)) ?? def.voiceID
+    let channel = (try? c.decodeIfPresent(Int.self, forKey: .micChannel)) ?? 0
+    micChannel = (0...64).contains(channel) ? channel : 0
     micUID = (try? c.decodeIfPresent(String.self, forKey: .micUID)) ?? def.micUID
     driveEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .driveEnabled)) ?? def.driveEnabled
     mode = try? c.decodeIfPresent(ComputerUseMode.self, forKey: .mode)

@@ -15,6 +15,8 @@ import SwiftUI
   @Published var problem = ""
   @Published var activePTT = ""
   @Published var activeMic = ""
+  @Published var activeChannels = 1
+  var micChannels: Int { mics.first { $0.id == config.micUID }?.channels ?? activeChannels }
   let micMeter = MicMeterModel()
   @Published var warning = ""
   @Published var voiceWarning = ""
@@ -272,6 +274,31 @@ struct HUD: View {
       .regularMaterial, in: RoundedRectangle(cornerRadius: 20))
   }
 }
+struct MicPicker: View {
+  @ObservedObject var m: AppModel
+  var body: some View {
+    Picker("Microphone", selection: Binding(
+      get: { m.config.micUID },
+      set: { id in
+        var config = m.config
+        config.micUID = id
+        config.micChannel = 0
+        m.config = config
+      })) {
+      Text("System default").tag("")
+      ForEach(m.mics) { mic in Text(mic.name).tag(mic.id) }
+    }
+    if m.micChannels > 1 {
+      Picker("Input channel", selection: $m.config.micChannel) {
+        Text("1 and 2 together").tag(0)
+        ForEach(1...min(64, m.micChannels), id: \.self) { Text("Channel \($0) only").tag($0) }
+        if m.config.micChannel > m.micChannels {
+          Text("Channel \(m.config.micChannel) (not on this mic)").tag(m.config.micChannel)
+        }
+      }
+    }
+  }
+}
 struct SettingsView: View {
   @ObservedObject var m: AppModel
   var body: some View {
@@ -322,10 +349,7 @@ struct SettingsView: View {
         .font(.caption).fixedSize(horizontal: false, vertical: true)
       }
       Section("Speech") {
-        Picker("Microphone", selection: $m.config.micUID) {
-          Text("System default").tag("")
-          ForEach(m.mics) { mic in Text(mic.name).tag(mic.id) }
-        }
+        MicPicker(m: m)
         Picker("Voice engine", selection: $m.config.voiceEngine) {
           Text("macOS System Voice (Local, Free)").tag(VoiceEngine.system)
           Text("Gemini Natural Voice (uses Gemini key)").tag(VoiceEngine.gemini)
