@@ -1,6 +1,7 @@
-import Foundation
+import AppKit
 import Testing
 
+@testable import JarvisControl
 @testable import JarvisCore
 
 struct ApprovalOriginTests {
@@ -103,7 +104,7 @@ struct ClickApprovalTests {
       #expect(text.hasSuffix("Click Confirm, or say cancel."))
     }
     for text in [held.readback, held.confirmationText] {
-      #expect(text.hasSuffix("Confirm or cancel?"))
+      #expect(text.hasSuffix("Go ahead, yes or no?"))
     }
     let long = PendingAction(
       .t3Start(.init(demo, .opus, String(repeating: "go ", count: 30))), origin: .pushToTalk)
@@ -146,5 +147,158 @@ struct ComputerTaskStartTests {
     }
     // A payment goal could end on a button whose label gives nothing away.
     #expect(needsStartApproval("buy the blue one", direct: false, origin: .pushToTalk))
+  }
+}
+
+struct SpokenApprovalTests {
+  private let short = PendingAction.Kind.t3Start(.init(demo, .opus, "check the build"))
+  private let long = PendingAction.Kind.t3Start(
+    .init(demo, .opus, (1...400).map { "word\($0)" }.joined(separator: " ")))
+  private let buy = PendingAction.Kind.ui(
+    .axPress(.init(bundleID: "app", title: "Buy now")), .sensitive, app: "Shop",
+    target: .init(role: "AXButton", title: "Buy now"))
+
+  @Test func plainAnswersCountOnlyAsTheWholeReply() {
+    func said(_ text: String) -> ConfirmOutcome { confirmation(.transcript(text), reprompted: false) }
+    for text in [
+      "yes", "Yes.", "yeah", "yep", "yup", "go ahead", "do it", "confirm", "send it", "Yes, go ahead.",
+      "yeah do it", "yes send it", "go ahead and do it", "go ahead and send it", "yes please",
+      "Yes, Jarvis", "Hey Jarvis, yes", "Jarvis, go ahead",
+    ] { #expect(said(text) == .confirmed, "\(text)") }
+    for text in [
+      "no", "nope", "nah", "cancel", "stop", "don't", "don't do it", "don't send it", "no thanks",
+      "No, Jarvis", "never mind", "not now", "cancel that", "Jarvis, stop", "no, don't", "no, stop",
+    ] { #expect(said(text) == .cancelled, "\(text)") }
+    // A television, a doubt, or half a sentence. He asks once more, then gives up.
+    for text in [
+      "yes but change the title first", "oh yeah I saw that one", "yes or no", "go ahead or not", "okay",
+      "do it tomorrow", "I said yes", "yes no", "confirm or cancel", "send it to the other thread", "Jarvis",
+      "please", "", "go", "ahead", "yeah right", "we should do it",
+    ] {
+      #expect(said(text) == .reprompt, "\(text)")
+      #expect(confirmation(.transcript(text), reprompted: true) == .cancelled, "\(text)")
+    }
+  }
+
+  @Test func hisOwnVoiceCannotAnswer() {
+    for kind in [short, long, buy, .control(goal: "go ahead and do it, yes, confirm, send it")] {
+      for origin: TurnOrigin in [.pushToTalk, .roomAudio, .openCall] {
+        for setting in [true, false] {
+          let pending = PendingAction(kind, origin: origin, voiceOnWake: setting)
+          let words = pending.readback.split(separator: " ")
+          // Whatever an echo catches of the end, it is never an approval.
+          for start in words.indices {
+            #expect(confirmation(.transcript(words[start...].joined(separator: " ")), reprompted: false)
+              != .confirmed)
+          }
+          #expect(pending.readback.range(of: #"\b(?:do it|send it)\b"#, options: .regularExpression) == nil)
+        }
+      }
+    }
+  }
+
+  @Test func theSettingAddsLongMessagesButNeverPaymentsOrCalls() {
+    func needsClick(_ kind: PendingAction.Kind, _ origin: TurnOrigin, _ setting: Bool) -> Bool {
+      let pending = PendingAction(kind, origin: origin, voiceOnWake: setting)
+      let refused = resolve(pending, .transcript("yes"), reprompted: false) == .cancelled
+      #expect(refused == pending.requiresClick)
+      #expect(resolve(pending, .click(isSynthetic: false), reprompted: false) == .confirmed)
+      return refused
+    }
+    for origin: TurnOrigin in [.pushToTalk, .roomAudio] {
+      #expect(!needsClick(short, origin, true) && !needsClick(long, origin, true))
+      #expect(needsClick(buy, origin, true) && needsClick(buy, origin, false))
+      #expect(needsClick(long, origin, false))
+    }
+    #expect(!needsClick(short, .pushToTalk, false) && needsClick(short, .roomAudio, false))
+    for kind in [short, long, buy] {
+      #expect(needsClick(kind, .openCall, true) && needsClick(kind, .openCall, false))
+    }
+    #expect(PendingAction(long, origin: .roomAudio, voiceOnWake: true).confirmationText.contains("word400"))
+  }
+
+  @Test func driveDropsTheButtonsOnlyWhenAYesCanApprove() {
+    let modes: [ComputerUseMode?] = [nil, .dryRun, .guide, .background, .drive]
+    for mode in modes {
+      for kind in [short, long] {
+        #expect(PendingAction(kind, origin: .roomAudio, voiceOnWake: true).showsButtons(in: mode) == (mode != .drive))
+      }
+      // The setting is off, or a voice can never approve this one.
+      for pending in [
+        PendingAction(short, origin: .pushToTalk), PendingAction(short, origin: .roomAudio),
+        PendingAction(buy, origin: .pushToTalk, voiceOnWake: true),
+        PendingAction(short, origin: .openCall, voiceOnWake: true),
+      ] { #expect(pending.showsButtons(in: mode)) }
+    }
+  }
+
+  @Test func theClockStartsWhenTheQuestionEnds() {
+    let start = Instant.now
+    for (kind, timeout, answer) in [(short, 12, 12), (long, 12, 30), (short, 60, 60), (long, 60, 60), (short, 3, 8),
+      (short, 900, 60)] {
+      var pending = PendingAction(kind, now: start, timeout: timeout, origin: .pushToTalk, voiceOnWake: true)
+      func answered(_ at: Instant) -> Bool { resolve(pending, .transcript("yes"), reprompted: false, now: at) == .confirmed }
+      // Reading it aloud uses none of the time, but a voice that never finishes cannot hold it open.
+      let reading = Double(pending.readback.split(separator: " ").count) * 0.6
+      #expect(answered(start + .seconds(reading)))
+      #expect(!answered(start + .seconds(reading + Double(answer) + 1)))
+      let end = start + .seconds(reading - 0.1)
+      pending.questionEnded(at: end)
+      #expect(answered(end + .seconds(Double(answer) - 0.1)))
+      #expect(!answered(end + .seconds(answer)))
+      // Once it has run out, nothing brings it back.
+      let late = end + .seconds(answer + 1)
+      pending.questionEnded(at: late)
+      #expect(!answered(late))
+    }
+  }
+
+  @Test func theStateKeepsTheSameDeadline() {
+    let now = Instant.now, id = UUID()
+    var config = AudioConfig()
+    config.readbackEnd = now
+    let asked = reduce(.thinking(turn: 1), .pendingCreated(id, deadline: now + .seconds(20)), now: now, config: config)
+    #expect(asked.0 == .confirming(id, deadline: now + .seconds(20)) && asked.1 == [.armEscape])
+    let ended = reduce(asked.0, .questionEnded(deadline: now + .seconds(32)), now: now + .seconds(19), config: config)
+    #expect(ended.0 == .confirming(id, deadline: now + .seconds(32)) && ended.1.isEmpty)
+    #expect(reduce(ended.0, .tick(now + .seconds(31)), now: now + .seconds(31), config: config).0 == ended.0)
+    let over = reduce(ended.0, .questionEnded(deadline: now + .seconds(60)), now: now + .seconds(32), config: config)
+    #expect(over.1.contains(.resolvePending(confirm: false)))
+    for state: AudioState in [.listening, .thinking(turn: 1), .muted(.manual)] {
+      #expect(reduce(state, .questionEnded(deadline: now + .seconds(60)), now: now, config: config).0 == state)
+    }
+  }
+}
+
+struct ApprovalPressTests {
+  private func press(_ make: () -> CGEvent?, tagged: Bool) throws -> ConfirmOutcome {
+    let event = try #require(make())
+    if tagged { event.setIntegerValueField(.eventSourceUserData, value: jarvisTag) }
+    return confirmation(ApprovalPress.input(NSEvent(cgEvent: event)), reprompted: false)
+  }
+  private func key(_ code: CGKeyCode, down: Bool = true) -> CGEvent? {
+    CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
+  }
+  private func mouse(_ type: CGEventType) -> CGEvent? {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: .zero, mouseButton: .left)
+  }
+
+  @Test func aClickOrSpaceApprovesUnlessJarvisPostedIt() throws {
+    for make in [{ mouse(.leftMouseUp) }, { key(49) }, { key(49, down: false) }] {
+      #expect(try press(make, tagged: false) == .confirmed)
+      #expect(try press(make, tagged: true) == .cancelled)
+    }
+    // Return is Cancel, and a leftover event proves nothing about who pressed the button.
+    for make in [{ key(36) }, { key(76) }, { key(53) }, { key(0) }, { mouse(.mouseMoved) }, { mouse(.leftMouseDown) }] {
+      #expect(try press(make, tagged: false) == .cancelled)
+    }
+    #expect(confirmation(ApprovalPress.input(nil), reprompted: false) == .cancelled)
+  }
+
+  @Test func jarvisCannotPressHisOwnControls() {
+    let own = Node(element: AXUIElementCreateApplication(getpid()), path: [], facts: .init(role: "AXButton"), frame: nil)
+    for action: UIAction in [.axPress(.init(bundleID: "app")), .axFocus(.init(bundleID: "app"))] {
+      #expect(throws: ErrorCode.denied) { try AXActuator.perform(action, node: own, kill: KillSwitch()) }
+    }
   }
 }

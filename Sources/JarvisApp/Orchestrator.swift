@@ -486,15 +486,18 @@ import JarvisT3
         if RecognitionPolicy.expired(trigger, start: start, lastWords: wordsAt, now: now) {
           if m.state.isThinkingAloud { finishThought(quiet: true) } else { endRecognition() }
         }
-      } else if case .confirming = m.state,
-        RecognitionPolicy.renewConfirmation(start: start, now: now, partial: partial, vadActive: vadActive)
-      {
-        begin(0, now)
+      } else if case .confirming = m.state, vadActive, partial.isEmpty {
+        if RecognitionPolicy.renewConfirmation(
+          start: start, sound: soundStart ?? start, now: now, partial: partial, vadActive: vadActive)
+        {
+          begin(400, now)
+        }
       } else if start.duration(to: now) >= .seconds(12) {
         endRecognition()
       }
     }
     switch m.state {
+    case .confirming where cfg.readbackEnd == nil: m.countdown = 0
     case .followUp(let d), .confirming(_, let d):
       m.countdown = max(0, Int(now.duration(to: d).components.seconds) + 1)
     default: break
@@ -855,7 +858,7 @@ import JarvisT3
           let elapsedMs =
             Int(elapsed.seconds) * 1000
             + Int(elapsed.attoseconds / 1_000_000_000_000_000)
-          begin(min(100, (elapsedMs - 150).clamped), t)
+          begin(min(400, (elapsedMs - 150).clamped), t)
         }
       default: break
       }
@@ -951,9 +954,15 @@ import JarvisT3
     cancelRecognition()
     clock.record(.asrFinal)
     if case .confirming = m.state {
-      // Keep the HUD open for review. Voice can still cancel a long message.
-      if m.pending?.requiresClick == true,
-        confirmation(.transcript(text), reprompted: false) != .cancelled {
+      // Keep the HUD open for review. Voice can still cancel it.
+      if let p = m.pending, p.requiresClick,
+        case let said = confirmation(.transcript(text), reprompted: false), said != .cancelled {
+        if said == .confirmed, m.approvalHint.isEmpty {
+          m.approvalHint = p.physicalOnly || m.config.voiceConfirmOnWake
+            ? "I heard you, but this one needs the button."
+            : "I heard you, but spoken approval is off. Click Confirm, or turn it on in Settings → Speech."
+          windows.refresh()
+        }
         // Continuous sound may never start another VAD window, so keep listening for "cancel".
         if vadActive { begin(0, .now) }
         return
@@ -989,6 +998,8 @@ import JarvisT3
     if case .confirming = m.state {
       let end = Instant.now
       cfg.readbackEnd = end
+      m.pending?.questionEnded(at: end)
+      if let p = m.pending { event(.questionEnded(deadline: p.expiresAt)) }
       // Continuous sound may never produce another VAD start. Don't restart an
       // earlier voice-triggered window or listen through a later reprompt.
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(RecognitionPolicy.confirmationDelayMs)) {
@@ -1044,15 +1055,17 @@ import JarvisT3
     let p = PendingAction(
       kind, timeout: cfg.timeout, harnessKind: m.config.harnessKind,
       origin: carriesThought(kind) ? max(thoughtOrigin, turnOrigin) : turnOrigin,
-      voiceOnWake: m.config.voiceConfirmOnWake, goal: goal)
+      // On a call anyone in the room can be heard, so the setting adds nothing there.
+      voiceOnWake: m.config.voiceConfirmOnWake && !cfg.onCall, goal: goal)
     stopSpeech()
     cancelRecognition()
     cfg.readbackEnd = nil
     cfg.reprompted = false
     pendingInput = nil
     m.pending = p
-    m.countdown = cfg.timeout
-    event(.pendingCreated(p.id))
+    m.approvalHint = ""
+    m.countdown = 0
+    event(.pendingCreated(p.id, deadline: p.expiresAt))
     enqueueSpeech(p.readback, localOnly: true)
   }
   private func carriesThought(_ kind: PendingAction.Kind) -> Bool {

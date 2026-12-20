@@ -254,7 +254,7 @@ public enum ConfigStore {
     {
       c.hotkeys = HotkeyPolicy.defaults
     }
-    c.timeout = min(20, max(8, c.timeout))
+    c.timeout = min(PendingAction.longestTimeout, max(8, c.timeout))
     return c
   }
   public static func save(_ config: Config) throws {

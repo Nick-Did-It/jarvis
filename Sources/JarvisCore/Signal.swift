@@ -72,10 +72,12 @@ public enum RecognitionPolicy {
     return config.turn == turn && config.readbackEnd == readback && started == nil
   }
 
+  /// Continuous sound with no words in it gets a fresh start. `sound` is when it began, so an
+  /// answer that has only just started is left alone.
   public static func renewConfirmation(
-    start: Instant, now: Instant, partial: String, vadActive: Bool
+    start: Instant, sound: Instant, now: Instant, partial: String, vadActive: Bool
   ) -> Bool {
-    vadActive && partial.isEmpty && start.duration(to: now) >= .milliseconds(3500)
+    vadActive && partial.isEmpty && max(start, sound).duration(to: now) >= .milliseconds(3500)
   }
 
   public static let captureLimit: Duration = .seconds(30)

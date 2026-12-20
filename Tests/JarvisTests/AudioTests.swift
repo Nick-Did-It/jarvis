@@ -61,7 +61,7 @@ struct AudioReducerTests {
     let tap = run(p.0, .pttUp, 299)
     #expect(tap.1.isEmpty)
     #expect(run(tap.0, .vadEnd).1 == [.stopRecognition])
-    let q = run(s, .pendingCreated(UUID())).0
+    let q = run(s, .pendingCreated(UUID(), deadline: t.advanced(by: .seconds(12)))).0
     for e: AudioEvent in [.escape, .tick(t.advanced(by: .seconds(12)))] {
       #expect(run(q, e).1.contains(.resolvePending(confirm: false)))
     }
@@ -657,10 +657,14 @@ extension VoiceRecoveryTests {
 
   @Test func onlyRenewEmptyConfirmationDuringContinuousSound() {
     let start = Instant.now
-    func renew(_ ms: Int, _ partial: String = "", active: Bool = true) -> Bool {
-      RecognitionPolicy.renewConfirmation(start: start, now: start.advanced(by: .milliseconds(ms)),
-        partial: partial, vadActive: active)
+    func renew(_ ms: Int, _ partial: String = "", active: Bool = true, sound: Int = 0) -> Bool {
+      RecognitionPolicy.renewConfirmation(start: start, sound: start.advanced(by: .milliseconds(sound)),
+        now: start.advanced(by: .milliseconds(ms)), partial: partial, vadActive: active)
     }
+    // Someone who answers late has only just begun. Starting over would cut "go ahead" to "ahead".
+    #expect(!renew(3500, sound: 3400))
+    #expect(!renew(11000, sound: 8000))
+    #expect(renew(11500, sound: 8000))
     #expect(!renew(3499))
     #expect(renew(3500))
     #expect(!renew(4000, "yes"))

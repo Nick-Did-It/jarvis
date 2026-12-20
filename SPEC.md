@@ -219,7 +219,7 @@ Grammar (case-insensitive, after `TextCleaner.normalize`: lowercase, strip punct
 | `play music` · `pause/resume the music` · `next/previous song` · `skip this song` | `.music` | Existing Accessibility grant. Send a tagged media key pair. Pause needs active output from a known player or browser. Skip play or resume if Music or Spotify has active output. |
 | `remind me …` · `add … to my calendar …` · `what's on my calendar` · `what are my reminders` | `.agenda` | Reminders or Calendar permission; adding needs approval |
 | `read (the) question` · `read the (first/second) one` | `.readWaitingQuestion` | – |
-| `yes` · `send it` · `confirm` · `no` · `cancel` · `don't` | `.confirm` / `.cancel` | only when a pending action exists; otherwise pass through |
+| `yes` · `go ahead` · `send it` · `confirm` · `no` · `cancel` · `don't` | `.confirm` / `.cancel` | only when a pending action exists; otherwise pass through |
 | `computer use off` · `stop computer use` | `.computerUse(nil)` | – |
 
 Anything else → `.passThrough`.
@@ -401,21 +401,24 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
   public let id: UUID
   public let kind: Kind                           // .t3Start(T3StartPlan), .t3Send(T3SendPlan), .ui(UIAction, RiskReason)
   public let readback: String
-  public let requiresClick: Bool                  // long message, payment, or room audio under the default setting
-  public let createdAt: ContinuousClock.Instant
-  public let timeout: Duration                    // default 12 s, config 8–20 s
+  public let requiresClick: Bool                  // payment, open call, or room audio and long messages under the default setting
+  public let physicalOnly: Bool                   // payment or open call, which no setting changes
+  public let timeout: Duration                    // to answer once the question ends, default 12 s, config 8–60 s
+  public internal(set) var expiresAt: ContinuousClock.Instant
 }
 public enum ConfirmInput: Sendable { case transcript(String), click(isSynthetic: Bool), escape, timeout }
 public enum ConfirmOutcome: Equatable, Sendable { case confirmed, cancelled, reprompt }
 public func resolve(_ p: PendingAction, _ input: ConfirmInput, reprompted: Bool) -> ConfirmOutcome
 ```
 
-- Readback for start: "New Hydrogen thread in jarvis: 'list the files in the repo'. Confirm or cancel?" Messages over 25 words read the first 25 and "…and 40 more words".
-- Readback for send: "Reply to 'Demo Setup' (it's waiting on you): '…'. Confirm or cancel?"
-- The readback never contains the word "yes", so its own echo cannot confirm.
-- Confirm words (whole normalized utterance): `yes`, `yes send it`, `send it`, `confirm`. Cancel words: `no`, `cancel`, `stop`, `dont`, `nope`. Anything else → one reprompt, then cancel.
-- `click(isSynthetic: true)` → cancelled. Clicks are synthetic when the `NSEvent.cgEvent` carries Jarvis's `eventSourceUserData` tag (6.4).
-- The reducer sends each transcript with its `TurnOrigin`. Only a push-to-talk capture is `.pushToTalk`. Wake, follow-up and voice interruption are `.roomAudio`, and speech on an open call is `.openCall`, which always needs a click. Room audio needs one unless `voiceConfirmOnWake` is on. An unknown origin counts as room audio.
+- Readback for start: "New Hydrogen thread in jarvis: 'list the files in the repo'. Go ahead, yes or no?" Messages over 25 words read the first 25 and "…and 40 more words".
+- Readback for send: "Reply to 'Demo Setup' (it's waiting on you): '…'. Go ahead, yes or no?"
+- Approval phrases in the payload are read as "affirmative", and the question ends on "no" or "cancel", so its own echo cannot confirm.
+- Confirm words (whole normalized utterance, his name and "please" aside): `yes`, `yeah`, `yep`, `yup`, `go ahead`, `do it`, `send it`, `confirm`, or one of the first four followed by one of the others. Cancel words: `no`, `nope`, `nah`, `cancel`, `stop`, `dont`, `never mind`, `not now` and combinations. Anything else → one reprompt, then cancel.
+- `expiresAt` starts at the reading time (0.6 s a word) plus `timeout`. `questionEnded(at:)` moves it to `timeout` after the readback, once per question, and never revives an expired action.
+- `showsButtons(in:)` is false only in Drive, with `voiceConfirmOnWake` on, for an action a voice may approve.
+- `click(isSynthetic: true)` → cancelled. Clicks are synthetic when the `NSEvent.cgEvent` carries Jarvis's `eventSourceUserData` tag (6.4). `ApprovalPress` maps a left click or Space to `.click`, and the button's accessibility action sends `.click(isSynthetic: false)`. `AXActuator` refuses elements owned by Jarvis.
+- The reducer sends each transcript with its `TurnOrigin`. Only a push-to-talk capture is `.pushToTalk`. Wake, follow-up and voice interruption are `.roomAudio`, and speech on an open call is `.openCall`, which always needs a click. Room audio and messages over 25 words need one unless `voiceConfirmOnWake` is on. An unknown origin counts as room audio.
 - `.control(goal:)` starts a planned Computer Use task from room audio, or one whose goal names a payment.
 - When a click is required, the prompt ends "Click Confirm, or say cancel." Speech can still cancel.
 - Each HUD answer carries its action ID. An answer for any other action is ignored.

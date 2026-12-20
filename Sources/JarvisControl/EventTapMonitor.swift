@@ -1,6 +1,19 @@
 import AppKit
 import JarvisCore
 
+/// What pressing Confirm means, from the event behind it. A click or the Space key approves unless
+/// Jarvis posted it. Anything else cancels.
+public enum ApprovalPress {
+  public static func input(_ event: NSEvent?) -> ConfirmInput {
+    guard let event, let cg = event.cgEvent else { return .escape }
+    switch event.type {
+    case .leftMouseUp: break
+    case .keyDown, .keyUp: guard event.keyCode == 49 else { return .escape }
+    default: return .escape
+    }
+    return .click(isSynthetic: cg.getIntegerValueField(.eventSourceUserData) == jarvisTag)
+  }
+}
 struct MovementFilter {
   private var last: CGPoint?, quietUntil: Instant?
   mutating func settle(until time: Instant) { quietUntil = time }

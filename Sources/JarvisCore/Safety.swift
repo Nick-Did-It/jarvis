@@ -32,9 +32,17 @@ extension PendingAction {
     let full = Self.confirmationText(kind, harness: harnessKind) { $0 }
     return full + Self.prompt(click: requiresClick, long: truncated)
   }
+  // Ends on "no" or "cancel", so an echo of the question can never approve it.
+  static let question = "Go ahead, yes or no?"
   private static func prompt(click: Bool, long: Bool) -> String {
-    if long { return " Review the full message and click Confirm, or say cancel." }
-    return click ? " Click Confirm, or say cancel." : " Confirm or cancel?"
+    if long && click { return " Review the full message and click Confirm, or say cancel." }
+    return click ? " Click Confirm, or say cancel." : " " + question
+  }
+  /// In Drive, someone who approves by voice gets only the words. Everyone else keeps the buttons.
+  public func showsButtons(in mode: ComputerUseMode?) -> Bool { !(handsFree && mode == .drive) }
+  /// The time to answer starts when the question ends, so a long one leaves as much as a short one.
+  public mutating func questionEnded(at now: Instant) {
+    if now < expiresAt { expiresAt = now.advanced(by: timeout) }
   }
   private static func confirmationText(_ kind: Kind, harness: HarnessKind, format: (String) -> String) -> String {
     let s: String
@@ -72,9 +80,8 @@ extension PendingAction {
     return s
   }
 
-  /// An action approves by voice only if a physical key or click began the turn, or the user
-  /// relaxed that for the wake word in Settings. An open call, long messages and payments always
-  /// need a click.
+  /// A voice approves a short action that a physical key or click began. The setting adds the wake
+  /// word and long messages. An open call and payments always need Confirm itself.
   public init(
     _ kind: Kind, now: Instant = .now, timeout: Int = 12, harnessKind: HarnessKind = .t3,
     origin: TurnOrigin = .roomAudio, voiceOnWake: Bool = false, goal: String = ""
@@ -82,8 +89,6 @@ extension PendingAction {
     self.harnessKind = harnessKind
     self.kind = kind
     id = UUID()
-    createdAt = now
-    self.timeout = .seconds(min(20, max(8, timeout)))
     var truncated = false
     func brief(_ m: String) -> String {
       let w = m.split(whereSeparator: \.isWhitespace)
@@ -93,12 +98,22 @@ extension PendingAction {
     }
     let payload = Self.confirmationText(kind, harness: harnessKind, format: brief)
     self.truncated = truncated
-    requiresClick = truncated || Self.isPayment(kind, goal: goal)
-      || origin == .openCall || (origin == .roomAudio && !voiceOnWake)
+    let physical = Self.isPayment(kind, goal: goal) || origin == .openCall
+    physicalOnly = physical
+    requiresClick = physical || (!voiceOnWake && (truncated || origin == .roomAudio))
+    handsFree = voiceOnWake && !physical
     readback = payload.replacingOccurrences(
-      of: #"\b(?:yes|confirm|send[\W_]+it)\b"#, with: "affirmative",
-      options: [.caseInsensitive, .regularExpression]) + Self.prompt(click: requiresClick, long: truncated)
+      of: #"\b(?:yes|yeah|yep|yup|confirm|go[\W_]+ahead|do[\W_]+it|send[\W_]+it)\b"#,
+      with: "affirmative", options: [.caseInsensitive, .regularExpression])
+      + (truncated && !requiresClick ? " The whole message is on screen." : "")
+      + Self.prompt(click: requiresClick, long: truncated)
+    let answer = min(Self.longestTimeout, max(8, truncated ? max(30, timeout) : timeout))
+    self.timeout = .seconds(answer)
+    // Room to read the question aloud slowly. A voice that never finishes cannot hold it open.
+    let reading = Double(readback.split(whereSeparator: \.isWhitespace).count) * 0.6
+    expiresAt = now.advanced(by: .seconds(reading + Double(answer)))
   }
+  public static let longestTimeout = 60
   private static func isPayment(_ kind: Kind, goal: String) -> Bool {
     switch kind {
     // Jarvis has no payment path through a coding agent or a reminder. Both are only text.
@@ -121,17 +136,28 @@ public func confirmation(_ input: ConfirmInput, reprompted: Bool) -> ConfirmOutc
   case .escape, .timeout: return .cancelled
   case .click(let synthetic): return synthetic ? .cancelled : .confirmed
   case .transcript(let t):
-    switch TextCleaner.normalize(t) {
-    case "yes", "yes send it", "send it", "confirm": return .confirmed
-    case "no", "cancel", "stop", "dont", "nope": return .cancelled
-    default: return reprompted ? .cancelled : .reprompt
-    }
+    var said = WakeMatcher().match(t)?.remainder ?? TextCleaner.normalize(t)
+    for extra in [" please", " jarvis"] where said.hasSuffix(extra) { said.removeLast(extra.count) }
+    if approvals.contains(said) { return .confirmed }
+    return refusals.contains(said) || reprompted ? .cancelled : .reprompt
   }
 }
+// The whole answer has to match. "Yes, but change the title" is not a yes.
+private let approvals: Set<String> = {
+  let yes = ["yes", "yeah", "yep", "yup"]
+  let go = ["go ahead", "do it", "send it", "confirm", "go ahead and do it", "go ahead and send it"]
+  return Set(yes + go + yes.flatMap { word in go.map { word + " " + $0 } })
+}()
+private let refusals: Set<String> = {
+  let no = ["no", "nope", "nah"]
+  let stop = ["cancel", "stop", "dont", "dont do it", "dont send it", "cancel it", "cancel that",
+    "never mind", "nevermind", "not now"]
+  return Set(no + stop + no.flatMap { word in (stop + ["thanks", "thank you"]).map { word + " " + $0 } })
+}()
 public func resolve(
   _ p: PendingAction, _ input: ConfirmInput, reprompted: Bool, now: Instant = .now
 ) -> ConfirmOutcome {
-  guard now < p.createdAt.advanced(by: p.timeout) else { return .cancelled }
+  guard now < p.expiresAt else { return .cancelled }
   if p.requiresClick, case .transcript = input { return .cancelled }
   return confirmation(input, reprompted: reprompted)
 }

@@ -69,7 +69,7 @@ struct ConfirmationGateTests {
       let p = PendingAction(kind, origin: .pushToTalk)
       #expect(p.confirmationText.contains(payload))
       #expect(p.readback.contains("affirmative, affirmative and affirmative"))
-      #expect(p.readback.hasSuffix("Confirm or cancel?"))
+      #expect(p.readback.hasSuffix("Go ahead, yes or no?"))
     }
   }
 
@@ -90,7 +90,7 @@ struct ConfirmationGateTests {
       .t3Start(.init(.init("demo", "/"), .opus, "yes " + String(repeating: "go ", count: 30))),
       origin: .pushToTalk)
     #expect(p.readback.contains("New Opus thread in demo"))
-    #expect(!p.readback.contains("yes"))
+    #expect(!p.readback.dropLast("yes or no?".count).contains("yes"))
     #expect(p.readback.contains("6 more"))
     let u = PendingAction(.ui(.keyCombo(key: .w, modifiers: [.command]), .shortcut, app: "Editor", target: nil),
       origin: .pushToTalk)
@@ -105,8 +105,8 @@ struct ConfirmationGateTests {
     for i: ConfirmInput in [.click(isSynthetic: true), .timeout, .escape] {
       #expect(resolve(p, i, reprompted: false) == .cancelled)
     }
-    #expect(resolve(u, .transcript("yes please"), reprompted: false) == .reprompt)
-    #expect(resolve(u, .transcript("yes please"), reprompted: true) == .cancelled)
+    #expect(resolve(u, .transcript("yes maybe"), reprompted: false) == .reprompt)
+    #expect(resolve(u, .transcript("yes maybe"), reprompted: true) == .cancelled)
   }
 }
 struct SafetyGateTests {
@@ -550,7 +550,7 @@ struct SafetyBaselineTests {
     for (state, event): (AudioState, AudioEvent) in [
       (.listening, .wakeMatched(remainder: nil)), (.listening, .pttDown),
       (.thinking(turn: 1), .replyReady), (.thinking(turn: 1), .actingStarted),
-      (.thinking(turn: 1), .pendingCreated(UUID())), (.followUp(deadline: .now + .seconds(9)), .vadStart),
+      (.thinking(turn: 1), .pendingCreated(UUID(), deadline: .now + .seconds(12))), (.followUp(deadline: .now + .seconds(9)), .vadStart),
     ] {
       let effects = reduce(state, event, now: .now, config: config).1
       #expect(effects.contains(.armEscape) && !effects.contains(.disarmEscape))

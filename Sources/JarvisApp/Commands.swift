@@ -238,7 +238,10 @@ extension Orchestrator {
           case .openThread(let ref): try await openThread(ref)
           case .read(let ref): try await command(.t3Read(ref))
           case .reply(let reply), .unavailable(let reply):
-            if about == .answer, case .reply = result { thoughtAnswered = true }
+            // "Which thread?" is not an answer, so the words stay.
+            if about == .answer, case .reply = result, !BrainRouter.asksWhichThread(reply) {
+              thoughtAnswered = true
+            }
             if ctx.placesHeldMessage, BrainRouter.asksWhichThread(reply) {
               thoughtAskedUntil = .now + .seconds(60)
             }

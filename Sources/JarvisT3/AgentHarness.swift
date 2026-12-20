@@ -32,7 +32,7 @@ struct DispatchGate {
     guard !strictLocalOnly, !kill.isEngaged, used[action.id] == nil,
       resolve(action, input, reprompted: true) == .confirmed
     else { throw ErrorCode.denied }
-    used[action.id] = action.createdAt.advanced(by: action.timeout)
+    used[action.id] = action.expiresAt
   }
 }
 

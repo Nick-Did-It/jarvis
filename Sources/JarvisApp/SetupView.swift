@@ -225,8 +225,8 @@ struct SetupView: View {
     }
     Section("How you approve things") {
       Text(m.config.voiceConfirmOnWake
-        ? "You let a spoken yes approve “Hey Jarvis” requests. A video or another person can say it too. You can turn that off in Settings → Speech. Payments always need a click."
-        : "After “Hey Jarvis”, approving anything takes a click, because a video or another person can say it too. After push-to-talk you can say “confirm”. Payments always need a click.")
+        ? "You let a spoken yes approve requests. A video or another person can say it too. You can turn that off in Settings → Speech. Payments and anything said on an open call always need the Confirm button."
+        : "After “Hey Jarvis”, approving anything takes the Confirm button, because a video or another person can say yes too. After push-to-talk you can say “yes”. To approve by voice every time, turn on spoken approval in Settings → Speech. Payments always need the button.")
         .fixedSize(horizontal: false, vertical: true)
     }
   }
@@ -330,7 +330,7 @@ struct SetupView: View {
         LabeledContent("Cloud Vision", value: m.config.useCloudVision ? "On" : "Off")
       }
       LabeledContent("Wake-word approvals",
-        value: m.config.voiceConfirmOnWake ? "Click or spoken yes" : "Click only")
+        value: m.config.voiceConfirmOnWake ? "Spoken yes or button" : "Button only")
     }
     Section("Try saying") {
       Text("“Hey Jarvis, what time is it?”")

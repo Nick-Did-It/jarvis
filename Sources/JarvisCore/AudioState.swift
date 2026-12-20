@@ -128,7 +128,8 @@ public enum AudioEvent: Equatable, Sendable {
   case studioChanged(StudioCause?)
   case studioManualToggled
   case tick(ContinuousClock.Instant)  // 4 Hz timer for deadlines
-  case pendingCreated(PendingAction.ID)
+  case pendingCreated(PendingAction.ID, deadline: ContinuousClock.Instant)
+  case questionEnded(deadline: ContinuousClock.Instant)  // the time to answer starts here
   case pendingResolved
   case actingStarted, actingEnded
   case error(ErrorCode)

@@ -27,6 +27,7 @@ import SwiftUI
   @Published var countdown = 0
   @Published var confirmingQuit = false
   @Published var pending: PendingAction?
+  @Published var approvalHint = ""
   @Published var loginItemState = LoginItemState.notFound
   @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
@@ -175,7 +176,7 @@ import SwiftUI
     case .thinking: return "Thinking"
     case .acting: return "Computer Use"
     case .speaking: return "Speaking"
-    case .confirming: return "Confirm · \(countdown)s"
+    case .confirming: return countdown > 0 ? "Confirm · \(countdown)s" : "Confirm"
     }
   }
 }
@@ -376,17 +377,18 @@ struct HUD: View {
         ViewThatFits(in: .vertical) {
           Text(pending.confirmationText).fixedSize(horizontal: false, vertical: true)
           ScrollView { Text(pending.confirmationText).fixedSize(horizontal: false, vertical: true) }
-        }.frame(maxHeight: 210)
-        HStack {
-          Button("Cancel") { m.confirm?(pending.id, .escape) }.keyboardShortcut(.defaultAction)
-          Button("Confirm") {
-            guard let event = NSApp.currentEvent, event.type == .leftMouseUp, let cg = event.cgEvent
-            else {
-              m.confirm?(pending.id, .escape)
-              return
-            }
-            m.confirm?(
-              pending.id, .click(isSynthetic: cg.getIntegerValueField(.eventSourceUserData) == jarvisTag))
+        }.frame(maxHeight: 420)
+        if pending.showsButtons(in: m.config.activeMode) {
+          HStack {
+            Button("Cancel") { m.confirm?(pending.id, .escape) }.keyboardShortcut(.defaultAction)
+            Button("Confirm") { m.confirm?(pending.id, ApprovalPress.input(NSApp.currentEvent)) }
+              // VoiceOver, Switch Control and Voice Control press through Accessibility, with no
+              // event to check. Computer Use is refused on Jarvis's own windows, so it cannot.
+              .accessibilityAction { m.confirm?(pending.id, .click(isSynthetic: false)) }
+          }
+          if !m.approvalHint.isEmpty {
+            Text(m.approvalHint).font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
       }
@@ -531,10 +533,11 @@ struct SettingsView: View {
         Toggle("Interrupt Jarvis by speaking", isOn: $m.config.bargeInEnabled)
         Toggle("Echo cancellation", isOn: $m.config.voiceProcessing)
         Toggle("Mute while another app uses the mic", isOn: $m.config.muteWhenOtherAppUsesMic)
-        Stepper("Confirmation timeout · \(m.config.timeout)s", value: $m.config.timeout, in: 8...20)
-        Toggle("Let a spoken yes approve wake-word requests", isOn: $m.config.voiceConfirmOnWake)
+        Stepper("Time to answer after the question · \(m.config.timeout)s", value: $m.config.timeout,
+          in: 8...PendingAction.longestTimeout)
+        Toggle("Let a spoken yes approve requests", isOn: $m.config.voiceConfirmOnWake)
         Text(
-          "Off is safer. Anyone in the room, or a video, can say the wake word, so those requests need a click. Push-to-talk accepts a spoken yes for short messages. Payments always need a click."
+          "Off is safer. Anyone in the room, or a video, can say the wake word and then yes. When this is on, “yes”, “yeah”, “go ahead” or “do it” approves wake-word requests and long messages, and Drive mode shows the question without buttons. When it is off, they need the Confirm button, and push-to-talk still accepts a spoken yes for short messages. Payments and anything said on an open call always need the button."
         )
         .font(.caption).fixedSize(horizontal: false, vertical: true)
         Picker("Push to talk", selection: $m.config.hotkeys[0]) {
@@ -562,7 +565,7 @@ struct SettingsView: View {
             Button("Finish setup…") { m.openSetup?() }
           }
           LabeledContent("Wake-word approvals",
-            value: m.config.voiceConfirmOnWake ? "Click or spoken yes" : "Click only")
+            value: m.config.voiceConfirmOnWake ? "Spoken yes or button" : "Button only")
           LabeledContent("Esc and takeover monitor",
             value: m.inputMonitorActive ? "Active" : "Not running")
           Toggle("Allow Drive to use the keyboard and mouse", isOn: $m.config.driveEnabled)
