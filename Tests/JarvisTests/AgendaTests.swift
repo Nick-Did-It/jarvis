@@ -55,7 +55,11 @@ struct AgendaParserTests {
   }
 
   @Test func unclearRequestsAskInsteadOfGuessing() {
-    for text in ["remind me at 5 to call Sam", "remind me to call Sam at 5",
+    for text in ["remind me to call Sam at 5:30", "remind me to call Sam at 5 o'clock",
+      "remind me to call Sam tomorrow at five", "remind me to call Sam Friday at 3",
+      "remind me to call Sam tomorrow 5:30", "remind me to call Sam at 5 about the invoice",
+      "add meeting to my calendar tomorrow from 2 to 3",
+      "remind me at 5 to call Sam", "remind me to call Sam at 5",
       "add lunch with Sam to my calendar"] {
       #expect(parse(text) == .unclear(.time), "\(text)")
     }
@@ -66,6 +70,21 @@ struct AgendaParserTests {
     if hour >= 2 {
       #expect(parse("remind me today at 12:01 am to call Sam") == .unclear(.past))
     }
+  }
+
+  @Test func clearTimesStillWork() {
+    for (text, expected): (String, AgendaRequest) in [
+      ("remind me to call Sam tomorrow morning at 9", reminder("call Sam", day(1, 9))),
+      ("remind me to call Sam tomorrow at 17:30", reminder("call Sam", day(1, 17, 30))),
+      ("remind me to meet Sam at 5 Main Street tomorrow",
+        reminder("meet Sam at 5 Main Street", day(1), allDay: true)),
+      ("remind me tomorrow at 3 pm call Sam", reminder("call Sam", day(1, 15))),
+      ("remind me to rest in a half hour", reminder("rest", now.addingTimeInterval(1800))),
+      ("Okay, remind me to call Sam tomorrow at 3 pm", reminder("call Sam", day(1, 15))),
+    ] { #expect(parse(text) == expected, "\(text)") }
+    #expect(parse("add a call to my calendar tomorrow from 12 to 1 pm")
+      == .add(.init(kind: .event, title: "a call", start: day(1, 12), minutes: 60)))
+    #expect(parse("Please, what's on my calendar?") == .events(.today))
   }
 
   @Test func eventsNeedTheCalendarOrAClearTime() {
@@ -83,7 +102,9 @@ struct AgendaParserTests {
       == event("Kite Day", day(1, 14)))
     #expect(parse("add Kite Day to my calendar tomorrow")
       == .add(.init(kind: .event, title: "Kite Day", start: day(1), allDay: true)))
-    for text in ["create a meeting agenda", "schedule a meeting with Sam", "add a calendar to my site",
+    for text in ["schedule a meeting bot task in demo tomorrow", "create a meeting agenda for tomorrow",
+      "create an event page tomorrow", "make an event listener in 5 minutes",
+      "create a meeting agenda", "schedule a meeting with Sam", "add a calendar to my site",
       "what is a calendar", "open Calendar", "start a task in demo to add an event page"] {
       #expect(parse(text) == nil, "\(text)")
     }
@@ -153,6 +174,7 @@ struct AgendaApprovalTests {
     #expect(day.hasPrefix("Add to your calendar, all day Tuesday, March 4"))
     #expect(text(.init(kind: .event, title: "lunch", start: start, minutes: 90))
       .contains("for 90 minutes"))
+    #expect(text(.init(kind: .event, title: "bell", start: start, minutes: 1)).contains("for 1 minute:"))
   }
 }
 
