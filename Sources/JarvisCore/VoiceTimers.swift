@@ -10,11 +10,12 @@ public enum TimerRequest: Equatable, Sendable {
     default: break
     }
     guard s.contains("timer") else { return nil }
-    let words = s.split(separator: " ")
+    var words = s.split(separator: " ")
+    if words.last == "please" { words.removeLast() }
     guard let index = words.firstIndex(of: "timer") else { return nil }
     var before = words[..<index], after = words[(index + 1)...]
     func label(_ words: ArraySlice<Substring>) -> String {
-      words.drop { ["the", "my", "a", "an"].contains($0) }.joined(separator: " ")
+      words.drop { ["the", "my", "a", "an", "another", "new"].contains($0) }.joined(separator: " ")
     }
 
     // "Stop working on the timer" and "start an agent to fix the timer" are for an agent.
@@ -47,25 +48,37 @@ public enum TimerRequest: Equatable, Sendable {
     guard !before.contains("thread"), !before.contains("session"), !before.contains("task") else { return nil }
 
     var name = "", length = before
-    if after.first == "for" {
+    if after.first == "for", direct, seconds(before) != nil {
+      name = label(after.dropFirst())  // "a 10 minute timer for the pasta"
+    } else if after.first == "for" {
       name = label(before)
       after = after.dropFirst()
-      let split = after.firstIndex { $0 == "for" || $0 == "called" } ?? after.endIndex
+      // "10 minutes to check the oven" has a purpose. "10 minutes to 5" is a clock time.
+      let split = after.indices.first { index in
+        after[index] == "for" || after[index] == "called"
+          || (after[index] == "to" && index + 1 < after.endIndex
+            && SpokenDuration.seconds("\(after[index + 1]) minutes") == nil)
+      } ?? after.endIndex
       length = after[..<split]
-      if split < after.endIndex { name = label(after[(split + 1)...]) }
+      if split < after.endIndex, after[split] != "to" { name = label(after[(split + 1)...]) }
     } else if after.first == "called" {
       name = label(after.dropFirst())
     } else if !after.isEmpty { return nil }
 
-    if length.first == "a" || length.first == "an", length.count > 1,
-      !units.contains(length.dropFirst().first ?? "") {
-      length = length.dropFirst()
-    }
-    if let unit = length.last, units.contains(unit) || unit == "half" {
-      if let seconds = SpokenDuration.seconds(length.joined(separator: " ")) { return .start(name, seconds) }
-      if length.count == 2, length.first == "0" || length.first == "zero" { return .start(name, 0) }
-    }
+    if let seconds = seconds(length) { return .start(name, seconds) }
     return direct && isName(before) ? .missingDuration : nil
+  }
+
+  /// "10 minutes", "a 10 minute" or "an hour". Nil unless it ends in a unit.
+  private static func seconds(_ words: ArraySlice<Substring>) -> Double? {
+    var words = words
+    if words.first == "a" || words.first == "an", words.count > 1,
+      !units.contains(words.dropFirst().first ?? "") {
+      words = words.dropFirst()
+    }
+    guard let unit = words.last, units.contains(unit) || unit == "half" else { return nil }
+    if words.count == 2, words.first == "0" || words.first == "zero" { return 0 }
+    return SpokenDuration.seconds(words.joined(separator: " "))
   }
 
   private static let units: Set<Substring> = [

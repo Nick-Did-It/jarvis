@@ -159,9 +159,17 @@ extension LocalCommandTests {
     }
     #expect(parseTier0("set an egg timer for 5 minutes") == .command(.timer(.start("egg", 300))))
     #expect(parseTier0("set an hour timer") == .command(.timer(.start("", 3600))))
-    for text in ["set a timer for 10 minutes for the pasta", "set a 10 minute timer called pasta"] {
+    for text in ["set a timer for 10 minutes for the pasta", "set a 10 minute timer called pasta",
+      "set a 10 minute timer for the pasta", "set a 10-minute timer for pasta please"] {
       #expect(parseTier0(text) == .command(.timer(.start("pasta", 600))))
     }
+    for text in ["set a timer for 10 minutes please", "set another timer for 10 minutes",
+      "set a timer for 10 minutes to check the oven"] {
+      #expect(parseTier0(text) == .command(.timer(.start("", 600))))
+    }
+    // A clock time is not a ten minute timer.
+    #expect(parseTier0("set a timer for 10 minutes to 5") == .command(.timer(.missingDuration)))
+    #expect(parseTier0("set a timer for ten minutes to five") == .command(.timer(.missingDuration)))
     for text in ["cancel timer", "cancel my timer", "stop the timer"] {
       #expect(parseTier0(text) == .command(.timer(.cancel(""))))
     }
@@ -176,7 +184,7 @@ extension LocalCommandTests {
       "tell it to set a timer for ten minutes", "start a thread about a timer",
       "start an agent to fix the timer", "start codex to build a timer", "start fixing the timer",
       "stop working on the timer", "start a build with a timer",
-      "make a timer for the website", "give me a timer design", "create a timer for five ministries"] {
+      "make a timer for the website", "create a 5 minute timer for the landing page", "give me a timer design", "create a timer for five ministries"] {
       #expect(parseTier0(text) == .passThrough(text))
     }
   }
