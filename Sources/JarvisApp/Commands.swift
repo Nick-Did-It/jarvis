@@ -242,8 +242,10 @@ extension Orchestrator {
         case ErrorCode.timeout: explanation = "That took too long. Try again in a few seconds."
         case ErrorCode.appNotFound:
           explanation = "I couldn't find that app in Applications."
+        case ErrorCode.missingThreadRef:
+          explanation = "Which thread?"
         case ErrorCode.invalid, ErrorCode.emptyReply, ErrorCode.unknownKind,
-          ErrorCode.unknownTool, ErrorCode.missingThreadRef, ErrorCode.dictationMismatch:
+          ErrorCode.unknownTool, ErrorCode.dictationMismatch:
           if attemptedAppLaunch {
             explanation = "I couldn't find that app in Applications."
           } else {

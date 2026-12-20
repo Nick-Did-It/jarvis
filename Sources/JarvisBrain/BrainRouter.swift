@@ -330,10 +330,26 @@ public actor BrainRouter {
     return matched * 5 >= words.count * 3
   }
 
+  private static func canonicalKind(_ raw: String?) -> String {
+    let compact = (raw ?? "").lowercased().filter { $0.isLetter || $0.isNumber }
+    switch compact {
+    case "reply": return "reply"
+    case "runtool": return "runTool"
+    case "t3read": return "t3Read"
+    case "t3open": return "t3Open"
+    case "t3status": return "t3Status"
+    case "t3start": return "t3Start"
+    case "t3reply": return "t3Reply"
+    case "openapp": return "openApp"
+    case "computertask", "needsvision": return "computerTask"
+    default: return (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+  }
+
   private func validate(_ d: RouterDecisionSnapshot, _ text: String, _ context: BrainContext) throws
     -> Route
   {
-    let kind = (d.kind ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let kind = Self.canonicalKind(d.kind)
     switch kind {
     case "reply":
       guard let reply = d.spokenReply, !TextCleaner.clean(reply).isEmpty else {
@@ -341,20 +357,26 @@ public actor BrainRouter {
       }
       return .reply(reply)
     case "runTool":
-      guard let name = d.tool, context.tools.contains(where: { $0.name == name }) else {
+      let rawTool = (d.tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let candidate = rawTool.isEmpty
+        ? (d.target ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        : rawTool
+      guard let tool = context.tools.first(where: { $0.name == candidate }) else {
         throw ErrorCode.unknownTool
       }
-      return .tool(name: name, query: d.message ?? "")
+      return .tool(name: tool.name, query: d.message ?? "")
     case "t3Read", "t3Open":
-      guard let ref = d.threadRef, !TextCleaner.normalize(ref).isEmpty else {
-        throw ErrorCode.missingThreadRef
-      }
+      let ref = [d.threadRef, d.project, d.target]
+        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .first { !TextCleaner.normalize($0).isEmpty }
+      guard let ref else { throw ErrorCode.missingThreadRef }
       return kind == "t3Open" ? .openThread(ref) : .read(ref)
     case "t3Status": return .status
     case "t3Start", "t3Reply":
-      guard let msg = d.message, !msg.isEmpty, msg.count <= 2000,
-        Self.matchesDictation(msg, text), !matches(text, ["api reviews"]),
-        !matches(msg, ["api reviews"])
+      guard !matches(text, ["api reviews"]) else { throw ErrorCode.dictationMismatch }
+      let msg = (d.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if msg.isEmpty { return .reply("What should I send?") }
+      guard msg.count <= 2000, Self.matchesDictation(msg, text), !matches(msg, ["api reviews"])
       else { throw ErrorCode.dictationMismatch }
       if kind == "t3Start" {
         let name = (d.preset ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -409,9 +431,10 @@ public actor BrainRouter {
       }
       return .pending(.t3Send(.init(t, msg)))
     case "openApp":
-      guard let app = d.target, !app.isEmpty else { throw ErrorCode.invalid }
+      let app = (d.target ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !app.isEmpty else { return .reply("Which app?") }
       return .open(app)
-    case "computerTask", "needsVision": return .computer(text)
+    case "computerTask": return .computer(text)
     default:
       if let spoken = d.spokenReply?.trimmingCharacters(in: .whitespacesAndNewlines),
         !TextCleaner.clean(spoken).isEmpty

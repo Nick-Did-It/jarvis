@@ -1257,4 +1257,57 @@ extension ProjectClarificationTests {
         == .reply("Because the render is running."))
     #expect(CloudStub.requests.withLock { $0[key]?.count } == 1)
   }
+
+  @Test func avoidableValidateRejectionsRecoverWithoutWeakeningGuards() async throws {
+    let list = try threads()
+    let apple = FakeBrain()
+    let router = BrainRouter(apple, FakeServer())
+    var ctx = BrainContext([demo], list)
+    ctx.tools = [try LocalTool(name: "notes", description: "Read notes", executable: "/bin/cat")]
+
+    // Empty openApp target asks a short local question and never trusts a model's spokenReply claim.
+    apple.snapshot = .init("openApp", "Opening Chrome.", nil, nil, nil, nil, "   ")
+    #expect(try await router.route("open it", context: ctx) == .reply("Which app?"))
+
+    // Trimmed non-empty target still routes to .open so allowsModelLaunch runs.
+    apple.snapshot = .init("open_app", nil, nil, nil, nil, nil, "  Chrome  ")
+    #expect(try await router.route("open Chrome", context: ctx) == .open("Chrome"))
+
+    // Normalized kind variants still validate and route.
+    apple.snapshot = .init("Reply", "All set.")
+    #expect(try await router.route("status", context: ctx) == .reply("All set."))
+    apple.snapshot = .init("t3_status")
+    #expect(try await router.route("status", context: ctx) == .status)
+
+    // Tool name normalization (case/whitespace) and target fallback when tool is blank.
+    apple.snapshot = .init("run_tool", nil, nil, nil, nil, "latest", nil, " Notes ")
+    #expect(try await router.route("check notes", context: ctx) == .tool(name: "notes", query: "latest"))
+    apple.snapshot = .init("runTool", nil, nil, nil, nil, "latest", "NOTES", "")
+    #expect(try await router.route("check notes", context: ctx) == .tool(name: "notes", query: "latest"))
+    apple.snapshot = .init("runTool", "Invented output.", nil, nil, nil, nil, "calendar", "calendar")
+    await #expect(throws: ErrorCode.unknownTool) {
+      try await router.route("check calendar", context: ctx)
+    }
+
+    // Read-only t3Read/t3Open recover a reference placed in project or target; never for writes.
+    apple.snapshot = .init("t3Read", nil, "demo", nil, "")
+    #expect(try await router.route("read demo", context: ctx) == .read("demo"))
+    apple.snapshot = .init("t3Open", nil, nil, nil, " ... ", nil, "Paper Kites 0")
+    #expect(try await router.route("open paper kites", context: ctx) == .openThread("Paper Kites 0"))
+
+    // Empty dictation on t3Start/t3Reply asks locally without inventing a message;
+    // non-empty mismatches, unknown projects, and api-reviews guards still reject.
+    apple.snapshot = .init("t3Start", nil, "demo", "neon", nil, "   ")
+    #expect(try await router.route("start a new thread in demo", context: ctx) == .reply("What should I send?"))
+    apple.snapshot = .init("t3Reply", nil, nil, nil, list[0].title, "")
+    #expect(try await router.route("reply to that thread", context: ctx) == .reply("What should I send?"))
+    apple.snapshot = .init("t3Start", nil, "demo", "neon", nil, "")
+    await #expect(throws: ErrorCode.dictationMismatch) {
+      try await router.route("start a thread via API reviews", context: ctx)
+    }
+    apple.snapshot = .init("t3Reply", nil, nil, nil, list[0].title, "invented text")
+    await #expect(throws: ErrorCode.dictationMismatch) {
+      try await router.route("tell them go ahead", context: ctx)
+    }
+  }
 }
