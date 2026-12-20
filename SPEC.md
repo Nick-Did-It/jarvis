@@ -131,8 +131,9 @@ Pipeline:
 3. `EnergyVAD`: 20 ms frames, adaptive noise floor (EMA, α 0.05 on non-speech frames), start when RMS > floor × 3.2 for 3 consecutive frames, end after 1000 ms (follow-up, PTT tap) or 600 ms (wake spotting) below floor × 2.0.
 4. On `vadStart` in `.listening`: `SpeechRecognizerLoop.begin(preRoll: last 400 ms)` with `contextualStrings: ["Jarvis", "Hey Jarvis"]`.
 5. `WakeMatcher` checks each partial. Match if the normalized first one or two tokens are in `{jarvis, jervis, jarvus, hey jarvis, hi jarvis, ok jarvis}`. Words after the wake word in the same utterance become the command (`"Jarvis, open Blender"` is one turn).
-6. No match within 1.5 s of segment start, or by `vadEnd` → `cancel()`. A segment is capped at 10 s.
+6. `WakeBudget.window` rolls a segment that has no match, keeping 400 to 900 ms of pre-roll so a wake word across the seam is not lost: after 2 to 3.5 s when it heard other words, after 8 s when it heard nothing, and later (10 s at most) after a lone "hey" or "okay". No sound → `cancel()`. A final transcript that lost the wake word uses the partial that had it. A final with no wake word in either is dropped.
 7. Duty-cycle cap for music or room noise: after a 4 s segment with no wake match, require 1 s of non-speech before the next `begin`, and allow at most 12 `begin` calls per minute while `.listening`. Over the cap, recognition pauses 30 s (VAD keeps running).
+8. `EngineRecovery` restarts the engine one second after wake from sleep, or when it stops or sends no frames for 3 s, waiting 1 to 30 s between tries until frames arrive. Never while muted, in Studio mode, `.thinking`, `.acting` or `.confirming`.
 
 `SpeechRecognizerLoop` (SFSpeechRecognizer, `en-US`):
 - `request.requiresOnDeviceRecognition = true` always. If `recognizer.supportsOnDeviceRecognition == false`, wake and voice input are disabled (`ErrorCode.asrOnDeviceUnavailable`), PTT shows "on-device speech unavailable". Never fall back to server recognition.
@@ -238,6 +239,7 @@ The on-device router in `JarvisBrain/FoundationModelBrain.swift` uses `DynamicGe
 
 - Jarvis supplies fresh context on every turn and retries once without history on overflow. It keeps ten exchanges in RAM for up to five idle minutes.
 - Local instructions include capped app names, project aliases and current T3 title summaries.
+- A simple request with no dialogue history first gets a short fixed prompt (`quickDecision`) that may only reply, open an app or say it is unsure. Requests with numbers, dates or arithmetic skip it. An unsure or failed answer is discarded unheard and the request takes the full route.
 - Streaming: `session.streamResponse(to:schema:)`. When `kind == "reply"`, feed `spokenReply` snapshots to `SentenceChunker`.
 - Validation is code, not the model: `project` must resolve in `ProjectRegistry`, `preset` must be in `Preset.allCases`, `threadRef` must resolve in `ThreadMatcher`. Any failure → spoken "I couldn't match that project/thread" and no action.
 - Errors: `exceededContextWindowSize` → reset session, retry once. `guardrailViolation` → "I can't do that one locally", no Tier 2 escalation. Model unavailable (`availability != .available`, checked per request) → spoken notice with an explicit Qwen option.
@@ -339,7 +341,7 @@ Refresh policy (`T3StatusCache` actor):
 - Background refresh every 60 s across registered projects, up to four CLI processes at a time. Single-flight: a refresh in progress is joined, never doubled.
 - Prefetch on `wakeMatched` and `pttDown`, so the data is fresh by the time the sentence ends.
 - Pause background refresh in Studio mode, while muted, and while `heavyLockHeld`.
-- Answer from cache at once (target ≤ 30 ms to text). Age > 30 s → say "as of a minute ago". Age > 180 s or empty → wait for the in-flight refresh up to 5 s.
+- Spoken status answers from lists up to 5 minutes old while a refresh runs. Over 30 s old → "Last known status." A missing project → "Some projects haven't reported." An empty cache waits 2 s for a partial list and 5 s for the first one. Reading, replying and starting wait up to 5 s for a full list when the oldest is over 3 minutes old.
 - "Read the question": `thread show --messages 1 --json <id>`, take the last `role == "assistant"` text, run `TextCleaner`, speak the first 2 sentences and offer "want the rest?".
 - Spoken summary: "2 working, 1 waiting on you: Demo Setup. 3 finished in the last hours." Titles only, never message bodies, unless asked.
 
