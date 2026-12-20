@@ -181,13 +181,13 @@ public final class AudioPipeline: AudioInput {
     engine.connect(tones, to: engine.mainMixerNode, format: playback)
   }
   public func start() throws {
-    selectedMicMissing = false
-    lastFrameAt = nil
-    startedAt = nil
     if fifo != nil {
       if engine.isRunning { return }
       stop()
     }
+    selectedMicMissing = false
+    lastFrameAt = nil
+    startedAt = nil
     var selectedName: String?
     let node = engine.inputNode
     if node.isVoiceProcessingEnabled { try node.setVoiceProcessingEnabled(false) }

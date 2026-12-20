@@ -295,6 +295,10 @@ public struct EngineRecovery: Sendable {
       wokeAt = nil
       return false
     }
+    switch state {
+    case .confirming, .thinking, .acting: return false
+    default: break
+    }
     let waitSeconds = attempts == 0 ? 0 : min(30, 1 << min(attempts - 1, 5))
     if let lastRestartAt, lastRestartAt.duration(to: now) < .seconds(waitSeconds) { return false }
     if let wokeAt {

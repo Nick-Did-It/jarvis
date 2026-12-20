@@ -915,5 +915,23 @@ struct EngineRecoveryTests {
     }
     recovery.noteDidWake(at: at(8000))
     #expect(!check(.listening, running: false, studio: true, ms: 10_000))
+
+    // Never restart during confirming, thinking, or acting; restart once back in listening.
+    for busy: AudioState in [.confirming(UUID(), deadline: at(20_000)), .thinking(turn: 1), .acting(turn: 1)] {
+      var pending = EngineRecovery()
+      pending.noteDidWake(at: at(10_000))
+      let busyWake = pending.shouldRestart(
+        state: busy, engineRunning: false, studioBlocked: false,
+        lastFrame: nil, startedAt: t0, now: at(12_000))
+      #expect(!busyWake)
+      let busyStall = pending.shouldRestart(
+        state: busy, engineRunning: true, studioBlocked: false,
+        lastFrame: at(1000), startedAt: t0, now: at(15_000))
+      #expect(!busyStall)
+      let resumed = pending.shouldRestart(
+        state: .listening, engineRunning: true, studioBlocked: false,
+        lastFrame: at(1000), startedAt: t0, now: at(15_100))
+      #expect(resumed)
+    }
   }
 }
