@@ -428,7 +428,9 @@ extension Orchestrator {
     case .readWaitingQuestion(let index):
       let (ctx, _) = try await cache.read(m.config.projects)
       try Task.checkCancellation()
-      guard let t = conversation.listed(index ?? 0, fallback: ctx.threads) else {
+      let question = index.map { conversation.listed($0, fallback: ctx.threads) }
+        ?? conversation.waitingQuestion(in: ctx.threads)
+      guard let t = question else {
         say("No matching question in the projects I could read.")
         return
       }

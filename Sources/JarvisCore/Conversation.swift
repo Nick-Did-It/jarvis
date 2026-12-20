@@ -56,6 +56,16 @@ public struct Conversation: Sendable {
     return scope.dropFirst(index).first
   }
 
+  /// "Read the question" without a number means a thread that is waiting, heard most recently if possible.
+  public func waitingQuestion(in threads: [ThreadSummary]) -> ThreadSummary? {
+    let waiting = threads.filter { $0.waitingForInput }
+    return waiting.first { thread in
+      lastThreads.contains {
+        $0.threadId == thread.threadId && $0.projectId == thread.projectId
+      }
+    } ?? waiting.first
+  }
+
   static let recentReferences: Set<String> = [
     "latest reply", "latest", "latest thread", "the latest thread", "latest session",
     "the latest session", "most recent", "most recent thread", "the most recent thread",

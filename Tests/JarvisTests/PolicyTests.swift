@@ -599,3 +599,17 @@ struct LocalOnlySettingTests {
     #expect(try decode(#"{"strictLocalOnly":true}"#).strictLocalOnly)
   }
 }
+
+struct WaitingQuestionTests {
+  @Test func readTheQuestionPicksAWaitingThread() throws {
+    let list = try threads()
+    var chat = Conversation()
+    #expect(chat.waitingQuestion(in: list) == list[2])
+    // A full status report lists working threads first.
+    chat.lastThreads = [list[0], list[1], list[2]]
+    #expect(chat.waitingQuestion(in: list) == list[2])
+    chat.lastThreads = [list[0]]
+    #expect(chat.waitingQuestion(in: list) == list[2])
+    #expect(chat.waitingQuestion(in: [list[0], list[1]]) == nil)
+  }
+}

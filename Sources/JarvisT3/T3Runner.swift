@@ -155,7 +155,8 @@ public actor T3Runner: AgentHarness {
   public func question(_ thread: ThreadSummary) async throws -> [String] {
     guard !thread.threadId.hasPrefix("-"), !thread.threadId.utf8.contains(0) else { throw ErrorCode.invalid }
     return try Status.question(
-      await run(["thread", "show", "--messages", "1", "--json", thread.threadId], seconds: 5))
+      // The newest message can be the user's own, so look back for the agent's reply.
+      await run(["thread", "show", "--messages", "10", "--json", thread.threadId], seconds: 5))
   }
   private var gate = DispatchGate()
   @discardableResult public func dispatch(
