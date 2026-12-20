@@ -287,7 +287,7 @@ struct SetupView: View {
       }
     }
     Section {
-      caption("Not ready for Drive? Jarvis can show you what it would do without clicking or typing. You can turn Drive on later.")
+      caption("Not ready for \(m.config.mode?.label ?? "Drive")? Jarvis can show you what it would do without clicking or typing. You can turn it on later.")
       Button("Skip this and use Dry-run") {
         var config = m.config
         config.mode = .dryRun
