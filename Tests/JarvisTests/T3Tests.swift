@@ -33,6 +33,10 @@ struct T3CommandBuilderTests {
       (.astra, "codex", "gpt-6.3-astra", "reasoningEffort=high"),
       (.neon, "antigravity", "gemini-4-neon", "thought_level=high"),
       (.hydrogen, "antigravity", "gemini-4-hydrogen", "thought_level=medium"),
+      (.fable, "claudeAgent", "claude-fable-5-2", "effort=high"),
+      (.haiku, "claudeAgent", "claude-haiku-5-5", "effort=medium"),
+      (.helium, "antigravity", "gemini-helium", "thought_level=medium"),
+      (.carbon, "antigravity", "gemini-4-carbon", "thought_level=high"),
     ] {
       let (args, data) = try T3CommandBuilder.build(
         .t3Start(.init(demo, m, "  body  ")), context: ctx)

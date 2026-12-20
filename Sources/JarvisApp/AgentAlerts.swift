@@ -39,8 +39,9 @@ extension Orchestrator {
       let working = context.threads.filter(AgentWatch.isWorking)
       guard let ref else { return (working, working) }
       // "It" means the thread in use, never the one an alert just called finished.
-      let pronoun = ["it", "that", "that thread", "this thread", "that session", "this session"]
-        .contains(ref)
+      let pronoun = [
+        "it", "that", "that one", "this one", "that thread", "this thread", "that session", "this session",
+      ].contains(ref)
       let named = conversation.resolve(
         ref, in: context.threads, read: !pronoun, projects: context.projects,
         threadProjects: context.threadProjects)

@@ -123,12 +123,12 @@ public struct ThreadSummary: Decodable, Equatable, Sendable {
 }
 
 public enum Preset: String, CaseIterable, Sendable {
-  case opus, sonnet, astra, neon, hydrogen
+  case opus, sonnet, fable, haiku, astra, neon, hydrogen, helium, carbon
   public var provider: String {
     switch self {
-    case .opus, .sonnet: "claudeAgent"
+    case .opus, .sonnet, .fable, .haiku: "claudeAgent"
     case .astra: "codex"
-    case .neon, .hydrogen: "antigravity"
+    case .neon, .hydrogen, .helium, .carbon: "antigravity"
     }
   }
   public var model: String {
@@ -138,15 +138,19 @@ public enum Preset: String, CaseIterable, Sendable {
     case .astra: "gpt-6.3-astra"
     case .neon: "gemini-4-neon"
     case .hydrogen: "gemini-4-hydrogen"
+    case .helium: "gemini-helium"
+    case .carbon: "gemini-4-carbon"
+    case .fable: "claude-fable-5-2"
+    case .haiku: "claude-haiku-5-5"
     }
   }
   public var option: String {
     switch self {
-    case .opus: "effort=high"
-    case .sonnet: "effort=medium"
+    case .opus, .fable: "effort=high"
+    case .sonnet, .haiku: "effort=medium"
     case .astra: "reasoningEffort=high"
-    case .neon: "thought_level=high"
-    case .hydrogen: "thought_level=medium"
+    case .neon, .carbon: "thought_level=high"
+    case .hydrogen, .helium: "thought_level=medium"
     }
   }
   public var spokenAliases: [String] {

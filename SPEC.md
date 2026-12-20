@@ -361,6 +361,7 @@ public enum Preset: String, CaseIterable, Sendable {
   public var option: String { switch self {
     case .opus: "effort=high"; case .sonnet: "effort=medium"; case .astra: "reasoningEffort=high"
     case .neon: "thought_level=high"; case .hydrogen: "thought_level=medium" } }
+  // v0.2.8 adds fable, haiku, helium and carbon. Models.swift has the current list.
   public var spokenAliases: [String] { … }        // "opus", "sonnet", "astra"/"codex", "neon"/"gemini", "hydrogen"
 }
 public let allowedProviders: Set<String> = ["claudeAgent", "codex", "antigravity"]
