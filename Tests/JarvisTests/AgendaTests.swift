@@ -100,6 +100,35 @@ struct AgendaParserTests {
     }
   }
 
+  // Every hour in every wording gives the hour someone meant, or a question.
+  @Test func everyHourFitsItsPartOfTheDay() {
+    let parts: [(String, String, (Int) -> Int?)] = [
+      ("morning", "in the morning", { $0 == 12 ? nil : $0 }),
+      ("afternoon", "in the afternoon", { $0 == 12 ? 12 : $0 <= 6 ? $0 + 12 : nil }),
+      ("evening", "in the evening", { (5...11).contains($0) ? $0 + 12 : nil }),
+      ("night", "at night", { (6...11).contains($0) ? $0 + 12 : nil }),
+    ]
+    for (part, after, meant) in parts {
+      for hour in 1...12 {
+        for minute in [0, 30] {
+          let time = "\(hour)" + (minute == 0 ? "" : ":30")
+          let expected = meant(hour).map { reminder("call Sam", day(1, $0, minute)) } ?? .unclear(.time)
+          for when in ["tomorrow \(part) at \(time)", "at \(time) tomorrow \(part)", "tomorrow at \(time) \(after)"] {
+            for text in ["remind me to call Sam " + when, "remind me " + when + " to call Sam"] {
+              #expect(parse(text) == expected, "\(text)")
+            }
+          }
+        }
+      }
+    }
+    for text in ["remind me to call Sam Friday night at 5:30",
+      "add lunch to my calendar tomorrow from 5 to 6 in the evening",
+      "remind me to call Sam at fifteen past four", "remind me to call Sam at half past noon"] {
+      #expect(parse(text) == .unclear(.time), "\(text)")
+    }
+    #expect(parse("do I have, anything today") == .events(.today))
+  }
+
   @Test func clearTimesStillWork() {
     for (text, expected): (String, AgendaRequest) in [
       ("remind me to call Sam tomorrow morning at 9", reminder("call Sam", day(1, 9))),

@@ -35,7 +35,7 @@ public enum Agenda {
   public static func parse(_ text: String, now: Date = Date()) -> AgendaRequest? {
     // Every request passes through here, so leave before the slower matching when none can fit.
     let lower = text.lowercased()
-    guard ["remind", "calendar", "schedule", "meeting", "event", "appointment", "have anything"]
+    guard ["remind", "calendar", "schedule", "meeting", "event", "appointment", "anything"]
       .contains(where: lower.contains) else { return nil }
     let raw = TextCleaner.withoutCourtesy(TextCleaner.oneLine(WakeMatcher.stripPrefix(text)))
       .trimmingCharacters(in: CharacterSet(charactersIn: " .,!?"))
@@ -150,19 +150,25 @@ public enum Agenda {
     func number(_ word: String) -> Int {
       Int(word) ?? (hourNames.firstIndex(of: word.lowercased()) ?? 0) + 1
     }
-    if let found = groups(#"\b(?:tonight|night) (?:at|by|around) ("# + halfDayHour
-      + #")\b(?::\d\d)?+"# + noMeridiem, text), !(5...11).contains(number(found[0])) { return false }
-    let spoken = #"(?:(?<=\bat )|(?<=\bby )|(?<=\baround )|\b(?=\w+(?::\d\d|\s*o'?clock)))("# + halfDayHour
-      + #")(:\d\d)?(?:\s*o'?clock)?\s+(in the morning|in the afternoon|in the evening|at night|tonight|tomorrow night)\b"#
-    guard let range = find(spoken, text), let found = groups(spoken, text) else { return true }
-    let hour = number(found[0]), words = found[2].lowercased()
-    if words == "in the afternoon" {
-      guard hour == 12 || hour <= 6 else { return false }
-    } else if words != "in the morning" {
-      guard (5...11).contains(hour) else { return false }
+    func fits(_ word: String, _ part: String) -> Bool {
+      let hour = number(word)
+      return switch part.lowercased() {
+      case "morning": hour < 12
+      case "afternoon": hour == 12 || hour <= 6
+      case "evening": (5...11).contains(hour)
+      default: (6...11).contains(hour)
+      }
     }
-    if words.hasPrefix("in ") || words == "at night" {
-      text.replaceSubrange(range, with: "\(hour)\(found[1]) " + (words == "in the morning" ? "am" : "pm"))
+    let part = "(morning|afternoon|evening|tonight|night)"
+    if let found = groups(#"\b"# + part + #" (?:at|by|around) ("# + halfDayHour + #")\b(?::\d\d)?+"#
+      + noMeridiem, text), !fits(found[1], found[0]) { return false }
+    let spoken = #"(?:(?<=\bat )|(?<=\bby )|(?<=\baround )|\b(?=\w+(?::\d\d|\s*o'?clock)))("# + halfDayHour
+      + #")(:\d\d)?(?:\s*o'?clock)?\s+(in the |at )?(?:(?:this|tomorrow|(?:on )?\w+day) )?"# + part + #"\b"#
+    guard let range = find(spoken, text), let found = groups(spoken, text) else { return true }
+    guard fits(found[0], found[3]) else { return false }
+    if !found[2].isEmpty {
+      text.replaceSubrange(
+        range, with: "\(number(found[0]))\(found[1]) " + (found[3].lowercased() == "morning" ? "am" : "pm"))
     }
     return true
   }
@@ -171,8 +177,11 @@ public enum Agenda {
   private static func isUnclearTime(_ text: String) -> Bool {
     // The detector misses these or reads only the last number. "Half five" also varies by country.
     if [
-      #"\b(?:half|quarter) (?:past|after|to|till|before) "# + halfDayHour + #"\b"#,
-      #"\b(?:at|by|around) (?:half|(?:five|ten|twenty(?:[ -]five)?|\d{1,2})(?: minutes?)? (?:past|after|to|till|before)) "#
+      #"\b(?:half|quarter) (?:past|after|to|till|before) (?:noon|midnight|"# + halfDayHour + #")\b"#,
+      // Only the second hour would get the words that follow.
+      #"\bfrom "# + halfDayHour + #"(?::\d\d)?\s*(?:to|until|till|-)\s*"# + halfDayHour
+        + #"(?::\d\d)? (?:in the|at) (?:morning|afternoon|evening|night)\b"#,
+      #"\b(?:at|by|around) (?:half|(?:five|ten|fifteen|twenty(?:[ -]five)?|\d{1,2})(?: minutes?)? (?:past|after|to|till|before)) "#
         + halfDayHour + #"\b"#,
       #"\bin (?:an? |three )?quarters? of an hour\b"#,
     ].contains(where: { find($0, text) != nil }) { return true }
