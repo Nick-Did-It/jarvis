@@ -124,6 +124,33 @@ public enum MouseButton: String, Codable, CaseIterable, Sendable { case left, ri
 public enum KeyName: String, Codable, CaseIterable, Sendable {
   case a, c, f, l, n, q, r, t, v, w, z, delete, escape, `return`, tab, plus, minus, left, right,
     up, down, space
+  /// The virtual key code, the same for posted keys and registered shortcuts.
+  public var code: UInt16 {
+    switch self {
+    case .a: 0
+    case .c: 8
+    case .f: 3
+    case .l: 37
+    case .n: 45
+    case .q: 12
+    case .r: 15
+    case .t: 17
+    case .v: 9
+    case .w: 13
+    case .z: 6
+    case .delete: 51
+    case .escape: 53
+    case .return: 36
+    case .tab: 48
+    case .plus: 24
+    case .minus: 27
+    case .left: 123
+    case .right: 124
+    case .up: 126
+    case .down: 125
+    case .space: 49
+    }
+  }
 }
 public enum Modifier: String, Codable, CaseIterable, Sendable { case command, shift, option, control }
 public enum HeldInput: Hashable, Sendable {

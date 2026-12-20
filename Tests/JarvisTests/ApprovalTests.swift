@@ -281,7 +281,7 @@ struct ApprovalPressTests {
   private func press(_ make: () -> CGEvent?, tagged: Bool) throws -> ConfirmOutcome {
     let event = try #require(make())
     if tagged { event.setIntegerValueField(.eventSourceUserData, value: jarvisTag) }
-    return confirmation(ApprovalPress.input(NSEvent(cgEvent: event)), reprompted: false)
+    return confirmation(try #require(ApprovalPress.input(NSEvent(cgEvent: event), keys: true)), reprompted: false)
   }
   private func key(_ code: CGKeyCode, down: Bool = true) -> CGEvent? {
     CGEvent(keyboardEventSource: nil, virtualKey: code, keyDown: down)
@@ -309,7 +309,20 @@ struct ApprovalPressTests {
     for make in [{ key(36) }, { key(76) }, { key(53) }, { key(0) }, { mouse(.mouseMoved) }, { mouse(.leftMouseDown) }] {
       #expect(try press(make, tagged: false) == .cancelled)
     }
-    #expect(confirmation(ApprovalPress.input(nil), reprompted: false) == .cancelled)
+    #expect(confirmation(try #require(ApprovalPress.input(nil, keys: true)), reprompted: false) == .cancelled)
+  }
+
+  @Test func keysMeantForSomethingElseDoNothing() throws {
+    let chord = try #require(key(36))
+    chord.flags = .maskCommand
+    for event in [chord, try #require(key(49)), try #require(key(49, down: false))] {
+      #expect(ApprovalPress.input(NSEvent(cgEvent: event), keys: false) == nil)
+    }
+    let click = try #require(mouse(.leftMouseUp))
+    #expect(confirmation(try #require(ApprovalPress.input(NSEvent(cgEvent: click), keys: false)), reprompted: false) == .confirmed)
+    // Return is still Cancel.
+    let cancel = try #require(key(36))
+    #expect(confirmation(try #require(ApprovalPress.input(NSEvent(cgEvent: cancel), keys: false)), reprompted: false) == .cancelled)
   }
 
   @Test func jarvisCannotPressHisOwnControls() {

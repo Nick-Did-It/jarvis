@@ -18,19 +18,19 @@ public struct DoubleEscDetector: Sendable {
   private var last: Instant?
   public init() {}
   public mutating func press(at t: Instant) -> Bool {
-    if let last, last.duration(to: t) <= .seconds(1) {
-      self.last = nil
-      return true
-    }
-    last = t
-    return false
+    let second = awaitsSecond(at: t)
+    last = second ? nil : t
+    return second
+  }
+  public func awaitsSecond(at t: Instant) -> Bool {
+    last.map { $0.duration(to: t) <= .seconds(1) } ?? false
   }
 }
 extension PendingAction {
   // The HUD shows every word, even when the spoken preview has to be brief.
   public var confirmationText: String {
     let full = Self.confirmationText(kind, harness: harnessKind) { $0 }
-    if typed { return full + " Press ⌘Return to confirm, or Esc to cancel." }
+    if takesKeys && requiresClick { return full + " Press ⌘Return to confirm, or Esc to cancel." }
     return full + Self.prompt(click: requiresClick, long: truncated)
   }
   // Ends on "no" or "cancel", so an echo of the question can never approve it.
@@ -41,6 +41,11 @@ extension PendingAction {
   }
   /// In Drive, someone who approves by voice gets only the words. Everyone else keeps the buttons.
   public func showsButtons(in mode: ComputerUseMode?) -> Bool { !(handsFree && mode == .drive) }
+  /// The person moved the keyboard to this question. In its first second they were more likely
+  /// reaching for the typing box it replaced.
+  public mutating func takeKeyboard(at now: Instant = .now) {
+    if askedAt.duration(to: now) >= .seconds(1) { takesKeys = true }
+  }
   /// The time to answer starts when the question ends, so a long one leaves as much as a short one.
   public mutating func questionEnded(at now: Instant) {
     if now < expiresAt { expiresAt = now.advanced(by: timeout) }
@@ -106,6 +111,8 @@ extension PendingAction {
     let physical = Self.isPayment(kind, goal: goal) || origin == .openCall
     physicalOnly = physical
     self.typed = typed
+    takesKeys = typed
+    askedAt = now
     requiresClick = physical || typed || (!voiceOnWake && (truncated || origin == .roomAudio))
     handsFree = voiceOnWake && !requiresClick
     readback = payload.replacingOccurrences(
@@ -420,6 +427,8 @@ public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> Gate
     if shell { return .confirm(.terminal) }
     if matches(s, risks) { return .confirm(.sensitive) }
   case .keyCombo(let k, let m):
+    // Push-to-talk pressed by a web page would count as a person at the keyboard.
+    if HotkeyPolicy.owns(k, m, in: c.hotkeys) { return .deny(.blocked) }
     if k == .delete || (m.contains(.command) && [.q, .w, .escape, .return, .c, .v, .z, .space, .tab].contains(k)) {
       return .confirm(.shortcut)
     }

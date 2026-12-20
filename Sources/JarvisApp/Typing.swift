@@ -4,19 +4,22 @@ import JarvisCore
 /// Typing to Jarvis. The answer stays on screen without a sound, and a paused mic stays paused, so
 /// this works during a recording or for someone who does not speak.
 extension Orchestrator {
-  /// Opens the box. During a question it only takes the keyboard, so ⌘Return and Esc can answer it.
+  /// Opens the box. During a question it only takes the keyboard, so ⌘Return can answer it.
   func startTyping() {
     windows.popover.performClose(nil)
     if m.pending == nil {
       switch m.state {
       case .capturing(.thought, _): parkThought()
-      case .capturing, .followUp:
-        // The keys would be heard as part of the request.
+      case .capturing, .followUp, .acting:
+        // The keys would be heard as part of the request, or belong to the app Jarvis works in.
         abortTurn()
         event(.escape)
+      case .muted where executor.active: endTurn(clearSession: false)
       default: break
       }
       m.typing = true
+    } else {
+      m.pending?.takeKeyboard()
     }
     windows.refresh()
     windows.takeKeyboard()
@@ -48,6 +51,7 @@ extension Orchestrator {
     m.typedBusy = true
     turnOrigin = .pushToTalk
     route(request)
+    updateEscape()
     windows.refresh()
   }
 

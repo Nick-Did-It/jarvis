@@ -580,6 +580,10 @@ struct EscapeHotkeyTests {
     for state in idle {
       #expect(!state.needsEscapeHotkey(tapActive: false, overlayVisible: false))
       #expect(state.needsEscapeHotkey(tapActive: false, overlayVisible: true))
+      // A typed request while muted, and the second press of a double-Esc.
+      #expect(state.needsEscapeHotkey(tapActive: false, overlayVisible: false, typedWork: true))
+      #expect(state.needsEscapeHotkey(tapActive: false, overlayVisible: false, secondPress: true))
+      #expect(!state.needsEscapeHotkey(tapActive: true, overlayVisible: false, typedWork: true, secondPress: true))
     }
   }
 }

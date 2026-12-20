@@ -8,15 +8,17 @@ extension NSEvent {
   }
 }
 /// What pressing Confirm means, from the event behind it. A click, Space or ⌘Return approves unless
-/// Jarvis posted it. Anything else cancels.
+/// Jarvis posted it. Anything else cancels. Nil when the question does not take keys, so that
+/// Space and ⌘Return do nothing.
 public enum ApprovalPress {
-  public static func input(_ event: NSEvent?) -> ConfirmInput {
+  public static func input(_ event: NSEvent?, keys: Bool) -> ConfirmInput? {
     guard let event, event.cgEvent != nil else { return .escape }
     switch event.type {
     case .leftMouseUp: break
     case .keyDown, .keyUp:
       let chord = event.modifierFlags.contains(.command) && [36, 76].contains(event.keyCode)
       guard event.keyCode == 49 || chord else { return .escape }
+      guard keys else { return nil }
     default: return .escape
     }
     return .click(isSynthetic: event.isFromJarvis)

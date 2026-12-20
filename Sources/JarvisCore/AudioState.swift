@@ -78,9 +78,12 @@ extension AudioState {
     return false
   }
 
-  /// Esc is a system-wide hotkey, so claim it only while there is something to cancel.
-  public func needsEscapeHotkey(tapActive: Bool, overlayVisible: Bool) -> Bool {
-    !tapActive && (hasActiveTurn || overlayVisible)
+  /// Esc is a system-wide hotkey, so claim it only while there is something to cancel, or for the
+  /// second press of a double-Esc. A typed request made while muted has no state of its own.
+  public func needsEscapeHotkey(
+    tapActive: Bool, overlayVisible: Bool, typedWork: Bool = false, secondPress: Bool = false
+  ) -> Bool {
+    !tapActive && (hasActiveTurn || overlayVisible || typedWork || secondPress)
   }
 
   /// A notice starts without anyone asking, so sound in the room must not turn it into a request.

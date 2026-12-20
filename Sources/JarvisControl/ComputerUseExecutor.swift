@@ -102,6 +102,7 @@ import JarvisCore
           target: n?.facts, secureInputActive: IsSecureEventInputEnabled(),
           actionsInLastSecond: posts.count)
         context.pageHosts = info.pageHosts
+        context.hotkeys = config.hotkeys
         return evaluate(a, context, goal: goal)
       }
       guard gate(.say(""), info.focused) == .allow else { throw ErrorCode.denied }

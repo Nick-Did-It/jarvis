@@ -193,6 +193,10 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
   let truncated: Bool
   /// Asked from the keyboard. Nothing is read aloud and no voice is listened for.
   let typed: Bool
+  /// ⌘Return and Space may press Confirm. Otherwise they were meant for whatever had the keyboard
+  /// before the question appeared.
+  public internal(set) var takesKeys: Bool
+  let askedAt: ContinuousClock.Instant
   public let timeout: Duration  // to answer once the question ends, 12 s unless changed in Settings
   public internal(set) var expiresAt: ContinuousClock.Instant
 }
@@ -263,6 +267,7 @@ public struct GateContext: Sendable {
   public var target: TargetFacts?  // role, subrole, title, identifier, label, isSecure
   public var secureInputActive: Bool  // IsSecureEventInputEnabled()
   public var actionsInLastSecond: Int
+  public var hotkeys = HotkeyPolicy.defaults  // Jarvis's own, which Computer Use may not press
   public init(
     mode: ComputerUseMode, killEngaged: Bool, frontmostBundleID: String, windowTitle: String? = nil,
     target: TargetFacts? = nil, secureInputActive: Bool, actionsInLastSecond: Int

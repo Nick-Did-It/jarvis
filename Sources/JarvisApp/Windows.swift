@@ -21,6 +21,8 @@ import SwiftUI
   @Published var typingKey = ""
   var typedText: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
   var startTyping: (() -> Void)?, stopTyping: (() -> Void)?, submitTyped: (() -> Void)?
+  /// Esc in the panel. False when the event tap has already counted the same press.
+  var escape: (() -> Bool)?
   @Published var problem = ""
   @Published var lastNotice = ""
   @Published var timerNotice = ""
@@ -298,7 +300,7 @@ struct TypingBox: View {
         TextField("Type to Jarvis", text: $m.draft, axis: .vertical)
           .lineLimit(1...6).textFieldStyle(.roundedBorder).focused($focused)
           .onSubmit { m.submitTyped?() }
-          .onExitCommand { m.stopTyping?() }
+          .onExitCommand { if m.escape?() != true { m.stopTyping?() } }
         Button("Send") { m.submitTyped?() }
           .disabled(m.typedText.isEmpty || m.typedText.count > AgentMessage.limit)
         Button("Close") { m.stopTyping?() }
@@ -321,6 +323,16 @@ struct HUD: View {
     if m.state.isThinkingAloud { return "Still on the call." }  // "Goodbye" ends the thought first.
     let reach = m.config.effectiveBrain.provider.map { " What Jarvis hears can go to \($0)." } ?? ""
     return "On the call, no wake word needed. Say “goodbye” to end." + reach
+  }
+  /// Asks the question as it is now. The button can hold a copy from before it took the keyboard.
+  private func press(_ id: PendingAction.ID) {
+    guard let asked = m.pending, asked.id == id else { return }
+    if let input = ApprovalPress.input(NSApp.currentEvent, keys: asked.takesKeys) {
+      m.confirm?(id, input)
+    } else {
+      m.approvalHint = "Click Confirm"
+        + (m.typingKey.isEmpty ? "." : ", or press \(m.typingKey) and then ⌘Return.")
+    }
   }
   private var thoughtHint: some View {
     if m.thought.count > AgentMessage.limit {
@@ -438,7 +450,7 @@ struct HUD: View {
         if pending.showsButtons(in: m.config.activeMode) {
           HStack {
             Button("Cancel") { m.confirm?(pending.id, .escape) }.keyboardShortcut(.defaultAction)
-            Button("Confirm") { m.confirm?(pending.id, ApprovalPress.input(NSApp.currentEvent)) }
+            Button("Confirm") { press(pending.id) }
               .keyboardShortcut(.return, modifiers: .command)
               // VoiceOver, Switch Control and Voice Control press through Accessibility, with no
               // event to check. Computer Use is refused on Jarvis's own windows, so it cannot.
@@ -798,14 +810,18 @@ final class ConfirmationPanel: NSPanel {
   override func sendEvent(_ event: NSEvent) {
     if !event.isFromJarvis { super.sendEvent(event) }
   }
+  /// ⌘ keys come through here first.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    event.isFromJarvis || super.performKeyEquivalent(with: event)
+  }
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 53 {
-      cancel?()
+      if !event.isARepeat { cancel?(event.keyCode == 53) }
       return
     }
     super.keyDown(with: event)
   }
-  var cancel: (() -> Void)?
+  var cancel: ((_ escape: Bool) -> Void)?
 }
 @MainActor final class Windows: NSObject, NSPopoverDelegate {
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength),
@@ -863,8 +879,9 @@ final class ConfirmationPanel: NSPanel {
       showWindow()
     }
     m.closeSettings = { [weak self] in self?.settings.close() }
-    panel.cancel = { [weak m] in
+    panel.cancel = { [weak m] escape in
       guard let m else { return }
+      if escape, m.escape?() == true { return }
       if let id = m.pending?.id { m.confirm?(id, .escape) } else if m.typing { m.stopTyping?() }
     }
     panel.isOpaque = false
@@ -887,7 +904,7 @@ final class ConfirmationPanel: NSPanel {
   /// The bubble grows with the text, checked on the 4 Hz tick instead of on every word.
   func fit() {
     guard panel.isVisible else { return }
-    if fitted != model.bubble || (model.typing && panel.contentView?.fittingSize != panel.frame.size) {
+    if fitted != model.bubble || (panel.takesKeys && panel.contentView?.fittingSize != panel.frame.size) {
       refresh()
     }
   }

@@ -175,6 +175,11 @@ import JarvisT3
       if m.typedBusy { endTurn(clearSession: false) }
       stopTyping()
     }
+    m.escape = { [weak self] in
+      guard let self, !tapActive else { return false }
+      escape()
+      return true
+    }
     m.submitTyped = { [weak self] in self?.submitTyped() }
     m.doneThinking = { [weak self] in self?.doneThinking() }
     m.endCall = { [weak self] in self?.endTurn(clearSession: true) }
@@ -527,6 +532,7 @@ import JarvisT3
     default: break
     }
     event(.tick(now))
+    updateEscape()
   }
   func prefetch(whileMuted: Bool = false) {
     if m.state.isMuted, !whileMuted { return }
@@ -592,12 +598,14 @@ import JarvisT3
       case 1: event(.muteToggled)
       case 2: event(.studioManualToggled)
       case 3: escape()
-      case 4: if m.typing && windows.hasKeyboard { stopTyping() } else { startTyping() }
+      case 4:
+        if m.typing, m.pending == nil, windows.hasKeyboard { stopTyping() } else { startTyping() }
       default: break
       }
     }
   }
   func escape() {
+    defer { updateEscape() }
     if esc.press(at: .now) {
       // Only the event tap can stop Drive, so a press seen any other way proves nothing.
       if tapActive { m.setup.sawDoubleEsc = true }
@@ -616,7 +624,10 @@ import JarvisT3
     }
   }
   func updateEscape() {
-    keys.arm(m.state.needsEscapeHotkey(tapActive: tapActive, overlayVisible: executor.visible))
+    keys.arm(
+      m.state.needsEscapeHotkey(
+        tapActive: tapActive, overlayVisible: executor.visible,
+        typedWork: m.typedBusy || m.pending != nil, secondPress: esc.awaitsSecond(at: .now)))
   }
   func event(_ e: AudioEvent) {
     let old = m.state
@@ -771,6 +782,8 @@ import JarvisT3
   func endTurn(clearSession: Bool) {
     guard m.canEnd else { return }
     abortTurn()
+    // While muted the state machine holds no question to cancel.
+    if m.state.isMuted, let p = m.pending { answer(p.id, .escape) }
     if clearSession {
       // Hanging up leaves an unsent thought on screen, as saying goodbye does.
       if !cfg.onCall { m.thought = "" }
@@ -995,7 +1008,7 @@ import JarvisT3
       if let p = m.pending, p.requiresClick,
         case let said = confirmation(.transcript(text), reprompted: false), said != .cancelled {
         if said == .confirmed, m.approvalHint.isEmpty {
-          m.approvalHint = p.physicalOnly || m.config.voiceConfirmOnWake
+          m.approvalHint = p.physicalOnly || cfg.onCall || m.config.voiceConfirmOnWake
             ? "I heard you, but this one needs the button."
             : "I heard you, but spoken approval is off. Click Confirm, or turn it on in Settings → Speech."
           windows.refresh()

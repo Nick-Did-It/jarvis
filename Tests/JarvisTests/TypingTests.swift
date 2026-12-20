@@ -45,6 +45,31 @@ struct TypingTests {
     }
   }
 
+  @Test func aQuestionFromTheRoomTakesKeysOnlyWhenThePersonMovesTheKeyboardToIt() {
+    let start = Instant.now
+    for origin: TurnOrigin in [.roomAudio, .openCall, .pushToTalk] {
+      var pending = PendingAction(.t3Start(.init(demo, .opus, "check the build")), now: start, origin: origin)
+      #expect(!pending.takesKeys && !pending.confirmationText.contains("⌘Return"))
+      // Pressed as the question appeared, so it was meant for the typing box.
+      pending.takeKeyboard(at: start + .milliseconds(900))
+      #expect(!pending.takesKeys)
+      pending.takeKeyboard(at: start + .seconds(1))
+      #expect(pending.takesKeys)
+      #expect(pending.confirmationText.hasSuffix("Press ⌘Return to confirm, or Esc to cancel.") == pending.requiresClick)
+    }
+    #expect(PendingAction(.t3Start(.init(demo, .opus, "check the build")), typed: true).takesKeys)
+  }
+
+  @Test func theSecondEscHasASecondToArrive() {
+    let start = Instant.now
+    var esc = DoubleEscDetector()
+    #expect(!esc.awaitsSecond(at: start))
+    let first = esc.press(at: start)
+    #expect(!first && esc.awaitsSecond(at: start + .seconds(1)) && !esc.awaitsSecond(at: start + .milliseconds(1001)))
+    let second = esc.press(at: start + .milliseconds(400))
+    #expect(second && !esc.awaitsSecond(at: start + .milliseconds(401)))
+  }
+
   @Test func theShortcutIsPushToTalkWithShift() {
     #expect(HotkeyPolicy.typing(HotkeyPolicy.defaults) == Hotkey(49, 4096 | 512))
     #expect(HotkeyPolicy.typing([Hotkey(38, 2048), Hotkey(46, 2048), Hotkey(1, 2048)]) == Hotkey(38, 2048 | 512))

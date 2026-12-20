@@ -169,6 +169,15 @@ public enum HotkeyPolicy {
     let key = Hotkey(talk.code, talk.mods | 512)
     return valid(key) && !keys.contains(key) ? key : nil
   }
+  /// Whether these keys are one of Jarvis's own shortcuts, the typing one included.
+  public static func owns(_ key: KeyName, _ modifiers: Set<Modifier>, in keys: [Hotkey]) -> Bool {
+    let bits: [Modifier: UInt32] = [.command: 256, .shift: 512, .option: 2048, .control: 4096]
+    let mods = modifiers.reduce(0) { $0 | (bits[$1] ?? 0) }
+    return (keys + [typing(keys)].compactMap { $0 }).contains {
+      // 6912 is all four together.
+      $0.code == UInt32(key.code) && $0.mods & 6912 == mods
+    }
+  }
   public static func conflicts(_ data: Data) -> Bool {
     let dict =
       try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]

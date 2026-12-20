@@ -43,9 +43,9 @@ open /Applications/Jarvis.app
 
 **Approve by voice.** Turn on **Let a spoken yes approve requests** in Settings → Speech. It starts off. Jarvis asks “Go ahead, yes or no?” and then “yes”, “yeah”, “go ahead”, “do it”, “send it” or “confirm” approves. It has to be your whole answer, so “yes, but change the title” only makes him ask once more. In Drive mode the question then shows as words with no buttons. Guide, Dry-run and Background keep them. Anyone in the room can say yes too, so leave it off if that worries you.
 
-**Without a mouse or a voice.** VoiceOver, Switch Control and Voice Control can press **Confirm** and **Cancel**, and ⌘Return confirms once the panel has the keyboard. Press push-to-talk with Shift to give it the keyboard. Computer Use cannot press them. The time to answer starts when the question ends. It is 12 seconds unless you change it in Settings → Speech, up to 60, and at least 30 for a message over 25 words.
+**Without a mouse or a voice.** VoiceOver, Switch Control and Voice Control can press **Confirm** and **Cancel**. To answer with the keyboard, press push-to-talk with Shift while the question is open, then ⌘Return. Without that step ⌘Return does nothing, so keys meant for something else cannot approve a question that just appeared. A request you typed needs only ⌘Return. Computer Use cannot press any of these. The time to answer starts when the question ends. It is 12 seconds unless you change it in Settings → Speech, up to 60, and at least 30 for a message over 25 words or a request you typed.
 
-Saying “cancel” or pressing Esc works every time. Questions, status, reading threads or your calendar, opening apps you name, scrolling, tabs and zoom need no approval. Adding a reminder or event does.
+Saying “cancel” or pressing Esc works every time, from any app. Questions, status, reading threads or your calendar, opening apps you name, scrolling, tabs and zoom need no approval. Adding a reminder or event does.
 
 ## What you can say
 
@@ -74,7 +74,7 @@ Saying “cancel” or pressing Esc works every time. Questions, status, reading
 - **Hold Control–Space** for as long as you talk. Pauses and long requests are fine until you let go.
 - Say **“Let me think out loud”** or choose **Think out loud** in the menu. Pause as often as you like. Finish with “that's it”, “that's all” or “goodbye”, click **Done**, or press Control–Space. Jarvis then asks where it goes. Say “send it to Demo”, “a new Codex thread in Demo”, “the header thread”, “answer it” or “keep going”. After two quiet minutes he stops listening, keeps your words and asks.
 
-**Type instead of talking.** Press push-to-talk with Shift (Control–Shift–Space unless you changed it) or choose **Type to Jarvis** in the menu. Return sends and Esc closes the box. It takes the same requests as your voice, including “send it to Demo”. Jarvis answers on screen without a sound, and VoiceOver reads the answer. It works while the mic is paused, in Studio mode, during a recording and without microphone permission, and answering never turns a paused mic back on. Computer Use still needs its usual permissions. When Jarvis asks for approval, press ⌘Return to confirm or Esc to cancel. Pressing the same shortcut during any question gives its buttons the keyboard.
+**Type instead of talking.** Press push-to-talk with Shift (Control–Shift–Space unless you changed it) or choose **Type to Jarvis** in the menu. Return sends and Esc closes the box. It takes the same requests as your voice, including “send it to Demo”. Jarvis answers on screen without a sound, and VoiceOver reads the answer. It works while the mic is paused, in Studio mode, during a recording and without microphone permission, and answering never turns a paused mic back on. Computer Use still needs its usual permissions, and opening the box stops a computer task that is running. When Jarvis asks for approval, press ⌘Return to confirm or Esc to cancel. Pressing the same shortcut during any question gives its buttons the keyboard.
 
 **Stay on the call.** Say “stay on the call” or choose it in the menu to leave Jarvis open while you work, with no wake word between requests. The bubble and a phone icon in the menu bar show that he is listening. End it with “goodbye”, “that's it”, “that's all” or **End call**. Muting, Studio mode, sleep, a settings change and 30 minutes without a word end it too. Esc only stops the current reply. Jarvis answers anyone he hears, including a TV, and with a cloud brain selected those words go to that provider and count toward the daily cap. Sending, saving and paying need the Confirm button on a call, even if you let a spoken yes approve requests. Inside a call, “let me think out loud” works the same way, and its “that's it” ends only the thought.
 
@@ -145,10 +145,10 @@ The file is `~/Library/Application Support/Jarvis/instructions.txt`.
 
 ### Your accounts and their terms
 
-Jarvis starts the coding tools you installed and signed in to yourself. He never sees, stores or reuses those sign-ins, and each provider's terms apply to what you do through them. Last checked December 20, 2026.
+Jarvis starts the coding tools you installed and signed in to yourself. He never sees, stores or reuses those sign-ins. A provider key you paste in Settings is different: it stays in your Keychain and goes only to that provider. Each provider's terms apply to what you do through Jarvis. This is our reading of their pages on December 20, 2026, not legal advice.
 
 - **Gemini API key.** Google offers it to adults for professional or business use. On the free tier Google may use what you send to improve its products, and people may read it. Use a paid key for anything private. [Gemini API terms](https://aistudio.google.com/docs/terms)
-- **Antigravity.** Google allows another program to call the unmodified `agy` tool, which is what Jarvis does. It does not allow using the Antigravity sign-in inside another program, or sharing one plan between people. [Antigravity terms](https://antigravity.google/terms)
+- **Antigravity.** Jarvis runs the unmodified `agy` tool you installed, and Google's terms allow another program to call it. They do not allow using the Antigravity sign-in inside another program, or sharing one plan between people. [Antigravity terms](https://antigravity.google/terms)
 - **Codex.** `codex exec` is OpenAI's own way to run Codex from a script, and it uses the sign-in you already have. OpenAI recommends an API key for automation. [Codex sign-in](https://learn.chatgpt.com/docs/auth)
 - **Claude Code.** You sign in to the unmodified Claude Code yourself. An app may not offer that sign-in or pass on your plan. [Claude Code terms](https://code.claude.com/docs/en/legal-and-compliance)
 
