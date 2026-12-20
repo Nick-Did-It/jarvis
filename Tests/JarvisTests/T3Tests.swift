@@ -254,6 +254,17 @@ extension T3RunnerTests {
 }
 
 extension T3StatusTests {
+  @Test func coldStatusCanReportBeforeTheSlowestProject() async throws {
+    let cache = T3StatusCache(T3Runner(launcher: DelayedList()))
+    let projects = [demo, Project("fast", demo.path + "/Sources")]
+    let first = try await cache.status(projects)
+    #expect(first.partial && first.stale)
+    #expect(first.threads.isEmpty)
+    let (full, stale) = try await cache.read(projects)
+    #expect(!stale && full.threads.count == 1)
+    #expect(try await !cache.status(projects).partial)
+  }
+
   @Test func statusFromCacheWhileRefreshing() async throws {
     let now = Mutex(Date())
     let fake = FakeLauncher([try .init(0, fixture("t3-live-list.json")), .init(0, Data("[]".utf8))])

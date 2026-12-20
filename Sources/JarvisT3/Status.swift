@@ -211,24 +211,30 @@ public actor T3StatusCache {
       }
     }
     var usable = recent()
-    if !completedRefresh || usable.isEmpty {
-      _ = try await read(projects)
+    if usable.isEmpty {
+      try await waitForRefresh(projects) { !recent().isEmpty }
       usable = recent()
-      guard !usable.isEmpty else { throw lastError ?? ErrorCode.timeout }
+      guard !usable.isEmpty else {
+        if flight != nil { throw ErrorCode.timeout }
+        throw lastError ?? ErrorCode.t3ProjectUnknown
+      }
     } else if flight == nil, oldestAge() > 180 {
       Task { await refresh(projects, lockFiles: lockFiles) }
     }
-    let partial = usable.count < projects.count || !completedRefresh
+    let partial = usable.count < projects.count
     let stale = partial || usable.contains { now().timeIntervalSince($0.date) > 30 }
     return (usable.flatMap(\.threads).filter { $0.parentThreadId == nil }, stale, partial)
   }
+  private func waitForRefresh(_ projects: [Project], until ready: () -> Bool) async throws {
+    let end = Instant.now.advanced(by: .seconds(5))
+    if flight == nil { Task { await refresh(projects, background: false) } }
+    repeat {
+      try await Task.sleep(for: .milliseconds(40))
+    } while flight != nil && !ready() && Instant.now < end
+  }
   public func read(_ projects: [Project]) async throws -> (BrainContext, Bool) {
     if !completedRefresh || oldestAge() > 180 || entries.isEmpty {
-      let end = Instant.now.advanced(by: .seconds(5))
-      Task { await refresh(projects, background: false) }
-      repeat {
-        try await Task.sleep(for: .milliseconds(40))
-      } while flight != nil && Instant.now < end
+      try await waitForRefresh(projects) { false }
     }
     guard !entries.isEmpty else {
       if flight != nil { throw ErrorCode.timeout }

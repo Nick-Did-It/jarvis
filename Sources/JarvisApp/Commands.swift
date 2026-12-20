@@ -432,7 +432,7 @@ extension Orchestrator {
       let report = Status.report(result.threads, query: query)
       conversation.lastThreads = report.listed
       let prefix = result.stale ? "Last known status. " : ""
-      let warning = result.partial ? "Some projects are unavailable. " : ""
+      let warning = result.partial ? "Some projects haven’t reported. " : ""
       acknowledge(prefix + warning + report.summary)
     case .readWaitingQuestion(let index):
       let (ctx, _) = try await cache.read(m.config.projects)
