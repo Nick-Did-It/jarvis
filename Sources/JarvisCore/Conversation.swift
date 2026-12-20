@@ -154,6 +154,7 @@ public struct Conversation: Sendable {
   }
 
   private var turns = [Exchange]()
+  public var hasHistory: Bool { !turns.isEmpty }
   private var lastActivity: Instant?
   public init() {}
   public mutating func touch(at now: Instant = .now) {

@@ -116,6 +116,7 @@ extension Orchestrator {
     let id = cfg.turn
     job = Task {
       defer {
+        if id == cfg.turn { apple.resetSession() }
         if Task.isCancelled {
           m.updateSpend()
         } else if id == cfg.turn {

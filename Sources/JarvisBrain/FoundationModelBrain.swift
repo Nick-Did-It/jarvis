@@ -1,14 +1,63 @@
 import Foundation
 import FoundationModels
 import JarvisCore
+import Synchronization
+
+protocol QuickLanguageBrain: LanguageBrain {
+  func quickDecision(_ text: String) async throws -> RouterDecisionSnapshot
+}
+
+final class QuickSessionSlot<Value: Sendable>: Sendable {
+  private let slot = Mutex<Value?>(nil)
+  func replace(_ value: Value?) { slot.withLock { $0 = value } }
+  func take() -> Value? {
+    slot.withLock { value in
+      defer { value = nil }
+      return value
+    }
+  }
+}
 
 // The standalone CLT distribution lacks the FoundationModelsMacros plug-in.
-public final class FoundationModelBrain: LanguageBrain {
+public final class FoundationModelBrain: QuickLanguageBrain {
   public init() {}
   public var isAvailable: Bool { SystemLanguageModel.default.availability == .available }
-  // Conversation is owned by the coordinator. Every call gets a fresh session
-  // so thread titles update and a cancelled generation cannot restore history.
-  public func resetSession() {}
+  // Only an unused session with static instructions can be shared between wake and routing.
+  private let prepared = QuickSessionSlot<LanguageModelSession>()
+  private static let quickInstructions = """
+    You are Jarvis, a Mac voice assistant. Choose exactly one kind.
+    reply: only for small talk, definitions or stable facts you know with confidence. Give one short spoken answer in spokenReply.
+    openApp: only when asked to open or switch to one Mac app. Put just its name in target.
+    unsure: everything else. Always use unsure for changing facts, news, weather, sports scores, prices, current jobs, dates, math, personal information, files, the screen or tasks. Never guess.
+    Leave unused fields empty.
+    """
+  public func resetSession() { prepared.replace(nil) }
+  public func prewarm() {
+    guard isAvailable else { return }
+    let session = LanguageModelSession(instructions: Self.quickInstructions)
+    session.prewarm()
+    prepared.replace(session)
+  }
+  func quickDecision(_ text: String) async throws -> RouterDecisionSnapshot {
+    try Task.checkCancellation()
+    let session = prepared.take() ?? LanguageModelSession(instructions: Self.quickInstructions)
+    let root = DynamicGenerationSchema(name: "QuickDecision", properties: [
+      .init(name: "kind", schema: .init(name: "Kind", anyOf: ["reply", "openApp", "unsure"])),
+      .init(name: "spokenReply", schema: .init(type: String.self)),
+      .init(name: "target", schema: .init(type: String.self)),
+    ])
+    let schema = try GenerationSchema(root: root, dependencies: [])
+    #if compiler(>=6.4)
+    let options = GenerationOptions(samplingMode: .greedy, maximumResponseTokens: 120)
+    #else
+    let options = GenerationOptions(sampling: .greedy, maximumResponseTokens: 120)
+    #endif
+    let output = try await session.respond(to: text, schema: schema, options: options).content
+    try Task.checkCancellation()
+    return try .init(output.value(String.self, forProperty: "kind"),
+      output.value(String.self, forProperty: "spokenReply"), nil, nil, nil, nil,
+      output.value(String.self, forProperty: "target"))
+  }
   public func decide(_ transcript: String, context: BrainContext) -> AsyncThrowingStream<
     RouterDecisionSnapshot, Error
   > {
