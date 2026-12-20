@@ -262,6 +262,32 @@ extension T3RunnerTests {
 }
 
 extension T3RunnerTests {
+  // A lookup can begin while Jarvis is checking only the project of a thread someone asked about.
+  @Test func aLookupThatJoinsAPartialRefreshStillSeesEveryProject() async throws {
+    let launcher = DelayedList()
+    let cache = T3StatusCache(T3Runner(launcher: launcher))
+    let other = Project("other", demo.path + "/Sources")
+    async let partial: Void = cache.refresh([demo], background: false, partial: true)
+    for _ in 0..<100 {
+      if await launcher.calls == 1 { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(try await cache.read([demo, other]).0.projects.count == 2)
+    await partial
+  }
+
+  @Test func aPartialStatusFetchesTheMissingProjects() async throws {
+    let cache = T3StatusCache(T3Runner(launcher: FakeLauncher()))
+    let other = Project("other", demo.path + "/Sources")
+    await cache.refresh([other], background: false, partial: true)
+    #expect(try await cache.status([demo, other]).partial)
+    for _ in 0..<100 {
+      if await cache.context().projects.count == 2 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(try await !cache.status([demo, other]).partial)
+  }
+
   // A job lock only lets Jarvis check the thread someone asked about.
   @Test func lookingAtOneProjectDoesNotHideTheOthers() async throws {
     let fake = FakeLauncher()

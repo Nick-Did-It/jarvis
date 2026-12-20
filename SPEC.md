@@ -132,7 +132,7 @@ Pipeline:
 4. On `vadStart` in `.listening`: `SpeechRecognizerLoop.begin(preRoll: last 400 ms)` with `contextualStrings: ["Jarvis", "Hey Jarvis"]`.
 5. `WakeMatcher` checks each partial. Match if the normalized first one or two tokens are in `{jarvis, jervis, jarvus, hey jarvis, hi jarvis, ok jarvis}`. Words after the wake word in the same utterance become the command (`"Jarvis, open Blender"` is one turn).
 6. `WakeBudget.window` rolls a segment that has no match, keeping 400 to 900 ms of pre-roll so a wake word across the seam is not lost: after 2 to 3.5 s when it heard other words, after 8 s when it heard nothing, and later (10 s at most) after a lone "hey" or "okay". No sound → `cancel()`. A final transcript that lost the wake word uses the partial that had it. A final with no wake word in either is dropped.
-7. Duty-cycle cap for music or room noise: after a 4 s segment with no wake match, require 1 s of non-speech before the next `begin`, and allow at most 12 `begin` calls per minute while `.listening`. Over the cap, recognition pauses 30 s (VAD keeps running).
+7. Duty-cycle cap for music or room noise: after a 4 s segment with no wake match, wait 250 ms before the next `begin`, and allow at most 40 `begin` calls per minute while `.listening`. Over the cap, recognition pauses 3 s (VAD keeps running).
 8. `EngineRecovery` restarts the engine one second after wake from sleep, or when it stops or sends no frames for 3 s, waiting 1 to 30 s between tries until frames arrive. Never while muted, in Studio mode, `.thinking`, `.acting` or `.confirming`.
 
 `SpeechRecognizerLoop` (SFSpeechRecognizer, saved English locale, default `en-US`):
@@ -347,7 +347,7 @@ Refresh policy (`T3StatusCache` actor):
 - Background refresh every 60 s across registered projects, up to four CLI processes at a time. Single-flight: a refresh in progress is joined, never doubled.
 - Prefetch on `wakeMatched` and `pttDown`, so the data is fresh by the time the sentence ends.
 - Pause background refresh in Studio mode, while muted, and while `heavyLockHeld`.
-- Spoken status answers from lists up to 5 minutes old while a refresh runs. Over 30 s old → "Last known status." A missing project → "Some projects haven't reported." An empty cache waits 2 s for a partial list and 5 s for the first one. Reading, replying and starting wait up to 5 s for a full list when the oldest is over 3 minutes old.
+- Spoken status answers from lists up to 5 minutes old while a refresh runs. Over 30 s old → "Last known status." A missing project → "Some projects haven't reported." An empty cache waits 2 s for a partial list and 5 s for the first one. Reading, opening and following a thread wait up to 5 s for a full list when the oldest is over 3 minutes old. Starting and replying use the last list at once; their approval prompt names the project or thread.
 - "Read the question": `thread show --messages 1 --json <id>`, take the last `role == "assistant"` text, run `TextCleaner`, speak the first 2 sentences and offer "want the rest?".
 - Spoken summary: "2 working, 1 waiting on you: Demo Setup. 3 finished in the last hours." Titles only, never message bodies, unless asked.
 

@@ -234,29 +234,39 @@ public actor T3StatusCache {
       // A small empty project may arrive first during wake prefetch. Give the rest
       // two seconds, retaining the full five-second deadline for an empty cache.
       let partialDeadline = Instant.now.advanced(by: .seconds(2))
-      try await waitForRefresh(projects) { Instant.now >= partialDeadline && !recent().isEmpty }
+      try await waitForRefresh(projects, for: .seconds(5)) {
+        Instant.now >= partialDeadline && !recent().isEmpty
+      }
       usable = recent()
       guard !usable.isEmpty else {
         if flight != nil { throw ErrorCode.timeout }
         throw lastError ?? ErrorCode.t3ProjectUnknown
       }
-    } else if flight == nil, oldestAge() > 180 {
+    } else if flight == nil, oldestAge() > 180 || !completedRefresh {
       Task { await refresh(projects, lockFiles: lockFiles) }
     }
     let partial = usable.count < projects.count
     let stale = usable.contains { now().timeIntervalSince($0.date) > 30 }
     return (usable.flatMap(\.threads).filter { $0.parentThreadId == nil }, stale, partial)
   }
-  private func waitForRefresh(_ projects: [Project], until ready: () -> Bool) async throws {
-    let end = Instant.now.advanced(by: .seconds(5))
+  private func waitForRefresh(
+    _ projects: [Project], for limit: Duration, until ready: () -> Bool
+  ) async throws {
+    let end = Instant.now.advanced(by: limit)
     if flight == nil { Task { await refresh(projects, background: false) } }
     repeat {
       try await Task.sleep(for: .milliseconds(40))
     } while flight != nil && !ready() && Instant.now < end
   }
   public func read(_ projects: [Project], maxAge: Double = 180) async throws -> (BrainContext, Bool) {
-    if !completedRefresh || oldestAge() > maxAge || entries.isEmpty {
-      try await waitForRefresh(projects) { false }
+    func outdated() -> Bool { !completedRefresh || oldestAge() > maxAge || entries.isEmpty }
+    if outdated() {
+      let start = Instant.now, joined = flight != nil
+      try await waitForRefresh(projects, for: .seconds(5)) { false }
+      // The refresh already running may have covered only a thread someone asked about.
+      if joined, flight == nil, outdated() {
+        try await waitForRefresh(projects, for: .seconds(5) - start.duration(to: .now)) { false }
+      }
     }
     guard !entries.isEmpty else {
       if flight != nil { throw ErrorCode.timeout }

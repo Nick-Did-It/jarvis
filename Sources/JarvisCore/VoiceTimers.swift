@@ -17,9 +17,15 @@ public enum TimerRequest: Equatable, Sendable {
       words.drop { ["the", "my", "a", "an"].contains($0) }.joined(separator: " ")
     }
 
+    // "Stop working on the timer" and "start an agent to fix the timer" are for an agent.
+    func isName(_ words: ArraySlice<Substring>) -> Bool {
+      Set(label(words).split(separator: " ")).isDisjoint(with: ["the", "a", "an", "to", "on", "with", "about"])
+    }
+
     for prefix in ["cancel", "stop", "check", "how long is left on", "how much time is left on"] {
       let verb = prefix.split(separator: " ")
       guard before.starts(with: verb) else { continue }
+      guard isName(before.dropFirst(verb.count)) else { return nil }
       var name = label(before.dropFirst(verb.count))
       if !after.isEmpty {
         guard name.isEmpty else { return nil }
@@ -59,7 +65,7 @@ public enum TimerRequest: Equatable, Sendable {
       if let seconds = SpokenDuration.seconds(length.joined(separator: " ")) { return .start(name, seconds) }
       if length.count == 2, length.first == "0" || length.first == "zero" { return .start(name, 0) }
     }
-    return direct ? .missingDuration : nil
+    return direct && isName(before) ? .missingDuration : nil
   }
 
   private static let units: Set<Substring> = [
