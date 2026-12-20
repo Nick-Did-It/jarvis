@@ -210,7 +210,7 @@ struct BrainSettingsTests {
   }
 }
 
-private final class CloudStub: URLProtocol, @unchecked Sendable {
+final class CloudStub: URLProtocol, @unchecked Sendable {
   static let redirected = Mutex(0)
   static let requests = Mutex([String: [URLRequest]]())
   static let samples = Data([0, 0, 1, 0, 255, 255, 2, 0])

@@ -3,6 +3,12 @@ import Foundation
 public enum HarnessKind: String, Codable, CaseIterable, Sendable {
   case t3, claudeCode, codex, antigravity, custom
 
+  // Only T3 stores summaries without also retaining session replies or resume handles.
+  public static func canReuseT3Cache(from old: Config, to new: Config) -> Bool {
+    old.harnessKind == .t3 && new.harnessKind == .t3 && old.projects == new.projects
+      && old.t3Path == new.t3Path && old.strictLocalOnly == new.strictLocalOnly
+  }
+
   public var label: String {
     switch self {
     case .t3: "T3 Code"

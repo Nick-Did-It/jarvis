@@ -104,6 +104,60 @@ struct WakeMatcherTests {
   }
 }
 struct EnergyVADTests {
+  @Test func timeQuestionsShareTheExactLocalPhrases() {
+    let wake = AudioState.capturing(.wake, turn: 1)
+    for phrase in ["what time is it", "what's the time", "what time is it right now", "tell me the time"] {
+      for text in [phrase, "Hey Jarvis, " + phrase + "?"] {
+        #expect(RecognitionPolicy.isTimeQuestion(text))
+        #expect(RecognitionPolicy.captureHangMs(text, state: wake) == 1000)
+        #expect(RecognitionPolicy.captureHangMs(text, state: .capturing(.pushToTalk(hold: true), turn: 1)) == 2200)
+      }
+    }
+    for text in ["what time is it in Tokyo", "tell me the time tomorrow", "ask it what time is it"] {
+      #expect(!RecognitionPolicy.isTimeQuestion(text))
+      #expect(RecognitionPolicy.captureHangMs(text, state: wake) == 2200)
+    }
+  }
+
+  @Test func fastCaptureOnlyForCompleteLocalCommands() {
+    let wake = AudioState.capturing(.wake, turn: 1)
+    for text in ["Hey Jarvis, what's waiting?", "mute", "repeat", "Jarvis, please say that again",
+      "go quiet", "what's my spend", "which threads are working"] {
+      for state in [wake, .capturing(.followUp, turn: 2), .capturing(.pushToTalk(hold: false), turn: 3)] {
+        #expect(RecognitionPolicy.captureHangMs(text, state: state) == 1000)
+      }
+    }
+    for text in ["", "Hey Jarvis", "yes", "confirm", "cancel", "stop", "scroll down", "scroll down a lot",
+      "open Mail", "open example.com", "open the downloads folder", "read the blue thread",
+      "read the second one", "repeat after me", "what's waiting for the bus", "tell it to mute",
+      "start a task", "what do you think", "click repeat", "git status"] {
+      #expect(RecognitionPolicy.captureHangMs(text, state: wake) == 2200)
+    }
+    for state: AudioState in [.capturing(.pushToTalk(hold: true), turn: 4), .listening,
+      .confirming(UUID(), deadline: .now)] {
+      #expect(RecognitionPolicy.captureHangMs("repeat", state: state) == 2200)
+    }
+  }
+
+  @Test func commandSilenceTracksSpeechAndRevisedPartials() {
+    var vad = EnergyVAD()
+    var hang = RecognitionPolicy.captureHangMs("repeat", state: .capturing(.wake, turn: 1))
+    func feed(_ sample: Float) -> AudioEvent? {
+      [sample].withUnsafeBufferPointer { vad.feed($0, hang: hang, capturing: true) }
+    }
+    for _ in 0..<3 { _ = feed(0.1) }
+    for _ in 0..<49 { #expect(feed(0) == nil) }
+    for _ in 0..<90 { #expect(feed(0.1) == nil) }
+    for _ in 0..<49 { #expect(feed(0) == nil) }
+    #expect(feed(0) == .vadEnd)
+
+    for _ in 0..<3 { _ = feed(0.1) }
+    for _ in 0..<40 { #expect(feed(0) == nil) }
+    hang = RecognitionPolicy.captureHangMs("repeat after me", state: .capturing(.wake, turn: 1))
+    for _ in 0..<69 { #expect(feed(0) == nil) }
+    #expect(feed(0) == .vadEnd)
+  }
+
   @Test func tone() {
     var v = EnergyVAD()
     func feed(_ x: [Float]) -> AudioEvent? { x.withUnsafeBufferPointer { v.feed($0, hang: 600) } }
@@ -933,5 +987,35 @@ struct EngineRecoveryTests {
         lastFrame: at(1000), startedAt: t0, now: at(15_100))
       #expect(resumed)
     }
+  }
+}
+
+struct SpeechVoiceTests {
+  private final class Catalog: VoiceCatalog {
+    var scans = 0, best = "first"
+    func voices() -> [VoiceInfo] {
+      scans += 1
+      return [VoiceInfo(best, "Voice", 1)]
+    }
+  }
+
+  @Test @MainActor func fallbackVoiceTracksCatalogChangesAndExplicitSelection() {
+    let catalog = Catalog(), center = NotificationCenter()
+    let selection = SpeechVoiceSelection(catalog, center: center)
+    func resolve(_ id: String) -> String? { id == "missing" || id.isEmpty ? nil : id }
+    #expect(selection.voice("chosen", using: resolve) == "chosen")
+    #expect(catalog.scans == 0)
+    #expect(selection.voice("", using: resolve) == "first")
+    #expect(selection.voice("missing", using: resolve) == "first")
+    #expect(selection.voice("chosen", using: resolve) == "chosen")
+    #expect(catalog.scans == 1)
+    catalog.best = "second"
+    center.post(name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
+    #expect(selection.voice("", using: resolve) == "second")
+    #expect(catalog.scans == 2)
+    // Removal can race the notification. Retry the catalog when the cached ID fails.
+    catalog.best = "third"
+    #expect(selection.voice("") { $0 == "third" ? $0 : nil } == "third")
+    #expect(catalog.scans == 3)
   }
 }

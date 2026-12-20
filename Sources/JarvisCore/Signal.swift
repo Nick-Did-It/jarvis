@@ -81,6 +81,30 @@ public enum RecognitionPolicy {
   public static let captureLimit: Duration = .seconds(30)
   static let captureQuietMs = 2200
 
+  fileprivate static let commandQuietMs = 1000
+
+  public static func isTimeQuestion(_ text: String) -> Bool {
+    let normalized = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
+    return [
+      "what time is it", "whats the time", "what time is it right now", "tell me the time",
+    ].contains(normalized)
+  }
+
+  // Shorten only measured silence. A stalled recognizer can still be hearing speech.
+  public static func captureHangMs(_ partial: String, state: AudioState) -> Int {
+    guard case .capturing(let trigger, _) = state, trigger != .pushToTalk(hold: true),
+      !partial.isEmpty, partial.utf8.count <= 100
+    else { return captureQuietMs }
+    if isTimeQuestion(partial) { return commandQuietMs }
+    switch parseTier0(partial) {
+    case .command(.t3Status), .command(.repeatLast), .command(.usageSummary),
+      .command(.mute), .command(.goQuiet):
+      return commandQuietMs
+    // "Stop" and "scroll down" can still become different commands.
+    default: return captureQuietMs
+    }
+  }
+
   public static func partialTimeout(bareWake: Bool = false) -> Duration {
     .milliseconds(bareWake ? 1800 : captureQuietMs)
   }
@@ -118,7 +142,9 @@ public struct EnergyVAD {
     if speaking {
       speakingFrames += 1
       frames = rms < floor * 2 ? frames + 1 : 0
-      if frames * 20 >= (capturing ? RecognitionPolicy.captureQuietMs : hang) {
+      // Ignore the listening and confirmation hang times during dictation.
+      let dictating = capturing && hang != RecognitionPolicy.commandQuietMs
+      if frames * 20 >= (dictating ? RecognitionPolicy.captureQuietMs : hang) {
         frames = 0
         speakingFrames = 0
         speaking = false

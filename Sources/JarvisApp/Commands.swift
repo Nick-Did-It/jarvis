@@ -159,10 +159,7 @@ extension Orchestrator {
             say(rest.joined(separator: " "), localOnly: true)
             return
           }
-          let cleanText = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
-          if [
-            "what time is it", "whats the time", "what time is it right now", "tell me the time",
-          ].contains(cleanText) {
+          if RecognitionPolicy.isTimeQuestion(text) {
             say("It's " + Date().formatted(date: .omitted, time: .shortened) + ".")
             return
           }
@@ -429,12 +426,13 @@ extension Orchestrator {
       await control(
         plus ? "zoom in" : "zoom out", .keyCombo(key: plus ? .plus : .minus, modifiers: [.command]))
     case .t3Status(let query):
-      let (ctx, stale) = try await cache.read(m.config.projects)
+      let result = try await cache.status(m.config.projects, lockFiles: m.config.lockFiles)
       try Task.checkCancellation()
       clock.record(.t3CacheRead)
-      let report = Status.report(ctx.threads, query: query)
+      let report = Status.report(
+        result.threads, query: query, stale: result.stale, partial: result.partial)
       conversation.lastThreads = report.listed
-      acknowledge((stale ? "Last known status. " : "") + report.summary)
+      acknowledge(report.summary)
     case .readWaitingQuestion(let index):
       let (ctx, _) = try await cache.read(m.config.projects)
       try Task.checkCancellation()
