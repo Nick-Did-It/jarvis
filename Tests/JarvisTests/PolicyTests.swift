@@ -583,3 +583,19 @@ struct EscapeHotkeyTests {
     }
   }
 }
+
+struct LocalOnlySettingTests {
+  @Test func aDamagedSwitchStaysLocal() throws {
+    func decode(_ json: String) throws -> Config {
+      try JSONDecoder().decode(Config.self, from: Data(json.utf8))
+    }
+    for value in ["\"yes\"", "1", "0", "null", "{}", "\"\""] {
+      let config = try decode(#"{"brainChoice":"claudeHaiku","strictLocalOnly":"# + value + "}")
+      #expect(config.strictLocalOnly, "\(value)")
+      #expect(config.effectiveBrain == .appleOnDevice && config.brainChoice == .claudeHaiku)
+    }
+    #expect(try !decode(#"{"brainChoice":"claudeHaiku"}"#).strictLocalOnly)
+    #expect(try !decode(#"{"strictLocalOnly":false}"#).strictLocalOnly)
+    #expect(try decode(#"{"strictLocalOnly":true}"#).strictLocalOnly)
+  }
+}

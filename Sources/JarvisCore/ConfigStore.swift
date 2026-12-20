@@ -78,7 +78,9 @@ public struct Config: Codable, Equatable, Sendable {
     let def = Config()
     localFirstRouting = (try? c.decodeIfPresent(Bool.self, forKey: .localFirstRouting)) ?? false
     voiceConfirmOnWake = (try? c.decodeIfPresent(Bool.self, forKey: .voiceConfirmOnWake)) ?? false
-    strictLocalOnly = (try? c.decodeIfPresent(Bool.self, forKey: .strictLocalOnly)) ?? false
+    // A damaged value must not switch cloud access back on. Only a missing key means off.
+    strictLocalOnly = c.contains(.strictLocalOnly)
+      ? (try? c.decode(Bool.self, forKey: .strictLocalOnly)) ?? true : false
     checkUpdatesWeekly = (try? c.decodeIfPresent(Bool.self, forKey: .checkUpdatesWeekly)) ?? false
     lastUpdateCheck = try? c.decodeIfPresent(Date.self, forKey: .lastUpdateCheck)
     speechRate = Self.rate((try? c.decodeIfPresent(Double.self, forKey: .speechRate)) ?? 1)
