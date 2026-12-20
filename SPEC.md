@@ -425,7 +425,7 @@ public func requiredPermissions(_ mode: ComputerUseMode?) -> Set<Permission>
 
 Rules:
 - At launch, request only microphone and speech recognition. Do not call `CGRequestScreenCaptureAccess`, `SCShareableContent.current`, `AXIsProcessTrustedWithOptions(prompt: true)`, or create event taps. Calling `SCShareableContent` alone triggers the screen prompt.
-- `SetupPolicy` in JarvisCore owns the guided setup. Microphone and Speech Recognition prompts appear after the person clicks Allow. `Config.activeMode` is nil for a saved Background or Drive mode until setup is finished, which needs every permission, a running event tap and a double-Esc the tap has seen. Raise `SetupPolicy.version` only when people must review a new rule.
+- `SetupPolicy` in JarvisCore owns the guided setup. Microphone and Speech Recognition prompts appear after the person clicks Allow. `Config.activeMode` is nil for Background or Drive until `controlChecked` is set, which needs every permission, a running event tap and a double-Esc the tap has seen. Turning on either mode later brings setup back. Raise `SetupPolicy.version` only when people must review a new rule.
 - These calls live only in `JarvisControl/PermissionsBroker.swift` and run only after the user turns Computer Use on in Settings and presses the grant button. Lint-enforced (9.19).
 - Guide and dry-run use AX element frames when Accessibility is granted (precise), else vision only.
 - Event taps use `CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, …)`. Check `CGPreflightListenEventAccess()`. If the tap cannot be created, Drive refuses to start (fail closed). Check in live test C whether Input Monitoring is also required.

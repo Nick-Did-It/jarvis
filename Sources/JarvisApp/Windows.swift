@@ -420,6 +420,7 @@ struct SettingsView: View {
           if m.controlPaused {
             Text("\(m.config.mode?.label ?? "Drive") is paused until you finish setup.")
               .foregroundStyle(.orange)
+            Button("Finish setup…") { m.openSetup?() }
           }
           LabeledContent("Wake-word approvals",
             value: m.config.voiceConfirmOnWake ? "Click or spoken yes" : "Click only")
@@ -609,7 +610,7 @@ private final class ConfirmationPanel: NSPanel {
     }
     settings.title = "Jarvis"
     settings.isReleasedWhenClosed = false
-    m.settings = { [weak self] in
+    let showWindow = { [weak self] in
       guard let self else { return }
       self.popover.performClose(nil)
       self.model.refreshLoginItem()
@@ -625,10 +626,14 @@ private final class ConfirmationPanel: NSPanel {
       self.model.refreshKeys()
       self.settings.makeKeyAndOrderFront(nil)
     }
+    m.settings = { [weak m] in
+      m?.setupStep = nil
+      showWindow()
+    }
     m.openSetup = { [weak m] in
       guard let m else { return }
       m.setupStep = m.setupStep ?? .permissions
-      m.settings?()
+      showWindow()
     }
     m.closeSettings = { [weak self] in self?.settings.close() }
     panel.cancel = { [weak m] in

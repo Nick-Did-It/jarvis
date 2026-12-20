@@ -13,6 +13,7 @@ struct SetupPolicyTests {
     c.mode = mode
     c.driveEnabled = mode == .drive
     c.setupVersion = setup
+    c.controlChecked = setup > 0
     return c
   }
 
@@ -90,6 +91,31 @@ struct SetupPolicyTests {
     }
     #expect(SetupPolicy.finish(config(nil), SetupProgress()).mode == nil)
     #expect(SetupPolicy.finish(config(.guide), SetupProgress()).mode == .guide)
+  }
+
+  // Someone can finish a voice-only setup and turn Drive on in Settings weeks later.
+  @Test func turningOnControlLaterStillNeedsTheStopTest() {
+    var c = SetupPolicy.finish(config(nil), SetupProgress())
+    #expect(!c.needsSetup && !c.controlChecked)
+    for mode: ComputerUseMode in [.background, .drive] {
+      c.mode = mode
+      c.driveEnabled = mode == .drive
+      #expect(c.needsSetup && c.activeMode == nil)
+    }
+    for mode: ComputerUseMode in [.dryRun, .guide] {
+      c.mode = mode
+      #expect(!c.needsSetup && c.activeMode == mode)
+    }
+    // Once checked, switching modes does not ask again.
+    var progress = SetupProgress()
+    progress.grants = everything
+    progress.monitorActive = true
+    progress.sawDoubleEsc = true
+    var done = SetupPolicy.finish(config(.background), progress)
+    done.mode = .dryRun
+    done = SetupPolicy.finish(done, SetupProgress())
+    done.mode = .drive
+    #expect(!done.needsSetup && done.activeMode == .drive)
   }
 
   @Test func movingThroughStepsFollowsTheChosenMode() {

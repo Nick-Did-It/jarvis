@@ -47,9 +47,12 @@ public enum SetupPolicy {
   public static func finish(_ config: Config, _ progress: SetupProgress) -> Config {
     var done = config
     done.setupVersion = version
-    if config.mode?.postsInput == true, !controlReady(config, progress) {
-      done.mode = .dryRun
-      done.driveEnabled = false
+    if config.mode?.postsInput == true {
+      done.controlChecked = controlReady(config, progress)
+      if !done.controlChecked {
+        done.mode = .dryRun
+        done.driveEnabled = false
+      }
     }
     return done
   }
@@ -58,8 +61,11 @@ extension ComputerUseMode {
   public var postsInput: Bool { self == .background || self == .drive }
 }
 extension Config {
-  public var needsSetup: Bool { setupVersion < SetupPolicy.version }
-  /// The mode Jarvis may use right now. A saved Background or Drive choice waits for setup.
+  /// Turning on Background or Drive later brings setup back until the stop has been tested.
+  public var needsSetup: Bool {
+    setupVersion < SetupPolicy.version || (mode?.postsInput == true && !controlChecked)
+  }
+  /// The mode Jarvis may use right now. Background and Drive wait for setup.
   public var activeMode: ComputerUseMode? {
     needsSetup && mode?.postsInput == true ? nil : mode
   }

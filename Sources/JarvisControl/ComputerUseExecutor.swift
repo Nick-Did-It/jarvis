@@ -52,7 +52,7 @@ import JarvisCore
     openApp: (String) async throws -> Void, visionCheck: () async throws -> Void,
     plan: Plan, confirm: Confirm
   ) async throws -> String {
-    guard let mode = config.mode, broker.authorizedForControl,
+    guard let mode = config.activeMode, broker.authorizedForControl,
       mode != .drive || config.driveEnabled,
       let front = NSWorkspace.shared.frontmostApplication, var id = front.bundleIdentifier,
       !denied(id)
