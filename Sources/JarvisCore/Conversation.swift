@@ -122,12 +122,15 @@ public struct Conversation: Sendable {
   }
 
   // Call only after dispatch succeeds. Neither the dictation nor the agent's reply belongs here.
-  public mutating func recordDelivery(_ action: PendingAction) -> String {
+  public mutating func recordDelivery(
+    _ action: PendingAction, startedThreadID: String? = nil
+  ) -> String {
     switch action.kind {
     case .t3Start(let plan):
       let agent = action.harnessKind == .t3 ? plan.preset.rawValue.capitalized : action.harnessKind.label
       let target = "\(agent) thread in \(plan.project.name)"
       append("Start " + target, "Started " + target + ".")
+      pendingThreadID = action.harnessKind == .t3 ? startedThreadID : nil
       activeProject = plan.project
       activeThread = nil
       lastThreads = []
@@ -140,10 +143,20 @@ public struct Conversation: Sendable {
     }
   }
 
+  // The list can arrive after a new turn, a new start in the same project, or a reset.
+  private var pendingThreadID: String?
+  public mutating func attachStartedThread(_ thread: ThreadSummary) {
+    guard activeThread == nil, thread.parentThreadId == nil, pendingThreadID == thread.threadId
+    else { return }
+    pendingThreadID = nil
+    activeThread = thread
+  }
+
   private var turns = [Exchange]()
   private var lastActivity: Instant?
   public init() {}
   public mutating func touch(at now: Instant = .now) {
+    pendingThreadID = nil
     if let lastActivity, lastActivity.duration(to: now) >= .seconds(300) { clear() }
     lastActivity = now
   }

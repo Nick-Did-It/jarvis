@@ -851,7 +851,7 @@ import JarvisT3
         let receipt = try await runner.dispatch(p, input: input, context: context, kill: kill)
         clock.record(.t3CliEnd)
         try Task.checkCancellation()
-        let acknowledgement = conversation.recordDelivery(p)
+        let acknowledgement = conversation.recordDelivery(p, startedThreadID: receipt.threadId)
         switch p.kind {
         case .t3Send(let plan):
           if m.config.harnessKind != .t3, let project = await cache.project(for: plan.thread),
@@ -860,6 +860,15 @@ import JarvisT3
           } else {
             try await remember(plan.thread)
           }
+        case .t3Start(let plan) where p.harnessKind == .t3:
+          // The receipt verifies delivery. The slower list is only for follow-up references.
+          say(acknowledgement, localOnly: true)
+          if let id = receipt.threadId, let thread = await cache.startedThread(id, in: plan.project) {
+            try Task.checkCancellation()
+            conversation.attachStartedThread(thread)
+          }
+          if !Task.isCancelled { prefetch() }
+          return
         case .t3Start(let plan):
           if let threadID = receipt.threadId {
             let thread = await cache.startedThread(threadID, in: plan.project)
