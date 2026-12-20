@@ -8,7 +8,7 @@ private final class QuickFake: QuickLanguageBrain, @unchecked Sendable {
   var isAvailable: Bool { true }
   var quick = RouterDecisionSnapshot("reply", "Paris.")
   var failure: Error?
-  var quickCalls = 0, fullCalls = 0, resets = 0
+  var quickCalls = 0, fullCalls = 0
   func quickDecision(_ text: String) async throws -> RouterDecisionSnapshot {
     quickCalls += 1
     if let failure { throw failure }
@@ -21,49 +21,11 @@ private final class QuickFake: QuickLanguageBrain, @unchecked Sendable {
       stream.finish()
     }
   }
-  func resetSession() { resets += 1 }
+  func resetSession() {}
   func summarizeTool(question: String, output: String) async throws -> String { throw ErrorCode.invalid }
 }
 
 struct QuickBrainTests {
-  @Test func quickPrewarmSettings() {
-    func allowed(_ choice: BrainChoice, localFirst: Bool = false, state: AudioState = .listening,
-      history: Bool = false, partial: String = "") -> Bool {
-      BrainRouter.canPrewarm(choice: choice, localFirst: localFirst, state: state,
-        hasHistory: history, partial: partial)
-    }
-    #expect(allowed(.appleOnDevice))
-    #expect(allowed(.claudeHaiku, localFirst: true))
-    #expect(!allowed(.geminiFlash))
-    #expect(!allowed(.ollamaQwen, localFirst: true))
-    #expect(!allowed(.appleOnDevice, history: true))
-    #expect(!allowed(.appleOnDevice, state: .muted(.studioManual)))
-    #expect(!allowed(.appleOnDevice, state: .muted(.manual)))
-    #expect(!allowed(.appleOnDevice, partial: "ask Qwen to help"))
-    #expect(!allowed(.appleOnDevice, partial: "use Ollama"))
-    #expect(!allowed(.appleOnDevice, partial: "six times two"))
-    #expect(!allowed(.appleOnDevice, partial: "compare my builds"))
-  }
-
-  @Test func quickSessionDropsBeforeRunningQwen() async throws {
-    let apple = QuickFake()
-    let router = BrainRouter(apple, FakeServer()) { resources() }
-    _ = try await router.route("ask Qwen to help", context: .init(), choice: .claudeHaiku, localFirst: true)
-    _ = try await router.route("hello", context: .init(), choice: .ollamaQwen)
-    #expect(apple.resets == 2 && apple.quickCalls == 0 && apple.fullCalls == 0)
-  }
-
-  @Test func quickSessionIsSingleUse() {
-    let slot = QuickSessionSlot<Int>()
-    slot.replace(1)
-    slot.replace(2)
-    #expect(slot.take() == 2)
-    #expect(slot.take() == nil)
-    slot.replace(3)
-    slot.replace(nil)
-    #expect(slot.take() == nil)
-  }
-
   @Test @MainActor func quickLocalAnswerAndLaunch() async throws {
     let apple = QuickFake()
     let client = CloudBrainClient(spend: SpendTracker(), stub: CloudStub.self) { _ in

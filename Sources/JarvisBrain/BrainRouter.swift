@@ -39,10 +39,7 @@ public actor BrainRouter {
   public func monitor() {
     let source = DispatchSource.makeMemoryPressureSource(
       eventMask: [.warning, .critical], queue: .global(qos: .userInitiated))
-    source.setEventHandler { [weak self, brain] in
-      brain.resetSession()
-      Task { await self?.stop() }
-    }
+    source.setEventHandler { [weak self] in Task { await self?.stop() } }
     source.resume()
     pressure = source
   }
@@ -197,18 +194,7 @@ public actor BrainRouter {
     let normalized = TextCleaner.normalize(text)
     return excludedWords.isDisjoint(with: normalized.split(separator: " "))
       && !normalized.hasPrefix("how old ") && !normalized.contains("mean of ")
-      && !requestsLocalModel(normalized)
-  }
-
-  private static func requestsLocalModel(_ normalized: String) -> Bool {
-    localPrefixes.contains { (normalized + " ").hasPrefix($0) }
-  }
-
-  public static func canPrewarm(
-    choice: BrainChoice, localFirst: Bool, state: AudioState, hasHistory: Bool, partial: String
-  ) -> Bool {
-    !state.isMuted && !hasHistory && (choice == .appleOnDevice || (choice.provider != nil && localFirst))
-      && (partial.isEmpty || (simpleTurn(partial) && quickSubject(partial)))
+      && !localPrefixes.contains { (normalized + " ").hasPrefix($0) }
   }
 
   public static func simpleTurn(_ text: String, lastToolName: String? = nil) -> Bool {
@@ -288,7 +274,6 @@ public actor BrainRouter {
     let choice: BrainChoice = strictLocalOnly ? .appleOnDevice : choice
     let explicit = strictLocalOnly ? nil : Self.explicitLocalPrompt(text)
     if choice == .ollamaQwen || explicit != nil {
-      (brain as? any QuickLanguageBrain)?.resetSession()
       let input = explicit ?? text
       do {
         try await checkResources()

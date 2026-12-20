@@ -375,13 +375,6 @@ import JarvisT3
       self.windows.refresh()
     }
   }
-  private func prewarmApple(_ partial: String = "") {
-    guard BrainRouter.canPrewarm(choice: m.config.effectiveBrain, localFirst: m.config.useLocalFirst,
-      state: m.state, hasHistory: conversation.hasHistory, partial: partial)
-    else { return }
-    apple.prewarm()
-  }
-
   func turn() {
     cfg.turn &+= 1
     clock = TurnClock(cfg.turn)
@@ -406,7 +399,6 @@ import JarvisT3
         clock.record(.pttDown)
         prefetch()
         event(.pttDown)
-        if case .capturing = m.state { prewarmApple() }
       } else {
         clock.record(.pttUp)
         event(.pttUp)
@@ -491,7 +483,6 @@ import JarvisT3
     }
     if old != new {
       if new == .listening {
-        apple.resetSession()
         // Keep short-term conversation memory across turns until the 5-minute idle timeout or mute.
         m.caption = "Ready. Say \"Jarvis\" or use push-to-talk."
       } else if case .muted(.studioAuto(let cause)) = new {
@@ -564,7 +555,6 @@ import JarvisT3
     event(.bargeIn(.voice))
   }
   func abortTurn() {
-    apple.resetSession()
     stopSpeech()
     job?.cancel()
     job = nil
@@ -715,7 +705,6 @@ import JarvisT3
       prefetch()
       m.heard = wake.remainder ?? ""
       event(.wakeMatched(remainder: wake.remainder))
-      prewarmApple(wake.remainder ?? "")
       partialQuietDeadline = Instant.now.advanced(
         by: RecognitionPolicy.partialTimeout(bareWake: wake.remainder == nil))
     }
