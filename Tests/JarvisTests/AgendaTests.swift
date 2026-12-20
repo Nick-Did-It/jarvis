@@ -60,6 +60,10 @@ struct AgendaParserTests {
       "remind me to call Sam tomorrow 5:30", "remind me to call Sam at 5 about the invoice",
       "add meeting to my calendar tomorrow from 2 to 3",
       "remind me at 5 to call Sam", "remind me to call Sam at 5",
+      "remind me to call Sam at half five", "remind me to call Sam at half past five",
+      "remind me tomorrow at half past five p.m. to call Sam", "remind me to call Sam by quarter to six",
+      "remind me to call Sam at a quarter past 5 in the evening", "remind me to call Sam at 5 past 4",
+      "remind me to call Sam at twenty-five to six tomorrow", "remind me to rest in a quarter of an hour",
       "add lunch with Sam to my calendar"] {
       #expect(parse(text) == .unclear(.time), "\(text)")
     }
@@ -104,6 +108,8 @@ struct AgendaParserTests {
         reminder("meet Sam at 5 Main Street", day(1), allDay: true)),
       ("remind me tomorrow at 3 pm call Sam", reminder("call Sam", day(1, 15))),
       ("remind me to rest in a half hour", reminder("rest", now.addingTimeInterval(1800))),
+      ("remind me to move 2 to 3 boxes", reminder("move 2 to 3 boxes", nil)),
+      ("remind me to sell half ten times", reminder("sell half ten times", nil)),
       ("Okay, remind me to call Sam tomorrow at 3 pm", reminder("call Sam", day(1, 15))),
     ] { #expect(parse(text) == expected, "\(text)") }
     #expect(parse("add a call to my calendar tomorrow from 12 to 1 pm")
