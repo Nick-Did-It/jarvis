@@ -7,6 +7,11 @@ public final class SpeechRecognizerLoop: SpeechRecognizing {
   private var task: SFSpeechRecognitionTask?, request: SFSpeechAudioBufferRecognitionRequest?,
     generation = 0
   public var onPartial: ((String) -> Void)?, onFinal: ((String) -> Void)?, onFailure: (() -> Void)?
+  /// Off while waiting for the wake word, so earlier room talk is dropped.
+  public var joinsSegments = false
+  private var joiner = SegmentJoiner()
+  /// Timed words of the segment that just closed. Empty while one is still open.
+  public private(set) var closedWords = [HeardWord]()
   public var available: Bool { recognizer?.supportsOnDeviceRecognition == true }
   public init(localeID: String = SpeechLocale.defaultID) {
     setLocale(localeID)
@@ -45,9 +50,18 @@ public final class SpeechRecognizerLoop: SpeechRecognizing {
       DispatchQueue.main.async {
         guard let self, self.generation == id else { return }
         if let result {
-          let text = result.bestTranscription.formattedString
+          // Only a closed segment carries metadata and word times.
+          let closes = result.isFinal || result.speechRecognitionMetadata != nil
+          let spoken = result.bestTranscription
+          let words = !closes ? [] : spoken.segments.map {
+            HeardWord($0.substring, $0.timestamp, $0.timestamp + $0.duration)
+          }
+          self.closedWords = words
+          let text = self.joiner.add(
+            spoken.formattedString, words: words, closes: closes, joins: self.joinsSegments)
           if result.isFinal {
             self.cancel()
+            self.closedWords = words
             self.onFinal?(text)
             return
           }
@@ -76,6 +90,8 @@ public final class SpeechRecognizerLoop: SpeechRecognizing {
   }
   public func cancel() {
     generation += 1
+    joiner = SegmentJoiner()
+    closedWords = []
     task?.cancel()
     task = nil
     request = nil

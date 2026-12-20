@@ -25,8 +25,8 @@ extension Orchestrator {
     cancelRecognition()
     turn()
     routeUsed = .local
-    event(.noticeReady)
     m.lastNotice = text
+    event(.noticeReady)
     conversation.touch()
     sessionStart = .now
     conversation.announcedThread = announced

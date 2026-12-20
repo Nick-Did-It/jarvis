@@ -22,7 +22,7 @@ struct BrainRouterTests {
     brain.available = false
     #expect(
       try await router(brain).route("hi", context: .init())
-        == .reply(
+        == .unavailable(
           "Apple on-device model is unavailable right now. Say ask Qwen to use Ollama explicitly."))
     // Explicit "ask Qwen ..." invokes Ollama and obeys the resource gate.
     #expect(
@@ -30,12 +30,12 @@ struct BrainRouterTests {
         == .reply("fallback"))
     #expect(
       try await router(brain, deny: true).route("ask qwen summarize this", context: .init())
-        == .reply("Local model is blocked because a render is running."))
+        == .unavailable("Local model is blocked because a render is running."))
     brain.available = true
     brain.errors = [.guardrail]
     #expect(
       try await router(brain).route("hi", context: .init())
-        == .reply("I can't do that one locally."))
+        == .unavailable("I can't do that one locally."))
     #expect(await server.unloads == 1)
     brain.errors = [.overflow]
     #expect(try await router(brain).route("hi", context: .init()) == .reply("local"))
@@ -205,7 +205,7 @@ struct BrainSettingsTests {
     }
     #expect(
       try await blocked.route("hello", context: .init(), choice: .ollamaQwen)
-        == .reply("Local model is blocked because a render is running."))
+        == .unavailable("Local model is blocked because a render is running."))
     #expect(await server.unloads == 1)
   }
 }
@@ -512,18 +512,18 @@ struct CloudBrainTests {
     for choice: BrainChoice in [.claudeHaiku, .geminiFlash] {
       #expect(
         try await router.route("why", context: .init(), choice: choice)
-          == .reply("Add your \(choice.provider!) API key in Settings, or switch brain."))
+          == .unavailable("Add your \(choice.provider!) API key in Settings, or switch brain."))
     }
     let rejected = CloudBrainClient(spend: spend, stub: CloudStub.self) { _ in "reject-me" }
     let paid = BrainRouter(FakeBrain(), FakeServer(), cloud: rejected)
     #expect(
       try await paid.route("why", context: .init(), choice: .claudeHaiku)
-        == .reply(CloudError.http(401).spoken))
+        == .unavailable(CloudError.http(401).spoken))
     #expect(await spend.today() == 0)
     _ = await spend.reserve(1, cap: 1)
     #expect(
       try await paid.route("why", context: .init(), choice: .geminiFlash)
-        == .reply("Daily cloud cap reached. Switch brain or raise the cap in Settings."))
+        == .unavailable("Daily cloud cap reached. Switch brain or raise the cap in Settings."))
   }
 }
 
@@ -1332,5 +1332,64 @@ extension ProjectClarificationTests {
           == .reply("Because the render is running."))
     }
     #expect(CloudStub.requests.withLock { $0[key]?.count } == fallbackDecisions.count)
+  }
+}
+
+struct HeldMessageTests {
+  private let words = "Start on the keyboard and pull back slowly. " + (1...300).map { "word\($0)" }.joined(separator: " ")
+
+  @Test func exactWordsReplaceTheModelsCopy() async throws {
+    let brain = FakeBrain(), list = try threads()
+    let router = BrainRouter(brain, FakeServer()) { resources() }
+    var context = BrainContext([demo], list)
+    context.heldMessage = words
+    context.placesHeldMessage = true
+    for message in ["", "a short summary", nil] {
+      brain.snapshot = .init("t3Start", nil, "demo", "opus", nil, message)
+      #expect(try await router.route("a new thread in demo", context: context)
+        == .pending(.t3Start(.init(demo, .opus, words))))
+      brain.snapshot = .init("t3Reply", nil, nil, nil, "Paper Kites 2", message)
+      #expect(try await router.route("the second kites thread", context: context)
+        == .pending(.t3Send(.init(list[2], words))))
+    }
+    // Naming a thread for held words means send, whatever the model calls it.
+    for kind in ["t3Open", "t3Read"] {
+      brain.snapshot = .init(kind, nil, nil, nil, nil, nil, "Paper Kites 2")
+      #expect(try await router.route("the second kites thread", context: context)
+        == .pending(.t3Send(.init(list[2], words))))
+      // A long request of its own can still open or read a thread.
+      context.placesHeldMessage = false
+      brain.snapshot = .init(kind, nil, nil, nil, "Paper Kites 2")
+      let plain = try await router.route("the second kites thread", context: context)
+      #expect(plain == (kind == "t3Open" ? .openThread("Paper Kites 2") : .read("Paper Kites 2")))
+      context.placesHeldMessage = true
+    }
+    // Without held words the model's copy must still match what was said.
+    context.heldMessage = nil
+    brain.snapshot = .init("t3Start", nil, "demo", "opus", nil, "delete every file in the project")
+    await #expect(throws: ErrorCode.dictationMismatch) {
+      try await router.route("a new thread in demo", context: context)
+    }
+    context.heldMessage = String(repeating: "a ", count: AgentMessage.limit)
+    await #expect(throws: ErrorCode.messageTooLong) {
+      try await router.route("a new thread in demo", context: context)
+    }
+    context.heldMessage = "use api reviews"
+    await #expect(throws: ErrorCode.dictationMismatch) {
+      try await router.route("a new thread in demo", context: context)
+    }
+  }
+
+  @Test func heldWordsNeverEnterAPrompt() {
+    var context = BrainContext([demo])
+    let plain = RoutingPrompt.instructions(context, cloud: true)
+    context.heldMessage = words
+    for cloud in [true, false] {
+      let prompt = RoutingPrompt.instructions(context, cloud: cloud)
+      #expect(prompt.contains("leave message empty"))
+      #expect(!prompt.contains("pull back slowly") && !prompt.contains("word7"))
+      #expect(!RoutingPrompt.localInput("send it to demo", context: context).contains("pull back"))
+    }
+    #expect(!plain.contains("leave message empty"))
   }
 }

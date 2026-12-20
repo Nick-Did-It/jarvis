@@ -4,7 +4,8 @@ public enum ErrorCode: Int, Error, Sendable {
   case asrOnDeviceUnavailable = 1
   case ollamaUnreachable, t3ProjectUnknown, t3ServerDown, timeout, invalid, guardrail, overflow,
     unavailable, denied, audio, permission, ambiguous
-  case emptyReply, unknownKind, appNotFound, unknownTool, missingThreadRef, dictationMismatch
+  case emptyReply, unknownKind, appNotFound, unknownTool, missingThreadRef, dictationMismatch,
+    messageTooLong
 }
 public enum Earcon: Sendable { case listen, done, cancel, error }
 public struct VoiceInfo: Sendable, Identifiable {
@@ -71,6 +72,10 @@ public struct Msg: Encodable, Sendable {
 }
 public struct BrainContext: Sendable {
   public var harnessKind = HarnessKind.t3
+  /// The exact words for an agent, already spoken. They replace the model's copy and never enter a prompt.
+  public var heldMessage: String?
+  /// This request only says where the held message goes.
+  public var placesHeldMessage = false
   public var references = Conversation()
   public var tools: [LocalTool] = []
   public var apps = [String]()
@@ -157,5 +162,7 @@ public typealias Instant = ContinuousClock.Instant
 public struct AudioConfig: Sendable {
   public var turn: UInt32 = 1, pttStart: Instant?, readbackEnd: Instant?, timeout = 12,
     reprompted = false, voiceProcessing = true
+  /// Back and forth with no wake word until someone ends it. Waiting is still `.listening`.
+  public var onCall = false
   public init() {}
 }

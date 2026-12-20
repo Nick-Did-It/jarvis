@@ -127,6 +127,28 @@ extension BrainContext {
     return latest?.project
   }
 
+  /// The project a new thread goes to when nobody names one.
+  public var defaultProject: Project? {
+    if let active = references.activeProject, projects.contains(active) { return active }
+    return recentProject ?? (projects.count == 1 ? projects[0] : nil)
+  }
+
+  public func project(exactly name: String) -> Project? {
+    let name = TextCleaner.normalize(name)
+    let found = projects.filter { $0.spokenNames.contains(name) }
+    return found.count == 1 ? found[0] : nil
+  }
+
+  /// The thread a message may go to. Names must match closely, since this is a send.
+  public func sendTarget(_ reference: String) -> ThreadSummary? {
+    guard let thread = references.resolve(reference, in: threads),
+      harnessKind == .t3
+        ? allowedProviders.contains(thread.providerInstanceId)
+        : thread.providerInstanceId == harnessKind.rawValue
+    else { return nil }
+    return thread
+  }
+
   public func project(_ name: String) -> Project? {
     let normalized = TextCleaner.normalize(name)
     let names = projects.map(\.spokenNames)

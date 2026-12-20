@@ -79,6 +79,17 @@ public enum RecognitionPolicy {
   }
 
   public static let captureLimit: Duration = .seconds(30)
+  /// An open call ends by itself after this long without a word from anyone.
+  public static let callIdleLimit: Duration = .seconds(1800)
+  /// How long a capture that waits for the person goes on without a new word.
+  public static let openQuietLimit: Duration = .seconds(120)
+  public static func expired(
+    _ trigger: CaptureTrigger, start: Instant, lastWords: Instant, now: Instant
+  ) -> Bool {
+    // Not `start`, because the recognizer can stop and start again while nobody is talking.
+    trigger.staysOpen ? lastWords.duration(to: now) >= openQuietLimit
+      : start.duration(to: now) >= captureLimit
+  }
   static let captureQuietMs = 2200
 
   fileprivate static let commandQuietMs = 1000
@@ -179,6 +190,13 @@ public struct WakeBudget: Sendable {
   public init() {}
   public static func quietUntil(after soundStart: Instant, end: Instant) -> Instant? {
     soundStart.duration(to: end) >= .seconds(4) ? end.advanced(by: .milliseconds(250)) : nil
+  }
+
+  /// How much earlier audio a new window may hear, without reaching back into Jarvis's own voice.
+  public static func preRollMs(at time: Instant, voiceTail: Instant?) -> Int {
+    guard let voiceTail else { return 400 }
+    let since = voiceTail.duration(to: time)
+    return since >= .milliseconds(400) ? 400 : max(0, Int(since / .milliseconds(1)))
   }
 
   public enum Window: Equatable, Sendable {

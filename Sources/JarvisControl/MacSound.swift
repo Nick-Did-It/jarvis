@@ -56,7 +56,7 @@ extension VolumeRequest {
     case .query:
       return "Volume is \(Int((current * 100).rounded())) percent." + (output.muted == true ? " Sound is muted." : "")
     case .mute(let mute):
-      if !mute && origin == .roomAudio && current > 0.75 {
+      if !mute && origin != .pushToTalk && current > 0.75 {
         return "Lower the volume to 75 percent or use push-to-talk to unmute."
       }
       guard output.setMuted(mute) else { return unavailable }
@@ -67,7 +67,7 @@ extension VolumeRequest {
     case .up: requested = min(1, current + 0.05)
     case .down: requested = max(0, current - 0.05)
     }
-    let limit = origin == .roomAudio ? max(0.75, current) : 1
+    let limit = origin == .pushToTalk ? 1 : max(0.75, current)
     let target = min(requested, limit)
     guard target == current || output.setVolume(target) else { return unavailable }
     let note = requested > limit ? " Use push-to-talk to go higher." : ""

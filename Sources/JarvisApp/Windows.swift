@@ -10,8 +10,10 @@ import SwiftUI
 @MainActor final class AppModel: ObservableObject {
   @Published var state = AudioState.muted(.permissionMissing)
   @Published var caption = "Starting"
-  @Published var heard = ""
-  @Published var reply = ""
+  @Published var bubble = Bubble()
+  /// Words from thinking out loud that have not gone anywhere yet. Memory only.
+  @Published var thought = ""
+  @Published var onCall = false
   @Published var problem = ""
   @Published var lastNotice = ""
   @Published var timerNotice = ""
@@ -29,7 +31,7 @@ import SwiftUI
   @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
   let installedVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.8")!
+    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.9")!
   @Published var checkingUpdates = false
   @Published var updateStatus: UpdateStatus?
   var checkUpdates: (() -> Void)?
@@ -52,14 +54,16 @@ import SwiftUI
   var dismissTimers: (() -> Void)?
   var stop: (() -> Void)?
   var endCall: (() -> Void)?
-  var canEnd: Bool { state.hasActiveTurn }
+  var closeBubble: (() -> Void)?
+  var stayOnCall: (() -> Void)?, thinkAloud: (() -> Void)?, doneThinking: (() -> Void)?
+  var canEnd: Bool { state.hasActiveTurn || onCall }
   var canStop: Bool {
     switch state {
     case .thinking, .speaking, .acting: true
     default: false
     }
   }
-  var newChat: (() -> Void)?
+  var newChat: (() -> Void)?, restart: (() -> Void)?
   var brainStatus: String {
     let label = "Brain: " + config.effectiveBrain.name
     guard config.effectiveBrain.provider != nil || config.effectiveVoice == .gemini else {
@@ -103,7 +107,7 @@ import SwiftUI
         try KeychainStore.clear(choice)
       }
       if choice == .geminiFlash { voiceWarning = "" }
-      newChat?()
+      restart?()
       keyStatus[choice] = KeychainStore.status(choice)
     } catch { testStatus[choice] = "Couldn't update Keychain. Check the key and Keychain access." }
   }
@@ -155,6 +159,7 @@ import SwiftUI
     switch state {
     case .muted: return "mic.slash"
     case .speaking: return "speaker.wave.2.fill"
+    case .listening where onCall: return "phone.fill"
     case .listening, .followUp: return "mic"
     default: return "waveform.circle.fill"
     }
@@ -165,7 +170,7 @@ import SwiftUI
     case .muted(.studioManual), .muted(.studioAuto): return "Studio"
     case .muted: return "Muted"
     case .capturing: return "Listening"
-    case .listening: return "Ready"
+    case .listening: return onCall ? "On the call" : "Ready"
     case .followUp: return "Listening · \(countdown)s"
     case .thinking: return "Thinking"
     case .acting: return "Computer Use"
@@ -234,6 +239,11 @@ struct StatusView: View {
         .buttonStyle(.borderedProminent)
         .disabled(m.state == .muted(.permissionMissing))
       Button("Talk now") { m.talk?() }.disabled(m.state.isMuted || m.pending != nil)
+      Button(m.state.isThinkingAloud ? "Done thinking" : "Think out loud") {
+        if m.state.isThinkingAloud { m.doneThinking?() } else { m.thinkAloud?() }
+      }.disabled(m.state.isMuted || m.pending != nil)
+      Button("Stay on the call") { m.stayOnCall?() }
+        .disabled(m.state.isMuted || m.pending != nil || m.onCall)
       Button("End call") { m.endCall?() }.disabled(!m.canEnd)
       Button("New chat") { m.newChat?() }
       Button("Test voice") { m.testVoice?() }.disabled(m.state.isMuted || m.pending != nil)
@@ -256,6 +266,43 @@ struct StatusView: View {
 }
 struct HUD: View {
   @ObservedObject var m: AppModel
+  private var callHint: String {
+    if m.state.isThinkingAloud { return "Still on the call." }  // "Goodbye" ends the thought first.
+    let reach = m.config.effectiveBrain.provider.map { " What Jarvis hears can go to \($0)." } ?? ""
+    return "On the call, no wake word needed. Say “goodbye” to end." + reach
+  }
+  private var thoughtHint: some View {
+    if m.thought.count > AgentMessage.limit {
+      Text("Over the \(AgentMessage.limit.formatted()) character limit for an agent message.").foregroundStyle(.orange)
+    } else if m.state.isThinkingAloud {
+      Text("Pause as long as you like. Say “that’s it” or click Done.").foregroundStyle(.secondary)
+    } else {
+      Text(m.config.strictLocalOnly || m.config.projects.isEmpty ? "Not sent. Say “Jarvis, answer it”."
+        : "Not sent. Say “Jarvis, send it to” a project or thread.").foregroundStyle(.secondary)
+    }
+  }
+  /// Every word of the latest request, with the answer under it.
+  private var conversation: some View {
+    var bubble = m.bubble, waiting = false
+    switch m.state {
+    case .listening where !m.thought.isEmpty && bubble.heard != m.thought:
+      bubble = Bubble()
+      bubble.hear(m.thought, turn: 0, exact: true)
+    case .capturing(_, let turn): if !bubble.belongs(to: turn) { bubble = Bubble() }
+    case .speaking(_, followUpAfter: false):
+      bubble = Bubble()
+      bubble.say(m.lastNotice, turn: 0)
+    case .speaking: waiting = bubble.reply.isEmpty
+    default: break
+    }
+    return VStack(alignment: .leading, spacing: 8) {
+      if !bubble.heard.isEmpty { Text(bubble.heard).foregroundStyle(.secondary) }
+      if waiting { Text("Preparing voice…") }
+      if !bubble.reply.isEmpty { Text(bubble.reply) }
+    }
+    .font(.callout).fixedSize(horizontal: false, vertical: true)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
   var body: some View {
     VStack(spacing: 10) {
       HStack(spacing: 8) {
@@ -266,34 +313,64 @@ struct HUD: View {
           .padding(.horizontal, 7).padding(.vertical, 3)
           .background(color.opacity(0.12), in: Capsule()).fixedSize()
         Spacer(minLength: 4)
-        if m.pending == nil && m.canEnd {
+        if m.pending == nil && !m.state.isMuted && (m.state.isThinkingAloud || !m.thought.isEmpty) {
+          if m.state.isThinkingAloud {
+            Button("Done") { m.doneThinking?() }
+              .buttonStyle(.borderedProminent)
+              .controlSize(.small)
+          } else if m.canStop {
+            Button("Stop") { m.stop?() }
+              .buttonStyle(.borderedProminent)
+              .tint(.red)
+              .controlSize(.small)
+          } else {
+            Button("Keep going") { m.thinkAloud?() }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+          }
+          Button("Discard") { m.closeBubble?() }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        } else if m.pending == nil && m.state.hasActiveTurn {
           if m.canStop {
             Button("Stop") { m.stop?() }
               .buttonStyle(.borderedProminent)
               .tint(.red)
               .controlSize(.small)
           }
-          Button("End") { m.endCall?() }
+          // On a call this button is in the row below, where it stays put.
+          if !m.onCall {
+            Button("End") { m.endCall?() }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+          }
+        } else if m.pending == nil && !m.state.isMuted && !m.bubble.isEmpty {
+          Button("Close") { m.closeBubble?() }
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
       }
       TimerBanner(m: m)
-      if m.pending == nil && !m.state.isMuted && (m.state.hasActiveTurn || !m.problem.isEmpty) {
-        Group {
-          if m.state == .listening && !m.problem.isEmpty {
-            Text(m.problem).lineLimit(3)
-          } else if case .speaking = m.state {
-            Text(m.reply.isEmpty ? "Preparing voice…" : m.reply)
-              .lineLimit(4).truncationMode(.head)
-          } else if m.canStop {
-            Text(m.reply.isEmpty ? m.heard : m.reply)
-              .foregroundStyle(m.reply.isEmpty ? .secondary : .primary)
-              .lineLimit(4).truncationMode(.head)
-          } else {
-            Text(m.heard).foregroundStyle(.secondary).lineLimit(2).truncationMode(.head)
+      if m.pending == nil && !m.state.isMuted {
+        if m.state == .listening && !m.problem.isEmpty {
+          Text(m.problem).font(.callout).lineLimit(3).frame(minHeight: 54)
+        } else if m.state.hasActiveTurn || !m.bubble.isEmpty || !m.thought.isEmpty {
+          ViewThatFits(in: .vertical) {
+            conversation
+            ScrollView { conversation }.defaultScrollAnchor(.bottom)
+          }.frame(minHeight: m.state.hasActiveTurn ? 54 : nil, maxHeight: 210)
+        }
+        if m.state.isThinkingAloud || (m.state == .listening && !m.thought.isEmpty) {
+          thoughtHint.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if m.onCall {
+          HStack {
+            Text(callHint).font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("End call") { m.endCall?() }.buttonStyle(.bordered).controlSize(.small)
           }
-        }.font(.callout).multilineTextAlignment(.center).frame(minHeight: 54, maxHeight: 76)
+        }
       }
       if let pending = m.pending {
         ViewThatFits(in: .vertical) {
@@ -553,7 +630,7 @@ struct SettingsView: View {
         }
         Toggle("Tell me when any agent finishes or needs an answer", isOn: $m.config.announceAgents)
         Text(
-          "Says the thread title aloud in the Mac voice, so people nearby can hear it. Stays quiet while muted, in Studio mode or on a call. For one thread, say \"tell me when it's done\" instead."
+          "Says the thread title aloud in the Mac voice, so people nearby can hear it. Stays quiet while muted, in Studio mode or while another call uses your mic. For one thread, say \"tell me when it's done\" instead."
         )
         .font(.caption).fixedSize(horizontal: false, vertical: true)
         Text("Projects").font(.headline)
@@ -727,12 +804,19 @@ private final class ConfirmationPanel: NSPanel {
     model.updateSpend()
     if let b = item.button { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
   }
+  private var fitted = Bubble()
+  /// The bubble grows with the text, checked on the 4 Hz tick instead of on every word.
+  func fit() {
+    if panel.isVisible, fitted != model.bubble { refresh() }
+  }
   func refresh() {
+    fitted = model.bubble
     panel.confirming = model.pending != nil
     item.button?.image = NSImage(
       systemSymbolName: model.symbol, accessibilityDescription: model.label)
     switch model.state {
-    case .listening where !panel.confirming && model.problem.isEmpty && model.timerNotice.isEmpty,
+    case .listening where !panel.confirming && model.problem.isEmpty && model.timerNotice.isEmpty
+      && model.bubble.isEmpty && model.thought.isEmpty && !model.onCall,
       .muted where !panel.confirming && model.timerNotice.isEmpty:
       panel.orderOut(nil)
     default:

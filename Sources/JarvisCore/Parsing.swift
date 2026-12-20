@@ -370,6 +370,8 @@ public func parseTier0(
     "how much did we spend", "how much did we spend today", "token usage":
     return .command(.usageSummary)
   case "stop", "stop talking", "shut up", "thats enough": return .command(.stop)
+  case "hang up", "bye", "bye bye", "bye jarvis", "end call", "end the call", "call mode off",
+    "turn off call mode": return .command(.hangUp)
   case "go quiet", "be quiet": return .command(.goQuiet)
   case "mute", "stop listening": return .command(.mute)
   case "repeat", "say that again", "what did you say": return .command(.repeatLast)
@@ -409,6 +411,8 @@ public func parseTier0(
   case "stop telling me", "stop agent alerts", "cancel agent alerts":
     return .command(.unfollowAgents)
   default:
+    if SignOff.matches(s) { return .command(.hangUp) }
+    if staysOnCall(s) { return .command(.stayOnCall) }
     if let follow = followCommand(s) { return .command(follow) }
     // Keep explicit thread/session navigation local even when a cloud brain is selected.
     if let verb = ["open up ", "open ", "pull up ", "go to ", "switch to ", "focus "].first(where: s.hasPrefix),
@@ -481,6 +485,17 @@ public func parseTier0(
     }
   }
   return .passThrough(text)
+}
+/// "Stay on the call" and its variants, as a whole request.
+private func staysOnCall(_ s: String) -> Bool {
+  guard s.hasPrefix("stay") || s.hasPrefix("just stay") || s.hasPrefix("keep") || s.contains("call mode")
+  else { return false }
+  let call = "(?:the )?(?:call|line|phone)"
+  return s.range(
+    of: "^(?:(?:just )?stay (?:on \(call)(?: with me)?|with me)|keep \(call) open|keep listening"
+      + "|(?:turn on |start )?call mode(?: on)?)"
+      + "(?: (?:while i work|while im working|for now|for a while|for a bit))?$",
+    options: .regularExpression) != nil
 }
 /// "Tell me when it's done" and its variants. A request with a second part goes to the brain.
 private func followCommand(_ s: String) -> Command? {

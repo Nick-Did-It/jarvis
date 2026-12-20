@@ -106,13 +106,31 @@ extension Orchestrator {
     if let project { conversation.activeProject = project }
   }
 
-  func route(_ text: String) {
+  func route(_ spoken: String) {
+    let parsed = parseTier0(
+      spoken, customFolders: m.config.customFolders, tools: m.config.effectiveTools)
+    var about = m.thought.isEmpty ? nil : ThoughtAnswer.parse(spoken, asked: false)
+    if about == nil, !m.thought.isEmpty, case .passThrough = parsed,
+      thoughtAskedUntil.map({ Instant.now < $0 }) == true
+    {
+      about = ThoughtAnswer.parse(spoken, asked: true)
+    }
+    thoughtAskedUntil = nil
+    if about == nil, thoughtAnswered { m.thought = "" }
+    thoughtAnswered = false
+    // "Answer it" hands the thought to the brain as the request.
+    let text = about == .answer ? m.thought : spoken
+    if about == .answer {
+      m.bubble.hear(text, turn: cfg.turn, exact: true)
+      // The request is what the room said, whoever asks for the answer.
+      turnOrigin = max(thoughtOrigin, turnOrigin)
+    }
     routeUsed = .local
     sessionStart = .now
     conversation.touch()
     let continuation = ["yes", "continue", "read the rest"].contains(TextCleaner.normalize(text))
     if !continuation { tail = [] }
-    let result = parseTier0(text, customFolders: m.config.customFolders, tools: m.config.effectiveTools)
+    let result = about == .answer ? .passThrough(text) : parsed
     clock.record(.tier0Done)
     let id = cfg.turn
     job = Task {
@@ -131,14 +149,16 @@ extension Orchestrator {
       var attemptedAppLaunch = false
       do {
         try Task.checkCancellation()
-        if conversation.hasDraft, case .passThrough = result {
+        if conversation.hasDraft, about == nil, case .passThrough = result {
           let cached = await cache.context()
           try Task.checkCancellation()
           let answer = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
+          let spokenBy = conversation.draftOrigin ?? turnOrigin
           if let draft = conversation.takeDraft(
             answer, projects: checkedProjects, recentThreads: cached.threads,
             threadProjects: cached.threadProjects)
           {
+            turnOrigin = max(spokenBy, turnOrigin)
             ask(.t3Start(draft))
           } else if conversation.hasDraft {
             say("I missed the project name. Say it again or say most recent.", localOnly: true)
@@ -147,6 +167,7 @@ extension Orchestrator {
           }
           return
         }
+        if let about, try await handleThought(about) { return }
         // If Tier 0's local app guess misses (e.g. ASR misheard the app name), fall back to the brain.
         if case .command(.openApp(let name)) = effective, await index.value.resolveName(name) == nil {
           effective = .passThrough(text)
@@ -161,6 +182,7 @@ extension Orchestrator {
             return
           }
           if RecognitionPolicy.isTimeQuestion(text) {
+            thoughtAnswered = about == .answer
             say("It's " + Date().formatted(date: .omitted, time: .shortened) + ".")
             return
           }
@@ -179,6 +201,14 @@ extension Orchestrator {
           ctx.threadLines = Status.promptLines(ctx.threads)
           ctx.exchanges = override ? [] : conversation.history()
           ctx.references = conversation
+          if about != nil, about != .answer {
+            ctx.heldMessage = m.thought
+            ctx.placesHeldMessage = true
+            // Naming the place with push-to-talk does not vouch for the words.
+            turnOrigin = max(thoughtOrigin, turnOrigin)
+          } else if text.split(whereSeparator: \.isWhitespace).count > AgentMessage.copyLimit {
+            ctx.heldMessage = text
+          }
           try Task.checkCancellation()
           generating = true
           clock.record(.tier1Start)
@@ -207,14 +237,18 @@ extension Orchestrator {
             try await command(.runTool(name: name, query: query), request: text)
           case .openThread(let ref): try await openThread(ref)
           case .read(let ref): try await command(.t3Read(ref))
-          case .reply(let reply):
+          case .reply(let reply), .unavailable(let reply):
+            if about == .answer, case .reply = result { thoughtAnswered = true }
+            if ctx.placesHeldMessage, BrainRouter.asksWhichThread(reply) {
+              thoughtAskedUntil = .now + .seconds(60)
+            }
             if !override { conversation.append(text, reply) }
             finishReply(reply, turn: id)
           case .chooseProject(let preset, let message):
             if m.config.strictLocalOnly {
               say("Local-only mode is on. I can't send to an agent.", localOnly: true)
             } else {
-              say(conversation.requestProject(preset, message: message), localOnly: true)
+              say(conversation.requestProject(preset, message: message, origin: turnOrigin), localOnly: true)
             }
           case .pending(let kind):
             ask(kind)
@@ -256,6 +290,8 @@ extension Orchestrator {
             default: explanation = "I couldn't understand that request. Try saying it another way."
             }
           }
+        case ErrorCode.messageTooLong:
+          explanation = "That's over the \(AgentMessage.limit.formatted()) character limit for an agent message. Your words are still on screen."
         case ErrorCode.overflow:
           explanation = "That conversation is too long. Try a shorter request."
         default: explanation = "I couldn't finish that request. Please try again."
@@ -380,7 +416,15 @@ extension Orchestrator {
       let usage = await m.spend.usage()
       try Task.checkCancellation()
       say(usage.summary, localOnly: true)
-    case .stop, .goQuiet: event(.escape)
+    case .stop, .goQuiet:
+      m.bubble = Bubble()
+      event(.escape)
+    case .stayOnCall: startCall()
+    case .hangUp:
+      m.bubble = Bubble()
+      if cfg.onCall { audio.play(.done) }
+      hangUp()
+      event(.escape)
     case .mute: event(.muteToggled)
     case .studio(let on):
       if on { event(.studioManualToggled) } else { say("Studio mode is already off.") }

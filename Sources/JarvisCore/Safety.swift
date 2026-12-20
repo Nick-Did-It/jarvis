@@ -73,7 +73,8 @@ extension PendingAction {
   }
 
   /// An action approves by voice only if a physical key or click began the turn, or the user
-  /// relaxed that in Settings. Long messages and payments always need a click.
+  /// relaxed that for the wake word in Settings. An open call, long messages and payments always
+  /// need a click.
   public init(
     _ kind: Kind, now: Instant = .now, timeout: Int = 12, harnessKind: HarnessKind = .t3,
     origin: TurnOrigin = .roomAudio, voiceOnWake: Bool = false, goal: String = ""
@@ -93,7 +94,7 @@ extension PendingAction {
     let payload = Self.confirmationText(kind, harness: harnessKind, format: brief)
     self.truncated = truncated
     requiresClick = truncated || Self.isPayment(kind, goal: goal)
-      || (origin == .roomAudio && !voiceOnWake)
+      || origin == .openCall || (origin == .roomAudio && !voiceOnWake)
     readback = payload.replacingOccurrences(
       of: #"\b(?:yes|confirm|send[\W_]+it)\b"#, with: "affirmative",
       options: [.caseInsensitive, .regularExpression]) + Self.prompt(click: requiresClick, long: truncated)
@@ -113,7 +114,7 @@ extension PendingAction {
 /// Planned tasks can press controls that never prompt, so one started by room audio needs a
 /// click first. So does one that asks to spend money.
 public func needsStartApproval(_ goal: String, direct: Bool, origin: TurnOrigin) -> Bool {
-  !direct && (origin == .roomAudio || isPayment(goal))
+  !direct && (origin != .pushToTalk || isPayment(goal))
 }
 public func confirmation(_ input: ConfirmInput, reprompted: Bool) -> ConfirmOutcome {
   switch input {

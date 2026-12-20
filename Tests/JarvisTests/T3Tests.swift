@@ -56,9 +56,10 @@ struct T3CommandBuilderTests {
     for id in ["claude_api_reviews", "free"] {
       #expect(throws: ErrorCode.denied) { try T3CommandBuilder.provider(id) }
     }
+    let full = String(repeating: "a", count: AgentMessage.limit)
+    #expect(try T3CommandBuilder.build(.t3Start(.init(demo, .opus, full)), context: ctx).1 == Data(full.utf8))
     #expect(throws: ErrorCode.invalid) {
-      try T3CommandBuilder.build(
-        .t3Start(.init(demo, .opus, String(repeating: "a", count: 2001))), context: ctx)
+      try T3CommandBuilder.build(.t3Start(.init(demo, .opus, full + "a")), context: ctx)
     }
     #expect(throws: ErrorCode.t3ProjectUnknown) {
       try T3CommandBuilder.build(.t3Start(.init(demo, .opus, "hello")), context: .init())

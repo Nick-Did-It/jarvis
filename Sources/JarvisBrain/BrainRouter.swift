@@ -3,6 +3,7 @@ import JarvisCore
 
 public enum Route: Sendable, Equatable {
   case reply(String)
+  case unavailable(String)  // no brain could answer, and why
   case pending(PendingAction.Kind)
   case chooseProject(Preset, String)
   case tool(name: String, query: String)
@@ -22,6 +23,11 @@ public actor BrainRouter {
   private let cloud: CloudBrainClient
   private let probe: @Sendable () async -> ResourceSnapshot
   private let model = "qwen3.5:9b"
+  private static let noThread = "I couldn't match that thread."
+  /// The router is still asking which thread, so the next words can be the answer.
+  public static func asksWhichThread(_ reply: String) -> Bool {
+    reply == noThread || reply.hasPrefix("Which one, ")
+  }
   private var active: Task<String, Error>?, pressure: DispatchSourceMemoryPressure?,
     watch: Task<Void, Never>?, owned = false
   public init(
@@ -290,10 +296,10 @@ public actor BrainRouter {
         let decision = try JSONDecoder().decode(RouterDecisionSnapshot.self, from: Data(raw.utf8))
         return try validate(decision, input, context)
       } catch let e as ResourceDenied {
-        return .reply("Local model is blocked because " + e.reason.message + ".")
+        return .unavailable("Local model is blocked because " + e.reason.message + ".")
       }
     }
-    let simple = context.exchanges.isEmpty
+    let simple = context.heldMessage == nil && context.exchanges.isEmpty
       && Self.simpleTurn(text, lastToolName: context.references.lastToolName)
     let localFirstAttempt = choice.provider != nil && localFirst && simple
     let quick = simple && (choice == .appleOnDevice || localFirstAttempt) && Self.quickSubject(text)
@@ -344,15 +350,15 @@ public actor BrainRouter {
           case .missing, .cap: await badge(.local)
           default: break
           }
-          return .reply(error.spoken)
+          return .unavailable(error.spoken)
         }
         throw error
       }
     }
     await badge(.local)
     if !(await brain.isAvailable) {
-      if strictLocalOnly { return .reply("Apple on-device model is unavailable right now.") }
-      return .reply(
+      if strictLocalOnly { return .unavailable("Apple on-device model is unavailable right now.") }
+      return .unavailable(
         "Apple on-device model is unavailable right now. Say ask Qwen to use Ollama explicitly.")
     }
     for attempt in 0...1 {
@@ -375,7 +381,7 @@ public actor BrainRouter {
         return result
       } catch ErrorCode.overflow where attempt == 0 { brain.resetSession() } catch ErrorCode
         .guardrail
-      { return .reply("I can't do that one locally.") }
+      { return .unavailable("I can't do that one locally.") }
     }
     throw ErrorCode.overflow
   }
@@ -411,9 +417,15 @@ public actor BrainRouter {
   private func validate(
     _ d: RouterDecisionSnapshot, _ text: String, _ context: BrainContext, recover: Bool = true
   ) throws -> Route {
-    let kind = recover
+    var kind = recover
       ? Self.canonicalKind(d.kind)
       : (d.kind ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let threadRef = [d.threadRef, d.project, d.target]
+      .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .first { !TextCleaner.normalize($0).isEmpty }
+    // A thread picked for a held message is a place to send it, not one to open or read.
+    let placing = context.placesHeldMessage
+    if placing, ["t3Open", "t3Read"].contains(kind) { kind = "t3Reply" }
     switch kind {
     case "reply":
       guard let reply = d.spokenReply, !TextCleaner.clean(reply).isEmpty else {
@@ -435,21 +447,19 @@ public actor BrainRouter {
       }
       return .tool(name: tool.name, query: d.message ?? "")
     case "t3Read", "t3Open":
-      let candidates = recover ? [d.threadRef, d.project, d.target] : [d.threadRef]
-      let ref = candidates
-        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .first { !TextCleaner.normalize($0).isEmpty }
-      guard let ref else { throw ErrorCode.missingThreadRef }
+      guard let ref = threadRef, recover || ref == d.threadRef?.trimmingCharacters(in: .whitespacesAndNewlines)
+      else { throw ErrorCode.missingThreadRef }
       return kind == "t3Open" ? .openThread(ref) : .read(ref)
     case "t3Status": return .status
     case "t3Start", "t3Reply":
       guard !matches(text, ["api reviews"]) else { throw ErrorCode.dictationMismatch }
-      let msg = (d.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let msg = (context.heldMessage ?? d.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       if msg.isEmpty {
         guard recover else { throw ErrorCode.dictationMismatch }
         return .reply("What should I send?")
       }
-      guard msg.count <= 2000, Self.matchesDictation(msg, text), !matches(msg, ["api reviews"])
+      try AgentMessage.check(msg)
+      guard context.heldMessage != nil || Self.matchesDictation(msg, text)
       else { throw ErrorCode.dictationMismatch }
       if kind == "t3Start" {
         let name = (d.preset ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -467,15 +477,8 @@ public actor BrainRouter {
         let project = (d.project ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let p: Project
         if BrainContext.defaultProjectPhrases.contains(TextCleaner.normalize(project)) {
-          if let active = context.references.activeProject, context.projects.contains(active) {
-            p = active
-          } else if let recent = context.recentProject {
-            p = recent
-          } else if context.projects.count == 1 {
-            p = context.projects[0]
-          } else {
-            return .chooseProject(preset, msg)
-          }
+          guard let usual = context.defaultProject else { return .chooseProject(preset, msg) }
+          p = usual
         } else if let named = context.project(project) {
           p = named
         } else {
@@ -488,19 +491,16 @@ public actor BrainRouter {
         "tell it ", "tell that one ", "reply to that session ", "reply to that thread ", "reply to it ",
         "reply to that one ", "run catch up on that thread",
       ].contains(where: spoken.hasPrefix)
-      let ref = implicit ? "that thread" : (d.threadRef ?? "")
-      guard let t = context.references.resolve(ref, in: context.threads),
-        context.harnessKind == .t3
-          ? allowedProviders.contains(t.providerInstanceId)
-          : t.providerInstanceId == context.harnessKind.rawValue
-      else {
-        let names = ThreadMatcher.ranked(d.threadRef ?? "", context.threads).prefix(2).map {
+      let named = (placing ? threadRef : d.threadRef) ?? ""
+      let ref = implicit ? "that thread" : named
+      guard let t = context.sendTarget(ref) else {
+        let names = ThreadMatcher.ranked(named, context.threads).prefix(2).map {
           $0.0.title
         }
         return .reply(
           names.count == 2
             ? "Which one, " + names.joined(separator: " or ") + "?"
-            : "I couldn't match that thread.")
+            : Self.noThread)
       }
       return .pending(.t3Send(.init(t, msg)))
     case "openApp":

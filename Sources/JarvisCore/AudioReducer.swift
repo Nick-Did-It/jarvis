@@ -48,7 +48,7 @@ public func reduce(_ s: AudioState, _ e: AudioEvent, now: Instant, config c: Aud
     }
   case (_, .escape), (.speaking, .bargeIn(.escape)): return (.listening, [.stopSpeechNow] + idle.1)
   case (.speaking(_, followUpAfter: true), .bargeIn(.voice)):
-    return capture(.wake, [.stopSpeechNow, .startRecognition(preRollMs: 400)])
+    return capture(c.onCall ? .call : .wake, [.stopSpeechNow, .startRecognition(preRollMs: 400)])
   case (_, .pttDown), (.speaking, .bargeIn(.hotkey)):
     return capture(.pushToTalk(hold: true), [.stopSpeechNow, .startRecognition(preRollMs: 0)])
   case (.capturing(.pushToTalk(true), let turn), .pttUp):
@@ -56,8 +56,18 @@ public func reduce(_ s: AudioState, _ e: AudioEvent, now: Instant, config c: Aud
       return (.capturing(.pushToTalk(hold: false), turn: turn), [])
     }
     return (s, [.stopRecognition])
-  case (.capturing(.pushToTalk(true), _), .vadEnd): break
+  // Already recording, so switch over without losing a word.
+  case (.capturing(let trigger, let turn), .thoughtBegan):
+    return (.capturing(.thought(trigger.origin), turn: turn), [.earcon(.listen)])
+  case (_, .thoughtBegan(let origin)):
+    return capture(.thought(origin), [.stopSpeechNow, .earcon(.listen), .startRecognition(preRollMs: 0)])
+  case (.capturing(.thought, let turn), .thoughtEnded): return (.thinking(turn: turn), [])
+  case (.capturing(let trigger, _), .vadEnd) where trigger.staysOpen: break
   case (.capturing, .vadEnd): return (s, [.stopRecognition])
+  case (.listening, .callSpeech) where c.onCall: return capture(.call)
+  // Still on the call, so there is no follow-up window to open or close.
+  case (.capturing, .bareWake) where c.onCall, (.speaking(_, true), .ttsFinished) where c.onCall:
+    return idle
   case (.listening, .wakeMatched): return capture(.wake, [.earcon(.listen)])
   case (.capturing(let trigger, let t), .transcriptFinal(let text, _)):
     return (.thinking(turn: t), [.route(text, turn: t, origin: trigger.origin)])

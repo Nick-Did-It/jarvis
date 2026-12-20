@@ -14,9 +14,13 @@ public struct Conversation: Sendable {
   public var lastToolName: String?
 
   // Never add the pending dictation to model history.
-  private var draft: (preset: Preset, message: String, retried: Bool)?
-  public mutating func requestProject(_ preset: Preset, message: String) -> String {
-    draft = (preset, message, false)
+  private var draft: (preset: Preset, message: String, retried: Bool, origin: TurnOrigin)?
+  /// Who could have spoken the waiting message. Naming the project does not make it more trusted.
+  public var draftOrigin: TurnOrigin? { draft?.origin }
+  public mutating func requestProject(
+    _ preset: Preset, message: String, origin: TurnOrigin = .roomAudio
+  ) -> String {
+    draft = (preset, message, false, origin)
     return "Which project should I start that thread in?"
   }
   public mutating func takeDraft(
@@ -169,7 +173,8 @@ public struct Conversation: Sendable {
   }
   public mutating func append(_ user: String, _ assistant: String, at now: Instant = .now) {
     touch(at: now)
-    turns.append(.init(user: user, assistant: assistant))
+    // A long thought would otherwise be sent again with each of the next ten requests.
+    turns.append(.init(user: String(user.prefix(4000)), assistant: String(assistant.prefix(4000))))
     turns = Array(turns.suffix(10))
   }
   public mutating func history(at now: Instant = .now) -> [Exchange] {

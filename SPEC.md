@@ -73,6 +73,7 @@ public enum AudioEvent: Equatable, Sendable {
   case muteToggled, studioChanged(StudioCause?), studioManualToggled
   case tick(ContinuousClock.Instant)               // 4 Hz timer for deadlines
   case pendingCreated(PendingAction.ID), pendingResolved
+  case thoughtBegan(TurnOrigin), thoughtEnded, callSpeech
   case actingStarted, actingEnded, error(ErrorCode)
 }
 
@@ -102,7 +103,9 @@ Rules the reducer must implement:
 6. `.confirming` + `escape` → `resolvePending(confirm: false)`. `tick` past deadline → `resolvePending(confirm: false)`.
 7. `doubleEscape` in any state → `[engageKillSwitch, stopSpeechNow, resolvePending(confirm: false), disarmEscape]`, state `.listening` (or stays `.muted`).
 8. `pttDown` held ≥ 300 ms then `pttUp` → end capture on key up. Released before 300 ms → tap mode, capture ends on `vadEnd` (1 s hang).
-9. Esc is a system-wide hotkey only when the event tap is off. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`.
+9. `.thoughtBegan(origin)` turns a running capture into `.capturing(.thought(origin))` without restarting recognition, or starts one from any other state except muted and `.confirming`. `vadEnd`, key release and the 30 s `captureLimit` do not end a `.thought` or a held key (`staysOpen`). After 120 s without a new word a thought is kept and Jarvis asks, and a held key ends its turn. `.thoughtEnded` goes to `.thinking` and routes nothing.
+10. Staying on the call is `AudioConfig.onCall`. Waiting is still `.listening`, so alerts, timers and Esc behave as usual. The first recognized words send `callSpeech` → `.capturing(.call)`, whose origin is `.openCall`. `ttsFinished` and `bareWake` return to `.listening` instead of `.followUp`. `.openCall` always needs a click, whatever `voiceConfirmOnWake` says. The call ends on "goodbye", End, any mute, sleep, double-Esc, an engine failure or `callIdleLimit` (30 minutes without words).
+11. Esc is a system-wide hotkey only when the event tap is off. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`.
 
 ### 3.2 Capture and wake loop
 
@@ -138,7 +141,8 @@ Pipeline:
 `SpeechRecognizerLoop` (SFSpeechRecognizer, saved English locale, default `en-US`):
 - `request.requiresOnDeviceRecognition = true` always for every locale. Only English locales with `supportsOnDeviceRecognition == true` on this Mac are offered; if a saved locale stops being available, Jarvis falls back to `en-US` without overwriting the saved choice. If on-device recognition is unavailable, wake and voice input are disabled (`ErrorCode.asrOnDeviceUnavailable`), PTT shows "on-device speech unavailable". Never fall back to server recognition.
 - `shouldReportPartialResults = true`, `addsPunctuation = false`, `taskHint = .dictation`.
-- One `SFSpeechRecognitionTask` per segment. Finish with `endAudio()`, cancel with `task.cancel()`.
+- One `SFSpeechRecognitionTask` per capture. Finish with `endAudio()`, cancel with `task.cancel()`.
+- The recognizer closes a segment after about 1.5 s of quiet, attaches `speechRecognitionMetadata` with real word times, then restarts its text from nothing. `SegmentJoiner` joins the segments of a capture. The final result delivers the last closed segment again, so a segment that overlaps it replaces it. While `.listening`, segments are not joined, so room talk before the wake word is dropped.
 
 Mic indicator: while `.listening`, the engine runs and macOS shows the orange dot. That is expected. Mute and Studio mode stop the engine so the dot goes off.
 
@@ -384,7 +388,9 @@ start: t3 thread start --json --generate-title --provider <p> --model <m> --opti
 send:  t3 thread send --json <threadId> -
 ```
 
-Message: the user's words, trimmed, ≤ 2000 chars, sent on stdin.
+Message: the user's words, trimmed, at most `AgentMessage.limit` (10,000) characters, sent on stdin.
+
+Thinking out loud (`Thought.swift`, `ThinkAloud.swift`): `m.thought` holds the words from the first partial on, in memory only. `ThoughtPhrase` starts it at the beginning of a request. `SignOff` ends it on "that's it", "that's all" or "goodbye" when a segment closes and the phrase stands alone, follows "okay" or "I think", or comes after a gap of more than 0.03 s. `ThoughtAnswer` parses the destination. If the name does not match a project or thread exactly, the selected brain gets only that answer, never the thought, and `BrainContext.heldMessage` supplies the exact words afterwards. Requests over 100 words use `heldMessage` too, so a model never has to copy them. After "answer it" gets a real answer (`Route.reply`, not `.unavailable`), the next request about something else lets the thought go.
 
 `ThreadMatcher`: token-overlap score of the spoken reference against cached unsettled thread titles. Best score < 0.5, or top two within 0.1 → ask "Which one: A or B?". Never guess.
 
@@ -409,7 +415,7 @@ public func resolve(_ p: PendingAction, _ input: ConfirmInput, reprompted: Bool)
 - The readback never contains the word "yes", so its own echo cannot confirm.
 - Confirm words (whole normalized utterance): `yes`, `yes send it`, `send it`, `confirm`. Cancel words: `no`, `cancel`, `stop`, `dont`, `nope`. Anything else → one reprompt, then cancel.
 - `click(isSynthetic: true)` → cancelled. Clicks are synthetic when the `NSEvent.cgEvent` carries Jarvis's `eventSourceUserData` tag (6.4).
-- The reducer sends each transcript with its `TurnOrigin`. Only a push-to-talk capture is `.pushToTalk`. Wake, follow-up and voice interruption are `.roomAudio`, which needs a click unless `voiceConfirmOnWake` is on. An unknown origin counts as room audio.
+- The reducer sends each transcript with its `TurnOrigin`. Only a push-to-talk capture is `.pushToTalk`. Wake, follow-up and voice interruption are `.roomAudio`, and speech on an open call is `.openCall`, which always needs a click. Room audio needs one unless `voiceConfirmOnWake` is on. An unknown origin counts as room audio.
 - `.control(goal:)` starts a planned Computer Use task from room audio, or one whose goal names a payment.
 - When a click is required, the prompt ends "Click Confirm, or say cancel." Speech can still cancel.
 - Each HUD answer carries its action ID. An answer for any other action is ignored.
@@ -656,7 +662,7 @@ Zero mic, zero screen capture, zero network, zero live `t3`. Live classes are ne
 | 9.8 | `ResourceGateTests` | each of the 5 conditions alone flips allow → deny; pressure 2 and 4 deny; same model already loaded allows; other model loaded denies |
 | 9.9 | `HeavyLockReaderTests` | temp files: missing, empty → free; own pid → held; reaped child pid → free; garbage → held; source contains no `flock` call |
 | 9.10 | `T3StatusTests` | fixture list → buckets for running, waiting+bg tasks, waitingForInput, completed unsettled < 6 h and > 6 h, settled, failed, unknown status string, extra JSON fields, child threads skipped; spoken summary text; show fixture → last assistant text, cleaned, 2 sentences |
-| 9.11 | `T3CommandBuilderTests` | exact argv for start and send; message only in stdin; every preset maps to provider/model/option; `claude_api_reviews` and unknown providers rejected; unregistered project rejected; symlink escaping `$HOME` rejected; 2001-char message rejected |
+| 9.11 | `T3CommandBuilderTests` | exact argv for start and send; message only in stdin; every preset maps to provider/model/option; `claude_api_reviews` and unknown providers rejected; unregistered project rejected; symlink escaping `$HOME` rejected; a message one character over `AgentMessage.limit` rejected |
 | 9.12 | `T3RunnerTests` | FakeLauncher: timeout terminates that handle only; exit 1 + "No T3 Code project matches" → `t3ProjectUnknown`; concurrent refreshes single-flight to one launch; env contains only HOME and PATH |
 | 9.13 | `ConfirmationGateTests` | readback text for start/send/ui; readback never contains "yes"; each confirm and cancel word; ambiguous → reprompt then cancel; timeout → cancel; synthetic click → cancel |
 | 9.14 | `SafetyGateTests` | mode × action capability matrix; every denylist id; nil browser title; money titles; secure subrole and labels; secure input active; each risk keyword and key combo; Return in messaging app; Terminal typing; rate limit; kill engaged denies all; `why` text ignored |
@@ -670,6 +676,10 @@ Zero mic, zero screen capture, zero network, zero live `t3`. Live classes are ne
 | 9.22 | `ScreenMaskerTests` | synthetic 200×100 @2x `CGImage` + secure frames → pixels inside are black, outside untouched; multi-display origin offsets; non-art app without AX → refuse |
 | 9.23 | `PermissionPolicyTests` | Coordinator = {mic, speech}; each mode's set per 6.1 |
 | 9.24 | `StudioPolicyTests` | each cause mutes; 1.5 s hysteresis; own PID ignored; manual states never auto-cleared |
+| 9.25 | `SegmentJoinerTests`, `BubbleTests` | words before every pause survive; the repeated last segment appears once, with odd or missing times too; room talk before the wake word is dropped; the bubble keeps the full request with the answer under it and noise never replaces it |
+| 9.26 | `SignOffTests`, `ThoughtPhraseTests`, `ThoughtAnswerTests` | sign-offs count only as words of their own; the start phrase only at the beginning; each destination; a new request after the question is not an answer |
+| 9.27 | `ThinkAloudReducerTests`, `LongMessageTests` | quiet and key release never end a thought; ending it routes nothing; 120 s without words expires; 10,000 characters pass and 10,001 do not; long messages need a click |
+| 9.28 | `OpenCallTests` | no wake word only on the call; every turn returns to it; `.openCall` needs a click even with `voiceConfirmOnWake`; a project question keeps the origin of the request; pre-roll never reaches his own voice; start and end phrases |
 
 `scripts/test.sh`: `swift test --parallel` and exit non-zero on any failure. Target runtime < 30 s.
 
@@ -710,6 +720,15 @@ Pass:
 8. "Close this window". Confirm pill appears; let it time out. Window stays open.
 9. 1Password front, then a Safari login page with the password field focused: each request is refused, no capture.
 10. Disk: `touch /tmp/jarvis-marker` before step 3; after step 9 run `find ~/Library ~/Documents "$TMPDIR" -newer /tmp/jarvis-marker -iname '*jarvis*'`. Only `config.json` and the latency CSV appear. Grep the CSV for anything not matching the 7.2 regex: none. Optional: `sudo fs_usage -w -f filesys <pid>` during steps 3–6 shows writes only to those two paths.
+
+**D. Long requests and the call**
+1. Start a request with the wake word, pause for about 1.5 s in the middle and finish it. The bubble shows every word from both halves.
+2. "Let me think out loud", talk for two minutes with pauses of 5 to 20 s, then "that's it". Nothing is sent. "Send it to <scratch>", read the prompt against what you said, then click Confirm. The agent receives those exact words.
+3. Hold ⌃Space for a minute with pauses. The turn ends when you let go.
+4. "Stay on the call". Ask two questions without the wake word. The phone icon and the bubble stay. Jarvis never answers his own voice from the speakers.
+5. On the call, start an agent and have someone else say "yes, send it". Nothing is sent until you click.
+6. "Goodbye". The phone icon goes away and a sentence without the wake word does nothing.
+7. Repeat step 4, then sleep and wake the Mac. The call has ended.
 
 ## 11. Build, signing, packaging (`scripts/build-app.sh`)
 
