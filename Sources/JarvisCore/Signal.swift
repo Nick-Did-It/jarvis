@@ -52,6 +52,10 @@ public struct EchoGate {
     muted = false
     resumeAt = time.advanced(by: .milliseconds(250))
   }
+  public mutating func open() {
+    muted = false
+    resumeAt = nil
+  }
   public func accepts(_ time: Instant) -> Bool {
     !muted && (resumeAt.map { time >= $0 } ?? true)
   }

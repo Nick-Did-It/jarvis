@@ -651,6 +651,7 @@ import JarvisT3
   }
   func begin(_ ms: Int, _ t: Instant) {
     cancelRecognition()
+    if case .capturing(.pushToTalk, _) = m.state { audio.openEchoGate() }
     captureNeedsWake = m.state == .listening
     started = t
     // Rolling a wake window must preserve the start of the ambient sound.

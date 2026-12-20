@@ -378,6 +378,14 @@ struct VoiceRecoveryTests {
     #expect(gate.accepts(t.advanced(by: .milliseconds(250))))
     gate.begin()
     #expect(!gate.accepts(t.advanced(by: .seconds(1))))
+    // Push-to-talk opens the gate immediately during playback or the 250 ms echo tail.
+    gate.end(at: t.advanced(by: .seconds(1)))
+    #expect(!gate.accepts(t.advanced(by: .milliseconds(1050))))
+    gate.open()
+    #expect(gate.accepts(t.advanced(by: .milliseconds(1050))))
+    gate.begin()
+    gate.open()
+    #expect(gate.accepts(t.advanced(by: .milliseconds(1050))))
   }
 
   @Test func statusQuestionsAndRepeatedSnapshots() {

@@ -167,6 +167,9 @@ public final class AudioPipeline: AudioInput {
   public func speechEnded() {
     echo.end(at: .now)
   }
+  public func openEchoGate() {
+    echo.open()
+  }
   public init() {
     engine.attach(player)
     engine.attach(speed)
