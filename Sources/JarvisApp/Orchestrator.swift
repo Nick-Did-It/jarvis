@@ -20,6 +20,8 @@ import JarvisT3
     sender.activate(ignoringOtherApps: true)
     if model.state.shouldReopenHUD(hasPendingAction: model.pending != nil) {
       coordinator.windows.refresh()
+    } else if model.config.needsSetup {
+      model.openSetup?()
     } else {
       model.settings?()
     }
@@ -130,7 +132,7 @@ import JarvisT3
     audio.onFrames = { [weak self] frames, _ in self?.asr.append(frames) }
     audio.onEvent = { [weak self] event, time in self?.vad(event, time) }
     audio.onLevel = { [weak self] peak in
-      guard let self, self.windows.popover.isShown else { return }
+      guard let self, self.windows.popover.isShown || self.m.setupStep == .voice else { return }
       let now = Instant.now
       if let last = self.lastLevelAt, last.duration(to: now) < .milliseconds(80) { return }
       self.lastLevelAt = now
@@ -162,15 +164,18 @@ import JarvisT3
     configure()
     Task {
       await brain.monitor()
-      await broker.launch()
+      // Setup explains each permission before macOS asks for it.
+      if !m.config.needsSetup { await broker.launch() }
       m.grants = broker.status(m.config.mode)
+      m.speechAvailable = asr.available
       configureControl?()
       studio.start()
       enable()
       prefetch()
-      // Show the menu-bar popover once on launch so the user sees Jarvis is running and its state.
+      // Show something once on launch so the user sees Jarvis is running and its state.
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self = self] in
-        self?.windows.show()
+        guard let self else { return }
+        if m.config.needsSetup { m.openSetup?() } else { windows.show() }
       }
       timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self = self] _ in
         MainActor.assumeIsolated { self?.tick() }
@@ -299,6 +304,7 @@ import JarvisT3
       lastPoll = now
       let previous = m.grants
       m.grants = broker.status(m.config.mode)
+      if m.speechAvailable != asr.available { m.speechAvailable = asr.available }
       if m.config.mode != nil, m.grants != previous { configureControl?() }
       enable()
     }
@@ -385,6 +391,7 @@ import JarvisT3
       if case .muted = m.state { return }
       if case .confirming = m.state { return }
       if down {
+        if !m.setup.usedPushToTalk { m.setup.usedPushToTalk = true }
         abortTurn()
         turn()
         kill.reset()
@@ -407,6 +414,8 @@ import JarvisT3
   }
   func escape() {
     if esc.press(at: .now) {
+      // Only the event tap can stop Drive, so a press seen any other way proves nothing.
+      if tapActive { m.setup.sawDoubleEsc = true }
       event(.doubleEscape)
     } else {
       abortTurn()
@@ -685,6 +694,7 @@ import JarvisT3
       kill.reset()
       started = .now
       clock.record(.wakeMatched)
+      if !m.setup.heardWake { m.setup.heardWake = true }
       prefetch()
       m.heard = wake.remainder ?? ""
       event(.wakeMatched(remainder: wake.remainder))

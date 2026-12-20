@@ -38,7 +38,11 @@ extension Orchestrator {
       return
     }
     try Task.checkCancellation()
-    guard let mode = m.config.mode, broker.status(mode).contains(.accessibility) else {
+    if m.controlPaused {
+      say("Opened T3 Code. Finish Jarvis setup so it can select \(thread.title).", localOnly: true)
+      return
+    }
+    guard let mode = m.config.activeMode, broker.status(mode).contains(.accessibility) else {
       say("Opened T3 Code. Grant Accessibility in Settings so Jarvis can select \(thread.title).",
         localOnly: true)
       return

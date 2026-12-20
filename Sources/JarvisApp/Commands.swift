@@ -351,8 +351,10 @@ extension Orchestrator {
   }
 
   func control(_ goal: String, _ action: UIAction? = nil) async {
-    guard let mode = m.config.mode else {
-      say("Computer Use is off.")
+    guard let mode = m.config.activeMode else {
+      say(m.controlPaused
+        ? "\(m.config.mode?.label ?? "Drive") is paused until you finish setup. Open the Jarvis menu to continue."
+        : "Computer Use is off.")
       return
     }
     if let action, !action.runsDirectly(in: mode) {

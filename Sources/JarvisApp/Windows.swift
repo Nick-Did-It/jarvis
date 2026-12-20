@@ -117,6 +117,10 @@ import SwiftUI
   }
   @Published var grants = Set<Permission>()
   @Published var inputMonitorActive = false
+  @Published var setupStep: SetupStep?
+  @Published var setup = SetupProgress()
+  @Published var speechAvailable = true
+  var openSetup: (() -> Void)?, closeSettings: (() -> Void)?
   var canEnableDrive: Bool { grants.isSuperset(of: [.accessibility, .inputMonitoring]) }
   let voices = EnglishVoices().voices()
   @Published private(set) var mics = [MicDevice]()
@@ -186,6 +190,13 @@ struct StatusView: View {
       }
       if !m.voiceWarning.isEmpty {
         Text(m.voiceWarning).font(.caption).foregroundStyle(.orange)
+      }
+      if m.config.needsSetup {
+        if m.controlPaused {
+          Text("\(m.config.mode?.label ?? "Drive") is paused until you finish setup.")
+            .font(.caption).fixedSize(horizontal: false, vertical: true)
+        }
+        Button("Finish setup…") { m.openSetup?() }
       }
       Divider()
       Button(m.state.listeningActionTitle) { m.mute?() }
@@ -317,6 +328,7 @@ struct SettingsView: View {
           Text(error).font(.caption).foregroundStyle(.orange)
         }
         Text("Version \(m.installedVersion.description)")
+        Button(m.config.needsSetup ? "Finish setup…" : "Run setup again…") { m.openSetup?() }
         Toggle("Check for updates weekly", isOn: $m.config.checkUpdatesWeekly)
           .disabled(m.config.strictLocalOnly)
         Button("Check for updates") { m.checkUpdates?() }
@@ -405,6 +417,10 @@ struct SettingsView: View {
               if !$0 { m.config.driveEnabled = false }
             }))
         if m.config.mode != nil {
+          if m.controlPaused {
+            Text("\(m.config.mode?.label ?? "Drive") is paused until you finish setup.")
+              .foregroundStyle(.orange)
+          }
           LabeledContent("Wake-word approvals",
             value: m.config.voiceConfirmOnWake ? "Click or spoken yes" : "Click only")
           LabeledContent("Esc and takeover monitor",
@@ -477,13 +493,7 @@ struct SettingsView: View {
         }
         Button("Add project") { m.config.projects.append(.init("", "")) }
       }
-    }.formStyle(.grouped).frame(minWidth: 520, idealWidth: 580, minHeight: 420, idealHeight: 680)
-      .onChange(of: m.config) { old, new in
-        // A background timestamp save must not interrupt an active voice turn.
-        var previous = old
-        previous.lastUpdateCheck = new.lastUpdateCheck
-        if previous != new { m.save?() }
-      }
+    }.formStyle(.grouped)
   }
 
   @ViewBuilder private var updateDetails: some View {
@@ -594,6 +604,7 @@ private final class ConfirmationPanel: NSPanel {
     popover.behavior = .transient
     settings.onClose = { [weak self] in
       self?.model.resetKeys()
+      self?.model.setupStep = nil
       self?.settings.contentViewController = nil
     }
     settings.title = "Jarvis"
@@ -604,7 +615,7 @@ private final class ConfirmationPanel: NSPanel {
       self.model.refreshLoginItem()
       if self.settings.contentViewController == nil {
         self.settings.contentViewController = NSHostingController(
-          rootView: SettingsView(m: self.model))
+          rootView: SettingsRoot(m: self.model))
         self.settings.setContentSize(NSSize(width: 580, height: 680))
         self.settings.center()
       }
@@ -614,6 +625,11 @@ private final class ConfirmationPanel: NSPanel {
       self.model.refreshKeys()
       self.settings.makeKeyAndOrderFront(nil)
     }
+    m.openSetup = { [weak m] in
+      m?.setupStep = .permissions
+      m?.settings?()
+    }
+    m.closeSettings = { [weak self] in self?.settings.close() }
     panel.cancel = { [weak m] in
       if let m, let id = m.pending?.id { m.confirm?(id, .escape) }
     }

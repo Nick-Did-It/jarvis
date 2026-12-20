@@ -41,8 +41,18 @@ import Speech
   public func grant(_ p: Permission, mode: ComputerUseMode?) {
     let anchor: String
     switch p {
-    case .microphone: anchor = "Microphone"
-    case .speechRecognition: anchor = "SpeechRecognition"
+    case .microphone:
+      if AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined {
+        Task { _ = await AVCaptureDevice.requestAccess(for: .audio) }
+        return
+      }
+      anchor = "Microphone"
+    case .speechRecognition:
+      if SFSpeechRecognizer.authorizationStatus() == .notDetermined {
+        SFSpeechRecognizer.requestAuthorization { _ in }
+        return
+      }
+      anchor = "SpeechRecognition"
     case .screenRecording:
       guard mode != nil else { return }
       authorizedForControl = true
