@@ -131,7 +131,9 @@ extension Orchestrator {
       }
       guard name.isEmpty, !m.config.strictLocalOnly else { return false }
       try AgentMessage.check(m.thought)
-      say(conversation.requestProject(preset, message: m.thought), localOnly: true)
+      let question = conversation.requestProject(
+        preset, message: m.thought, origin: max(thoughtOrigin, turnOrigin))
+      say(question, localOnly: true)
     case .reply(let name):
       guard let thread = context.sendTarget(name) else { return false }
       return try offer(.t3Send(.init(thread, m.thought)))

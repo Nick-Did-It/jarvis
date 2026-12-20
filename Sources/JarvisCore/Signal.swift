@@ -192,6 +192,13 @@ public struct WakeBudget: Sendable {
     soundStart.duration(to: end) >= .seconds(4) ? end.advanced(by: .milliseconds(250)) : nil
   }
 
+  /// How much earlier audio a new window may hear, without reaching back into Jarvis's own voice.
+  public static func preRollMs(at time: Instant, voiceTail: Instant?) -> Int {
+    guard let voiceTail else { return 400 }
+    let since = voiceTail.duration(to: time)
+    return since >= .milliseconds(400) ? 400 : max(0, Int(since / .milliseconds(1)))
+  }
+
   public enum Window: Equatable, Sendable {
     case keep
     case restart(preRollMs: Int)

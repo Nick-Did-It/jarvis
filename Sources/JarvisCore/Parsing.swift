@@ -488,8 +488,8 @@ public func parseTier0(
 }
 /// "Stay on the call" and its variants, as a whole request.
 private func staysOnCall(_ s: String) -> Bool {
-  guard s.hasPrefix("stay") || s.hasPrefix("just stay") || s.hasPrefix("keep") || s.hasSuffix("call mode")
-    || s.hasSuffix("call mode on") else { return false }
+  guard s.hasPrefix("stay") || s.hasPrefix("just stay") || s.hasPrefix("keep") || s.contains("call mode")
+  else { return false }
   let call = "(?:the )?(?:call|line|phone)"
   return s.range(
     of: "^(?:(?:just )?stay (?:on \(call)(?: with me)?|with me)|keep \(call) open|keep listening"

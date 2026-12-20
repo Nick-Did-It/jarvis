@@ -70,7 +70,7 @@ import JarvisT3
     engineRecovery = EngineRecovery()
   private var workspaceObservers = [NSObjectProtocol]()
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
-    soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
+    soundStart: Instant?, quietUntil: Instant?, voiceTail: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
   private(set) var vadActive = false
   var timers = VoiceTimers()
@@ -270,7 +270,7 @@ import JarvisT3
       cfg.voiceProcessing = audio.usingVoiceProcessing
       m.activeMic = audio.activeMicName
       m.activeChannels = audio.activeChannels
-      if m.state == .listening { m.caption = "Ready. Say \"Jarvis\" or use push-to-talk." }
+      if m.state == .listening { m.caption = readyCaption }
     } catch {
       m.state = .muted(.permissionMissing)
       m.bubble = Bubble()
@@ -437,6 +437,7 @@ import JarvisT3
       callHeardAt.duration(to: now) >= RecognitionPolicy.callIdleLimit
     {
       audio.play(.done)
+      m.bubble = Bubble()
       hangUp()
     }
     if m.state.isThinkingAloud || cfg.onCall {
@@ -593,7 +594,10 @@ import JarvisT3
       m.state = new
       if new.isMuted { hangUp() }
       // The end of his own voice must not count as the next request.
-      if cfg.onCall, case .speaking = old { quietUntil = .now.advanced(by: .milliseconds(400)) }
+      if cfg.onCall, case .speaking = old {
+        voiceTail = .now.advanced(by: .milliseconds(250))
+        quietUntil = voiceTail
+      }
     }
     // The wake word turns a running recognition into a request, which a pause must not cut.
     asr.joinsSegments = new != .listening
@@ -645,8 +649,7 @@ import JarvisT3
         // On a call the answer comes from here, so only the time limit closes the question.
         if !cfg.onCall { thoughtAskedUntil = nil }
         // Keep short-term conversation memory across turns until the 5-minute idle timeout or mute.
-        m.caption = cfg.onCall ? "On the call. No wake word needed."
-          : "Ready. Say \"Jarvis\" or use push-to-talk."
+        m.caption = readyCaption
       } else if case .muted(.studioAuto(let cause)) = new {
         m.caption = "Auto-muted: \(cause.label)."
       } else if case .muted(.studioManual) = new {
@@ -820,7 +823,7 @@ import JarvisT3
     guard budget.admit(time) else { return }
     turn()
     clock.record(.vadStart)
-    begin(400, time)
+    begin(WakeBudget.preRollMs(at: time, voiceTail: voiceTail), time)
   }
   func vad(_ e: AudioEvent, _ t: Instant) {
     if e == .vadStart {
@@ -852,7 +855,8 @@ import JarvisT3
       clock.record(.vadEnd)
       switch m.state {
       case .listening:
-        quietUntil = soundStart.flatMap { WakeBudget.quietUntil(after: $0, end: t) }
+        quietUntil = [soundStart.flatMap { WakeBudget.quietUntil(after: $0, end: t) }, voiceTail]
+          .compactMap { $0 }.max()
         // A short wake may arrive only as the final result after endAudio.
         endRecognition()
       case .confirming: endRecognition()

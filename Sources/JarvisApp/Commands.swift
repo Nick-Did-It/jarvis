@@ -151,10 +151,12 @@ extension Orchestrator {
           let cached = await cache.context()
           try Task.checkCancellation()
           let answer = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
+          let spokenBy = conversation.draftOrigin ?? turnOrigin
           if let draft = conversation.takeDraft(
             answer, projects: checkedProjects, recentThreads: cached.threads,
             threadProjects: cached.threadProjects)
           {
+            turnOrigin = max(spokenBy, turnOrigin)
             ask(.t3Start(draft))
           } else if conversation.hasDraft {
             say("I missed the project name. Say it again or say most recent.", localOnly: true)
@@ -240,7 +242,7 @@ extension Orchestrator {
             if m.config.strictLocalOnly {
               say("Local-only mode is on. I can't send to an agent.", localOnly: true)
             } else {
-              say(conversation.requestProject(preset, message: message), localOnly: true)
+              say(conversation.requestProject(preset, message: message, origin: turnOrigin), localOnly: true)
             }
           case .pending(let kind):
             ask(kind)

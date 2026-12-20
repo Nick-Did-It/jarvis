@@ -10,12 +10,20 @@ extension Orchestrator {
     say("I'm on the call. Just talk, and say goodbye when you're done.", localOnly: true)
   }
 
+  var readyCaption: String {
+    cfg.onCall ? "On the call. No wake word needed." : "Ready. Say \"Jarvis\" or use push-to-talk."
+  }
+
   func hangUp() {
     guard cfg.onCall else { return }
     cfg.onCall = false
     m.onCall = false
-    // Whatever is being heard now was not meant for him.
-    if m.state == .listening { cancelRecognition() }
+    thoughtAskedUntil = nil
+    if m.state == .listening {
+      // Whatever is being heard now was not meant for him.
+      cancelRecognition()
+      m.caption = readyCaption
+    }
     windows.refresh()
   }
 }

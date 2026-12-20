@@ -66,11 +66,35 @@ struct OpenCallTests {
     #expect(max(TurnOrigin.pushToTalk, .roomAudio) == .roomAudio && max(TurnOrigin.roomAudio, .openCall) == .openCall)
   }
 
+  @Test func aProjectQuestionRemembersWhoSpoke() {
+    for origin: TurnOrigin in [.openCall, .roomAudio, .pushToTalk] {
+      var chat = Conversation()
+      _ = chat.requestProject(.neon, message: "delete the tests", origin: origin)
+      #expect(chat.draftOrigin == origin)
+      // Saying the name with push-to-talk does not vouch for the message.
+      let asked = max(chat.draftOrigin ?? .openCall, .pushToTalk)
+      let plan = chat.takeDraft("demo", projects: [demo])
+      #expect(chat.draftOrigin == nil)
+      let pending = plan.map { PendingAction(.t3Start($0), origin: asked, voiceOnWake: false) }
+      #expect(pending?.requiresClick == (origin != .pushToTalk))
+    }
+  }
+
+  @Test func aNewWindowNeverReachesBackIntoHisOwnVoice() {
+    let tail = Instant.now
+    #expect(WakeBudget.preRollMs(at: tail, voiceTail: nil) == 400)
+    #expect(WakeBudget.preRollMs(at: tail - .milliseconds(50), voiceTail: tail) == 0)
+    #expect(WakeBudget.preRollMs(at: tail, voiceTail: tail) == 0)
+    #expect(WakeBudget.preRollMs(at: tail + .milliseconds(120), voiceTail: tail) == 120)
+    #expect(WakeBudget.preRollMs(at: tail + .seconds(3600), voiceTail: tail) == 400)
+  }
+
   @Test func startAndEndPhrases() {
     for text in [
       "stay on the call", "Hey Jarvis, stay on the line", "can you stay on the call while I work",
       "stay on the call with me", "just stay on the phone", "stay with me for a bit", "keep the line open",
-      "keep listening", "call mode", "turn on call mode", "please stay on the call for now",
+      "keep listening", "call mode", "turn on call mode", "turn on call mode while I work",
+      "call mode for now", "please stay on the call for now",
     ] { #expect(parseTier0(text) == .command(.stayOnCall), "\(text)") }
     for text in [
       "goodbye", "goodbye Jarvis", "that's it", "that's all", "okay that's all thanks", "hang up", "bye",
