@@ -204,12 +204,29 @@ struct SetupView: View {
         Text("Both are allowed, but the Esc monitor is not running yet. Quit and reopen Jarvis. Setup opens again on its own.")
       }
     }
-    Section("Test the stop") {
-      check("Esc monitor is running", m.inputMonitorActive)
-      check("Press Esc twice, quickly", m.setup.sawDoubleEsc)
+    Section("Test the emergency stop") {
+      if m.setup.sawDoubleEsc && m.inputMonitorActive {
+        check("It works. Pressing Esc twice always stops Jarvis.", true)
+      } else if m.canEnableDrive {
+        HStack(spacing: 14) {
+          Text("esc").font(.title3.weight(.semibold)).frame(width: 58, height: 44)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(.tertiary))
+          VStack(alignment: .leading, spacing: 3) {
+            Text("Press the Esc key on your keyboard twice, quickly").font(.headline)
+              .fixedSize(horizontal: false, vertical: true)
+            caption(!m.inputMonitorActive ? "Starting the Esc monitor…"
+              : m.setup.sawEsc ? "Jarvis saw one press. Try two within a second."
+              : "Continue unlocks as soon as Jarvis sees it.")
+          }
+        }
+      } else {
+        caption("Allow both permissions above first.")
+      }
     }
     Section {
-      Button("Use Dry-run instead") {
+      caption("Not ready for Drive? Jarvis can show you what it would do without clicking or typing. You can turn Drive on later.")
+      Button("Skip this and use Dry-run") {
         var config = m.config
         config.mode = .dryRun
         config.driveEnabled = false
@@ -243,7 +260,8 @@ struct SetupView: View {
     Text(text).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
   }
   private func check(_ label: String, _ done: Bool) -> some View {
-    Label(label, systemImage: done ? "checkmark.circle.fill" : "circle")
+    // A plain circle looks like something to click. These wait for the person to do it.
+    Label(label, systemImage: done ? "checkmark.circle.fill" : "circle.dotted")
       .foregroundStyle(done ? Color.green : .primary)
       .accessibilityValue(done ? "Done" : "Not done")
       .frame(maxWidth: .infinity, alignment: .leading)

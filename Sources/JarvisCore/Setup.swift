@@ -9,7 +9,7 @@ public struct SetupProgress: Equatable, Sendable {
   public var grants = Set<Permission>()
   public var onDeviceSpeech = true
   public var heardWake = false, usedPushToTalk = false
-  public var monitorActive = false, sawDoubleEsc = false
+  public var monitorActive = false, sawEsc = false, sawDoubleEsc = false
   public init() {}
 }
 

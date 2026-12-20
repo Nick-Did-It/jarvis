@@ -305,7 +305,9 @@ import JarvisT3
       let previous = m.grants
       m.grants = broker.status(m.config.mode)
       if m.speechAvailable != asr.available { m.speechAvailable = asr.available }
-      if m.config.mode != nil, m.grants != previous { configureControl?() }
+      // The stop test is a dead end without the monitor, so bring it back if it dropped.
+      let stalled = m.setupStep == .control && m.canEnableDrive && !tapActive
+      if m.config.mode != nil, m.grants != previous || stalled { configureControl?() }
       enable()
     }
     if lastRefresh.duration(to: now) >= .seconds(60) {
@@ -418,6 +420,7 @@ import JarvisT3
       if tapActive { m.setup.sawDoubleEsc = true }
       event(.doubleEscape)
     } else {
+      if tapActive, !m.setup.sawEsc { m.setup.sawEsc = true }
       abortTurn()
       event(.escape)
     }
