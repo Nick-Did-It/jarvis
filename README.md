@@ -30,6 +30,16 @@ open /Applications/Jarvis.app
 
 `make install` builds and signs `/Applications/Jarvis.app`. You can find Jarvis in Spotlight or open it from Applications. To choose another folder, run `JARVIS_INSTALL_DIR="$HOME/Applications" make install`.
 
+## Approving requests
+
+| You started with | Approve by | Why |
+|---|---|---|
+| Push-to-talk or **Talk now** | Saying “confirm”, or a click | A key or click shows you are at the Mac. |
+| “Hey Jarvis”, a follow-up or an interruption | A click | A video or someone else in the room could say it. |
+| Anything that looks like a payment, or a message over 25 words | A click | Read it on screen first. |
+
+Saying “cancel” or pressing Esc works every time. To let a spoken yes approve wake-word requests, turn on **Let a spoken yes approve wake-word requests** in Settings → Speech. Questions, status, reading threads, opening apps you name, scrolling, tabs and zoom need no approval.
+
 ## What you can say
 
 | Goal | Examples | How it runs |
@@ -38,7 +48,7 @@ open /Applications/Jarvis.app
 | Open websites | "Go to gmail.com", "Open Chrome and go to my Gmail" | Local `https://` open, zero screenshot upload |
 | Run coding agents | "Start a task in Demo to check the build", "What's working?", "Read the latest reply" | T3 Code, Claude Code, Codex CLI, Antigravity or Custom JSON CLI; confirms every start and reply |
 | Switch sessions | "Open the Demo thread", "Pull up the session we just started" | Local T3 sidebar click (needs Computer Use in Background or Drive); other harnesses read the latest reply aloud |
-| Control the screen | "Start recording a new voice memo", "Scroll down", "Click Continue" | Opt-in Computer Use; single-step actions finish quietly, double-Esc stops immediately |
+| Control the screen | "Start recording a new voice memo", "Scroll down", "Click the next page link" | Opt-in Computer Use; a wake-word task starts after one click, single-step actions finish quietly, double-Esc stops immediately |
 | Studio & local tools | "Studio mode on", "Git status", "What's my spend?" | Local mic/DAW gating and spend summary; Git status after [local tool setup](#local-tools) |
 
 **First run.** Look for Jarvis in the menu bar. Allow Microphone and Speech Recognition when prompted. If you missed a prompt, open System Settings → Privacy & Security and enable Jarvis under each permission. Say **"Hey Jarvis"** and tell him what you want to start working on — or ask what time it is for an instant local test. The orange microphone indicator stays on while Jarvis listens.
@@ -92,7 +102,7 @@ You can also ask for an app nickname, a different shortcut or a CLI bridge. Use 
 - **Coding agents**. Choose one under Settings → Coding agents and add a project alias and path. See [setup and follow-ups](#coding-agents).
 - **Ollama (official install only)**. Install [Ollama](https://ollama.com/download) directly from its official download page, [GitHub Releases](https://github.com/ollama/ollama/releases), or Homebrew (`brew install ollama`, official formula at [formulae.brew.sh/formula/ollama](https://formulae.brew.sh/formula/ollama)). Start the local loopback service on `127.0.0.1:11434` (`brew services start ollama` or `ollama serve`) and pull the official [Qwen 3.5](https://ollama.com/library/qwen3.5) tag directly through Ollama (`ollama pull qwen3.5:9b`; upstream model card and licence at [github.com/QwenLM/Qwen3.5](https://github.com/QwenLM/Qwen3.5)). Never use unofficial forks or third-party model mirrors. Say "ask Qwen" followed by your question. Jarvis checks memory, loaded models, job locks and running creative apps before loading Qwen.
 - **Cloud replies**. In Settings → Brain, save a provider key and select a model. Test checks the model list. The selected provider receives the request text, recent dialogue and coding session titles and status. Enabling Gemini Natural Voice also sends reply text to Google, even with a local brain. The estimated $1 daily cap covers replies, speech and vision and survives a restart and resets at local midnight. Check provider billing for actual charges.
-- **Computer Use**. Off by default; once enabled in Settings it persists across restarts until you turn it off. Dry-run and Guide use Screen Recording. Background and Drive also need Accessibility and Input Monitoring. Grant both under **Settings → Permissions**. macOS may ask you to quit and reopen Jarvis. Drive requires a separate toggle and posts real mouse and keyboard events. Test in a scratch document first. “Open Chrome” launches the app directly. “Open Launchpad and click Atlas” asks Computer Use to plan steps. Drive asks before opening an app you did not name, right-clicking, double-clicking or taking other risky steps. Use the app name or a configured alias. The prompt identifies the active app, the live control when available and the reason for confirmation.
+- **Computer Use**. Off by default; once enabled in Settings it persists across restarts until you turn it off. Dry-run and Guide use Screen Recording. Background and Drive also need Accessibility and Input Monitoring. Grant both under **Settings → Permissions**. macOS may ask you to quit and reopen Jarvis. Drive requires a separate toggle and posts real mouse and keyboard events. Test in a scratch document first. “Open Chrome” launches the app directly. “Open Launchpad and click Atlas” asks Computer Use to plan steps. Drive asks before opening an app you did not name, right-clicking, double-clicking or taking other risky steps. Use the app name or a configured alias. The prompt identifies the active app, the live control when available and the reason for confirmation. See [Approving requests](#approving-requests).
 - **Cloud Vision** is off by default. Select Claude or Gemini, enable Computer Use, grant Screen Recording and Accessibility, then turn on **Allow cloud vision**. Each visual step sends a JPEG of the controlled app, control labels and your goal to that provider. Jarvis blacks out detected password fields and blocks uploads if Accessibility inspection fails or reaches its traversal limit before finishing. Other visible text, images and account details may be included. Close sensitive windows first. With Cloud Vision off, screenshot planning requires you to select Qwen or explicitly ask for it. Jarvis can still use Apple for text-only Accessibility steps.
 
 ### Choose how Jarvis routes a turn
@@ -119,7 +129,7 @@ For `claude`, `codex` and `agy`, Jarvis checks `~/.local/bin`, `/opt/homebrew/bi
 
 Say “Start a task in Demo to check the build.” If you omit the project, Jarvis checks the active project, then the most recently updated unsettled top-level thread that matches a configured project, then the only configured project. If it still needs a name, Jarvis asks and keeps your task for one retry. Say “most recent” to use the latest matching project or the first configured project if none matches. Naming an agent by voice leaves the picker unchanged. T3 also accepts “Spin up a new T3 thread in Demo with Codex to check the build.” T3 maps Codex to Astra, Claude to Opus and Gemini to Neon, the default. You can also name Sonnet or Hydrogen.
 
-Check the target and full message on the HUD. Say “confirm” or click Confirm to dispatch once. If the message exceeds 25 words, Jarvis reads only the first 25 and requires you to click Confirm on the HUD. Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
+Check the target and full message on the HUD, then click Confirm to dispatch once. If you used push-to-talk, you can say “confirm” instead. If the message exceeds 25 words, Jarvis reads only the first 25 and requires a click. Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
 
 Say “Open T3 Code” to bring T3 Code forward. With **T3 Code** (open source) in Background or Drive, say “Open the Demo thread” or “Pull up the thread we just started” to select a visible sidebar entry locally with Accessibility (no screenshot). With **Claude Code**, **Codex CLI**, **Antigravity** or a **Custom JSON CLI** (such as Cursor, Hermes or OpenCode), saying “Pull up the session we just started” or “Open the Demo session” reads that session's latest reply aloud locally (and brings Antigravity forward when installed). Jarvis matches titles or configured project aliases only inside projects you added under **Settings → Coding agents**.
 

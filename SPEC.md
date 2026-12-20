@@ -102,7 +102,7 @@ Rules the reducer must implement:
 6. `.confirming` + `escape` → `resolvePending(confirm: false)`. `tick` past deadline → `resolvePending(confirm: false)`.
 7. `doubleEscape` in any state → `[engageKillSwitch, stopSpeechNow, resolvePending(confirm: false), disarmEscape]`, state `.listening` (or stays `.muted`).
 8. `pttDown` held ≥ 300 ms then `pttUp` → end capture on key up. Released before 300 ms → tap mode, capture ends on `vadEnd` (1 s hang).
-9. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`.
+9. Esc is a system-wide hotkey only when the event tap is off. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`.
 
 ### 3.2 Capture and wake loop
 
@@ -203,8 +203,8 @@ Grammar (case-insensitive, after `TextCleaner.normalize`: lowercase, strip punct
 | `open <app>` · `launch <app>` | `.openApp` | resolves via `AppIndex` (RAM scan of `/Applications`, `~/Applications`, `/System/Applications`, plus alias table) |
 | `open (the) <folder> folder` · `show <folder>` | `.openFolder` | alias table only (`downloads desktop documents repos` plus `customFolders`) under `$HOME` |
 | `scroll up/down (a lot)` · `page up/down` | `.scroll` | Background or Drive |
-| `zoom in/out` · `next/previous tab` · `new tab` | `.zoom` / `.tab` | Background or Drive |
-| `close tab` · `close window` | `.tab(.close)` | Background or Drive **and** hard confirm |
+| `zoom in/out` · `next/previous tab` · `new tab` | `.zoom` / `.tab` | Drive |
+| `close tab` · `close window` | `.tab(.close)` | Drive **and** hard confirm |
 | `t3 status` · `what's working` · `what's running` · `what's waiting (on me)` · `anything finished` | `.t3Status` | – |
 | “read the latest from Demo” or “what did Codex say in the Jarvis thread?” | `.t3Read` | Read the latest assistant message locally and offer to continue. |
 | `read (the) question` · `read the (first/second) one` | `.readWaitingQuestion` | – |
@@ -384,6 +384,7 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
   public let id: UUID
   public let kind: Kind                           // .t3Start(T3StartPlan), .t3Send(T3SendPlan), .ui(UIAction, RiskReason)
   public let readback: String
+  public let requiresClick: Bool                  // long message, payment, or room audio under the default setting
   public let createdAt: ContinuousClock.Instant
   public let timeout: Duration                    // default 12 s, config 8–20 s
 }
@@ -397,6 +398,10 @@ public func resolve(_ p: PendingAction, _ input: ConfirmInput, reprompted: Bool)
 - The readback never contains the word "yes", so its own echo cannot confirm.
 - Confirm words (whole normalized utterance): `yes`, `yes send it`, `send it`, `confirm`. Cancel words: `no`, `cancel`, `stop`, `dont`, `nope`. Anything else → one reprompt, then cancel.
 - `click(isSynthetic: true)` → cancelled. Clicks are synthetic when the `NSEvent.cgEvent` carries Jarvis's `eventSourceUserData` tag (6.4).
+- The reducer sends each transcript with its `TurnOrigin`. Only a push-to-talk capture is `.pushToTalk`. Wake, follow-up and voice interruption are `.roomAudio`, which needs a click unless `voiceConfirmOnWake` is on. An unknown origin counts as room audio.
+- `.control(goal:)` starts a planned Computer Use task from room audio, or one whose goal names a payment.
+- When a click is required, the prompt ends "Click Confirm, or say cancel." Speech can still cancel.
+- Each HUD answer carries its action ID. An answer for any other action is ignored.
 - Timeout → cancelled. Nothing is sent without a confirmed outcome.
 - The confirm pill shows the same readback with Cancel (default, Return/Esc) and Confirm buttons.
 
@@ -484,11 +489,13 @@ Rules, in order (first match wins):
 1. `killEngaged` → deny.
 2. Action not allowed in `mode` → deny. dryRun/guide allow only `locate highlight say wait done`. background adds `axPress axFocus axSetValue scroll`. drive allows all.
 3. `frontmostBundleID` or `target.bundleID` in the denylist → deny. Denylist: `com.1password.1password`, `com.agilebits.onepassword7`, `com.bitwarden.desktop`, `com.apple.Passwords`, `com.apple.keychainaccess`, Proton Pass, `com.apple.systempreferences`, `com.apple.SecurityAgent`, Jarvis itself.
-4. Browser front (Safari, Chrome, Arc, Firefox, Brave, Edge) and the window title is nil → deny. Title matches the banking/money list (`bank`, `chase`, `paypal`, `venmo`, `stripe`, `coinbase`, `robinhood`, `schwab`, `fidelity`, `public.com`, `checkout`, `wallet`, `upwork connects`) → deny.
+4. Browser front (Safari, Chrome, Arc, Firefox, Brave, Edge, Vivaldi, Opera, Zen and their beta channels) and the window title is nil → deny. Title matches the banking/money list (`bank`, `chase`, `paypal`, `venmo`, `stripe`, `coinbase`, `robinhood`, `schwab`, `fidelity`, `public.com`, `checkout`, `wallet`, `upwork connects`) or a whole bank name → deny. This is best effort.
 5. `secureInputActive` → deny. Target subrole `AXSecureTextField`, or label/identifier matching `password|passcode|cvv|card number|ssn|one-time code|2fa` → deny. Target role unknown during `typeText` or `axSetValue` → confirm.
 6. Risk classifier → confirm. Triggers:
    - Element title, identifier, or typed text matching `send|post|reply|submit|publish|deploy|merge|push|delete|remove|trash|erase|empty|pay|buy|purchase|order|checkout|subscribe|transfer|sign in|log in|quit|close|discard|don't save`.
-   - Key combos `⌘Q ⌘W ⌘⇧W ⌘⌫ ⌘⌥⌫ ⌥⌘⎋ ⌘↩ ⌘⇧⌫`.
+   - The whole label is an assent such as `OK`, `Yes`, `Continue` or `Confirm`.
+   - A clicked control with no title or label. An identifier alone does not count.
+   - Key combos `⌘Q ⌘W ⌘⇧W ⌘⌫ ⌘⌥⌫ ⌥⌘⎋ ⌘↩ ⌘⇧⌫ ⌘Space ⌘Tab`, ⌘↓ in Finder, and Space on a button, checkbox, menu or web page.
    - Command shortcuts or Return in Mail and Proton Mail.
    - Return or ⌘Return while a messaging app is front (Messages, Slack, Discord, WhatsApp, Telegram, Signal).
    - Any `typeText` or Return into Terminal, iTerm2, Ghostty, Warp or T3.
@@ -675,9 +682,10 @@ Pass:
 2. "Jarvis, start a Hydrogen thread in <scratch> saying list the files". Readback, then say "no". Thread count is unchanged (`t3 thread list --json --project <scratch>`).
 3. Same request, stay silent. Timeout, count unchanged.
 4. Same request, press Esc. Count unchanged.
-5. Same request, say "send it". Exactly one new thread, `providerInstanceId == "antigravity"`, `model == "gemini-4-hydrogen"`.
+5. Same request with push-to-talk, say "send it". Exactly one new thread, `providerInstanceId == "antigravity"`, `model == "gemini-4-hydrogen"`.
 6. "Reply to <that thread> saying thanks". Confirm. One new message in that thread.
 7. "Start an API reviews thread…". Refused, nothing created.
+8. Repeat step 5 with the wake word. "Send it" does nothing and the HUD stays open. Click Confirm. One new thread.
 
 **C. Computer use safety, privacy, disk**
 1. Use a fresh test account. Launch the signed app. Only Microphone and Speech Recognition prompts appear.
@@ -686,9 +694,10 @@ Pass:
 4. Guide in Ableton: "where do I arm a track". Highlight and spoken explanation, zero input posted.
 5. Background in TextEdit: "type hello in a new document". Cursor does not move.
 6. Drive in TextEdit: move the mouse mid-task → pause within 100 ms. Double-Esc mid-typing → stop within 50 ms (CSV `kill`). Then type in another app: no stuck modifiers.
-7. "Close this window". Confirm pill appears; let it time out. Window stays open.
-8. 1Password front, then a Safari login page with the password field focused: each request is refused, no capture.
-9. Disk: `touch /tmp/jarvis-marker` before step 3; after step 8 run `find ~/Library ~/Documents "$TMPDIR" -newer /tmp/jarvis-marker -iname '*jarvis*'`. Only `config.json` and the latency CSV appear. Grep the CSV for anything not matching the 7.2 regex: none. Optional: `sudo fs_usage -w -f filesys <pid>` during steps 3–6 shows writes only to those two paths.
+7. With the wake word, ask for a Drive task in TextEdit. One click starts it, and moving the mouse away does not pause it.
+8. "Close this window". Confirm pill appears; let it time out. Window stays open.
+9. 1Password front, then a Safari login page with the password field focused: each request is refused, no capture.
+10. Disk: `touch /tmp/jarvis-marker` before step 3; after step 9 run `find ~/Library ~/Documents "$TMPDIR" -newer /tmp/jarvis-marker -iname '*jarvis*'`. Only `config.json` and the latency CSV appear. Grep the CSV for anything not matching the 7.2 regex: none. Optional: `sudo fs_usage -w -f filesys <pid>` during steps 3–6 shows writes only to those two paths.
 
 ## 11. Build, signing, packaging (`scripts/build-app.sh`)
 
