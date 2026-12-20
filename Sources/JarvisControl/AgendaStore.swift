@@ -11,7 +11,7 @@ public enum AgendaStore {
     let store = EKEventStore()
     return store.events(matching: store.predicateForEvents(withStart: start, end: end, calendars: nil))
       .filter { event in
-        event.status != .canceled
+        event.startDate < end && event.status != .canceled
           && event.attendees?.contains { $0.isCurrentUser && $0.participantStatus == .declined } != true
       }
       .map { .init(title: $0.title ?? "", start: $0.startDate, allDay: $0.isAllDay) }

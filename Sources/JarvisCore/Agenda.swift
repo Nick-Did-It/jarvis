@@ -50,7 +50,8 @@ public enum Agenda {
     }
     // Without a date this could be any other request, such as "create a meeting agenda".
     if let found = groups(
-      #"^(?:add|create|make|schedule|set up) (?:an? )?(?:calendar )?((?:event|appointment|meeting)\b.*)$"#,
+      #"^(?:add|create|make|schedule|set up) (?:an? )?((?:calendar event\b|(?:event|appointment|meeting)(?=$|\s+(?:"#
+        + links + #")\b)).*)$"#,
       raw), let request = entry(.event, found[0], now), request != .unclear(.time)
     {
       return request
@@ -75,6 +76,10 @@ public enum Agenda {
     return all
   }()
 
+  // What may follow "meeting" for it to be the event itself, unlike "meeting agenda".
+  private static let links =
+    #"with|for|about|called|named|at|on|in|from|today|tomorrow|tonight|this|next|(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|march|april|may|june|july|august|september|october|november|december"#
+
   private static func groups(_ pattern: String, _ text: String) -> [String]? {
     guard let match = try? NSRegularExpression(pattern: pattern, options: .caseInsensitive)
       .firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else { return nil }
@@ -97,6 +102,8 @@ public enum Agenda {
     {
       start = now.addingTimeInterval(seconds)
       body.removeSubrange(range)
+    } else if isUnclearTime(body) {
+      return .unclear(.time)
     } else if let found = date(in: body) {
       let phrase = body[found.range].lowercased()
       allDay = find(clock, phrase) == nil
@@ -111,13 +118,11 @@ public enum Agenda {
       start = date
       if found.minutes > 0 { minutes = minutes ?? found.minutes }
       if !found.inside { body.removeSubrange(found.range) }
-    } else if find(#"\bat "# + hour + #"(?::\d\d)?(?=$| to\b| o'?clock)"#, body) != nil {
-      return .unclear(.time)
     }
     if kind == .event {
       guard start != nil else { return .unclear(.time) }
       body = body.replacingOccurrences(
-        of: #"^\s*event\b(?:\s+(?:called|named|for|to)\b)?"#, with: "",
+        of: #"^\s*(?:calendar\s+)?event\b(?:\s+(?:called|named|for|to)\b)?"#, with: "",
         options: [.regularExpression, .caseInsensitive])
     }
     for edge in [#"^[\s,]*(?:(?:on|at|by)\s+)?(?:to|that|about|for)\b"#, #"(?:[\s,]+(?:on|at|by|for))*[\s,]*$"#] {
@@ -129,6 +134,21 @@ public enum Agenda {
     return result.title.isEmpty ? .unclear(.title) : .add(result)
   }
 
+  /// "At 5" could be morning or evening, and Apple's detector would pick one.
+  private static func isUnclearTime(_ text: String) -> Bool {
+    if find(#"\b(?:noon|midday|midnight|morning|afternoon|evening|night|tonight)\b"#, text) != nil {
+      return false
+    }
+    let hour = #"(?:0?[1-9]|1[0-2]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"#
+    let suffix = #"(?!\s*(?:a\.?m|p\.?m)\b)"#
+    return [
+      // Something after the number has to show that it was a time, unlike "at 5 Main Street".
+      #"\b(?:at|by|around) "# + hour + #"(?::\d\d)?(?:\s*o'?clock)?"# + suffix
+        + #"(?=$|,| (?:to|and|"# + links + #")\b)"#,
+      #"\bfrom "# + hour + #"(?::\d\d)?\s*(?:to|until|till|-)\s*"# + hour + #"(?::\d\d)?\b"# + suffix,
+      #"\b(?:"# + links + #") (?:0?[1-9]|1[0-2]):\d\d\b"# + suffix,
+    ].contains { find($0, text) != nil }
+  }
   private static let hour =
     #"(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"#
   private static let clock = hour + #"(?::\d\d)?\s*(?:a\.?m|p\.?m|o'?clock)|\d:\d\d|\bat "# + hour
@@ -163,7 +183,8 @@ public enum Agenda {
     }
     if let last = found.last, edge(text[last.1.upperBound...]) { return (last.0, last.1, last.2, false) }
     if let first = found.first, edge(text[..<first.1.lowerBound]) {
-      return (first.0, first.1, first.2, false)
+      // Take the words before it too, such as "on" or "at".
+      return (first.0, text.startIndex..<first.1.upperBound, first.2, false)
     }
     return found.count == 1 ? (found[0].0, found[0].1, found[0].2, true) : nil
   }
@@ -196,7 +217,7 @@ extension Agenda {
       return "Add a reminder for " + day + (entry.allDay ? "" : " at " + time(start)) + title
     case .event:
       return "Add to your calendar, " + (entry.allDay ? "all day " + day
-        : day + " at " + time(start) + " for \(entry.minutes) minutes") + title
+        : day + " at " + time(start) + " for \(entry.minutes) minute\(entry.minutes == 1 ? "" : "s")") + title
     }
   }
   public static func help(_ gap: AgendaRequest.Gap) -> String {

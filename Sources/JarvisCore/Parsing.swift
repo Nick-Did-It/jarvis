@@ -20,13 +20,15 @@ public enum TextCleaner {
 }
 extension TextCleaner {
   private static let courtesies = [
-    "please ", "can you ", "could you ", "would you ", "all right ", "alright ",
-    "ok ", "okay ", "now ", "so ",
+    "please", "can you", "could you", "would you", "all right", "alright", "ok", "okay", "now", "so",
   ]
   static func withoutCourtesy(_ text: String) -> String {
     var rest = text
-    while let polite = courtesies.first(where: { rest.lowercased().hasPrefix($0) }) {
-      rest = String(rest.dropFirst(polite.count))
+    while let polite = courtesies.first(where: {
+      let lower = rest.lowercased()
+      return lower.hasPrefix($0 + " ") || lower.hasPrefix($0 + ", ")
+    }) {
+      rest = String(rest.dropFirst(polite.count).drop { $0 == "," || $0 == " " })
     }
     return rest
   }

@@ -13,7 +13,7 @@ public enum SpokenDuration {
     let word = "(?:" + words.keys.sorted { $0.count > $1.count }.joined(separator: "|") + ")"
     let number = #"(?:\d{1,3}|"# + word + "(?:[ -]" + word + ")?|an?)"
     let unit = "(?:seconds?|secs?|minutes?|mins?|hours?|hrs?)"
-    return "(?:half an? hour|\(number) and a half \(unit)"
+    return "(?:half an? hour|an? half hour|\(number) and a half \(unit)"
       + "|\(number) \(unit)(?: and a half\\b|(?: and)? \(number) \(unit))?)"
   }()
 
