@@ -1343,6 +1343,7 @@ struct HeldMessageTests {
     let router = BrainRouter(brain, FakeServer()) { resources() }
     var context = BrainContext([demo], list)
     context.heldMessage = words
+    context.placesHeldMessage = true
     for message in ["", "a short summary", nil] {
       brain.snapshot = .init("t3Start", nil, "demo", "opus", nil, message)
       #expect(try await router.route("a new thread in demo", context: context)
@@ -1356,11 +1357,12 @@ struct HeldMessageTests {
       brain.snapshot = .init(kind, nil, nil, nil, nil, nil, "Paper Kites 2")
       #expect(try await router.route("the second kites thread", context: context)
         == .pending(.t3Send(.init(list[2], words))))
-      context.heldMessage = nil
+      // A long request of its own can still open or read a thread.
+      context.placesHeldMessage = false
       brain.snapshot = .init(kind, nil, nil, nil, "Paper Kites 2")
       let plain = try await router.route("the second kites thread", context: context)
       #expect(plain == (kind == "t3Open" ? .openThread("Paper Kites 2") : .read("Paper Kites 2")))
-      context.heldMessage = words
+      context.placesHeldMessage = true
     }
     // Without held words the model's copy must still match what was said.
     context.heldMessage = nil

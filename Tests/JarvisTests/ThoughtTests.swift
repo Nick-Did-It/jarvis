@@ -97,11 +97,21 @@ struct ThoughtAnswerTests {
       ("demo", ThoughtAnswer.name("demo")), ("the demo project", .start(nil, project: "demo")),
       ("a new thread in demo", .start(nil, project: "demo")), ("new Codex thread", .start(.astra, project: "")),
       ("the header thread", .reply("header")), ("codex in demo", .start(.astra, project: "demo")),
+      ("a task in demo", .start(nil, project: "demo")), ("the one about the window", .name("one about the window")),
       ("wait", .resume), ("you", .answer), ("no", .later), ("cancel", .later), ("never mind", .later),
     ] {
       #expect(ThoughtAnswer.parse(text, asked: true) == answer, "\(text)")
       #expect(ThoughtAnswer.parse(text, asked: false) == nil, "\(text)")
     }
+  }
+
+  @Test func aNewRequestRightAfterTheQuestionIsNotAnAnswer() {
+    for text in [
+      "what's the capital of France", "start a task in Demo to fix the login bug", "open the Demo thread",
+      "tell the header thread to hurry up", "ask Codex about the API", "what time is it", "remind me at five",
+      "read the Demo thread", "start a new thread in Demo and check the build", "that's a good idea actually",
+      "I need to think about where this should go before I decide anything",
+    ] { #expect(ThoughtAnswer.parse(text, asked: true) == nil, "\(text)") }
   }
 
   @Test func ordinaryRequestsAreNotAnswers() {
@@ -173,6 +183,10 @@ struct ThinkAloudReducerTests {
     for trigger: CaptureTrigger in [.pushToTalk(hold: true), .thought(.roomAudio), .thought(.pushToTalk)] {
       #expect(!expired(trigger, after: 119))
       #expect(expired(trigger, after: 120))
+      // A recognizer that restarts in a silent room does not buy more time.
+      let t = Instant.now
+      #expect(RecognitionPolicy.expired(
+        trigger, start: t + .seconds(115), lastWords: t, now: t + .seconds(120)))
       #expect(!expired(trigger, after: 1800, words: 1700))
       #expect(expired(trigger, after: 1800, words: 1680))
     }

@@ -84,7 +84,8 @@ public enum RecognitionPolicy {
   public static func expired(
     _ trigger: CaptureTrigger, start: Instant, lastWords: Instant, now: Instant
   ) -> Bool {
-    trigger.staysOpen ? max(start, lastWords).duration(to: now) >= openQuietLimit
+    // Not `start`, because the recognizer can stop and start again while nobody is talking.
+    trigger.staysOpen ? lastWords.duration(to: now) >= openQuietLimit
       : start.duration(to: now) >= captureLimit
   }
   static let captureQuietMs = 2200

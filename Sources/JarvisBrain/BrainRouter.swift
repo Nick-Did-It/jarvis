@@ -22,6 +22,11 @@ public actor BrainRouter {
   private let cloud: CloudBrainClient
   private let probe: @Sendable () async -> ResourceSnapshot
   private let model = "qwen3.5:9b"
+  private static let noThread = "I couldn't match that thread."
+  /// The router is still asking which thread, so the next words can be the answer.
+  public static func asksWhichThread(_ reply: String) -> Bool {
+    reply == noThread || reply.hasPrefix("Which one, ")
+  }
   private var active: Task<String, Error>?, pressure: DispatchSourceMemoryPressure?,
     watch: Task<Void, Never>?, owned = false
   public init(
@@ -417,8 +422,8 @@ public actor BrainRouter {
     let threadRef = [d.threadRef, d.project, d.target]
       .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
       .first { !TextCleaner.normalize($0).isEmpty }
-    // The request only says where a held message goes, so a thread it picks is a place to send it.
-    let placing = context.heldMessage != nil && context.heldMessage != text
+    // A thread picked for a held message is a place to send it, not one to open or read.
+    let placing = context.placesHeldMessage
     if placing, ["t3Open", "t3Read"].contains(kind) { kind = "t3Reply" }
     switch kind {
     case "reply":
@@ -494,7 +499,7 @@ public actor BrainRouter {
         return .reply(
           names.count == 2
             ? "Which one, " + names.joined(separator: " or ") + "?"
-            : "I couldn't match that thread.")
+            : Self.noThread)
       }
       return .pending(.t3Send(.init(t, msg)))
     case "openApp":

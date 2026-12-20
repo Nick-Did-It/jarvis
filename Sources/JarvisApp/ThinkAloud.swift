@@ -10,16 +10,29 @@ extension Orchestrator {
     // Words from the room stay room audio, whoever adds to them later.
     thoughtOrigin = !earlier.isEmpty && thoughtOrigin == .roomAudio ? .roomAudio : origin
     thoughtPrefix = earlier
+    thoughtAskedUntil = nil
+    thoughtRestartedAt = nil
+    // An end already under way was for the request before this one.
+    finalDeadline = nil
     m.thought = earlier
+    m.bubble = Bubble()
     m.bubble.hear(earlier, turn: cfg.turn, exact: true)
     partialQuietDeadline = nil
     wordsAt = .now
     event(.thoughtBegan(origin))
   }
 
+  /// Switches a running capture over when the request opens with the phrase.
+  func opensThought(_ text: String, _ origin: TurnOrigin) -> Bool {
+    guard ThoughtPhrase.rest(text) != nil else { return false }
+    beginThought(origin, keeping: m.thought)
+    hearThought(text, words: asr.closedWords)
+    return true
+  }
+
   /// `text` is everything heard since recognition last started.
-  func hearThought(_ text: String) {
-    let ended = SignOff.strip(text, words: asr.closedWords)
+  func hearThought(_ text: String, words closed: [HeardWord]) {
+    let ended = SignOff.strip(text, words: closed)
     let words = ThoughtPhrase.rest(ended ?? text) ?? ended ?? text
     let whole = SegmentJoiner.join(thoughtPrefix, words)
     if whole != m.thought {
@@ -42,6 +55,14 @@ extension Orchestrator {
     event(.escape)
   }
 
+  /// Adding a project to send it to, or a key, must not lose the thought.
+  func restartKeepingThought() {
+    let thought = m.thought
+    event(.doubleEscape)
+    m.thought = thought
+    windows.refresh()
+  }
+
   func finishThought(quiet: Bool = false) {
     guard m.state.isThinkingAloud else { return }
     guard !m.thought.isEmpty else {
@@ -62,21 +83,22 @@ extension Orchestrator {
   }
 
   /// The recognizer stopped on its own. Keep what it heard and start it again.
-  func recognitionEndedWhileThinking(_ text: String) {
-    let done = finalDeadline != nil, since = started
-    if !text.isEmpty { hearThought(text) }
+  func recognitionEndedWhileThinking(_ text: String, words: [HeardWord]) {
+    let done = finalDeadline != nil
+    if !text.isEmpty { hearThought(text, words: words) }
     guard m.state.isThinkingAloud else { return }
     // Failing again right away means it will not recover.
-    if done || since.map({ $0.duration(to: .now) < .seconds(2) }) == true {
+    if done || thoughtRestartedAt.map({ $0.duration(to: .now) < .seconds(2) }) == true {
       finishThought(quiet: !done)
     } else {
       thoughtPrefix = m.thought
+      thoughtRestartedAt = .now
       begin(0, .now)
     }
   }
 
   private func askAboutThought(_ question: String) {
-    thoughtAsked = true
+    thoughtAskedUntil = .now + .seconds(60)
     say(question, localOnly: true)
   }
 
@@ -87,6 +109,8 @@ extension Orchestrator {
       ask(kind)
       return true
     }
+    // A newer answer replaces an unanswered "Which project?"
+    _ = conversation.takeDraft("cancel", projects: [])
     var context = await cache.context()
     try Task.checkCancellation()
     context.projects = checkedProjects

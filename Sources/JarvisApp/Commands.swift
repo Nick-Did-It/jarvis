@@ -107,19 +107,28 @@ extension Orchestrator {
   }
 
   func route(_ spoken: String) {
-    let asked = thoughtAsked
-    thoughtAsked = false
-    let about = m.thought.isEmpty ? nil : ThoughtAnswer.parse(spoken, asked: asked)
+    let parsed = parseTier0(
+      spoken, customFolders: m.config.customFolders, tools: m.config.effectiveTools)
+    var about = m.thought.isEmpty ? nil : ThoughtAnswer.parse(spoken, asked: false)
+    if about == nil, !m.thought.isEmpty, case .passThrough = parsed,
+      thoughtAskedUntil.map({ Instant.now < $0 }) == true
+    {
+      about = ThoughtAnswer.parse(spoken, asked: true)
+    }
+    thoughtAskedUntil = nil
     // "Answer it" hands the thought to the brain as the request.
     let text = about == .answer ? m.thought : spoken
-    if about == .answer { m.bubble.hear(text, turn: cfg.turn, exact: true) }
+    if about == .answer {
+      m.bubble.hear(text, turn: cfg.turn, exact: true)
+      // The request is what the room said, whoever asks for the answer.
+      if thoughtOrigin == .roomAudio { turnOrigin = .roomAudio }
+    }
     routeUsed = .local
     sessionStart = .now
     conversation.touch()
     let continuation = ["yes", "continue", "read the rest"].contains(TextCleaner.normalize(text))
     if !continuation { tail = [] }
-    let result = about == .answer ? .passThrough(text)
-      : parseTier0(text, customFolders: m.config.customFolders, tools: m.config.effectiveTools)
+    let result = about == .answer ? .passThrough(text) : parsed
     clock.record(.tier0Done)
     let id = cfg.turn
     job = Task {
@@ -138,7 +147,7 @@ extension Orchestrator {
       var attemptedAppLaunch = false
       do {
         try Task.checkCancellation()
-        if conversation.hasDraft, case .passThrough = result {
+        if conversation.hasDraft, about == nil, case .passThrough = result {
           let cached = await cache.context()
           try Task.checkCancellation()
           let answer = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
@@ -189,6 +198,7 @@ extension Orchestrator {
           ctx.references = conversation
           if about != nil, about != .answer {
             ctx.heldMessage = m.thought
+            ctx.placesHeldMessage = true
           } else if text.split(whereSeparator: \.isWhitespace).count > AgentMessage.copyLimit {
             ctx.heldMessage = text
           }
@@ -221,8 +231,9 @@ extension Orchestrator {
           case .openThread(let ref): try await openThread(ref)
           case .read(let ref): try await command(.t3Read(ref))
           case .reply(let reply):
-            // "Which one?" is still about the thought.
-            if about != nil, about != .answer { thoughtAsked = true }
+            if ctx.placesHeldMessage, BrainRouter.asksWhichThread(reply) {
+              thoughtAskedUntil = .now + .seconds(60)
+            }
             if !override { conversation.append(text, reply) }
             finishReply(reply, turn: id)
           case .chooseProject(let preset, let message):

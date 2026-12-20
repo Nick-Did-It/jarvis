@@ -74,6 +74,8 @@ public struct BrainContext: Sendable {
   public var harnessKind = HarnessKind.t3
   /// The exact words for an agent, already spoken. They replace the model's copy and never enter a prompt.
   public var heldMessage: String?
+  /// This request only says where the held message goes.
+  public var placesHeldMessage = false
   public var references = Conversation()
   public var tools: [LocalTool] = []
   public var apps = [String]()

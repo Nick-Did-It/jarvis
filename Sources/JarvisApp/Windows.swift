@@ -62,7 +62,7 @@ import SwiftUI
     default: false
     }
   }
-  var newChat: (() -> Void)?
+  var newChat: (() -> Void)?, restart: (() -> Void)?
   var brainStatus: String {
     let label = "Brain: " + config.effectiveBrain.name
     guard config.effectiveBrain.provider != nil || config.effectiveVoice == .gemini else {
@@ -106,7 +106,7 @@ import SwiftUI
         try KeychainStore.clear(choice)
       }
       if choice == .geminiFlash { voiceWarning = "" }
-      newChat?()
+      restart?()
       keyStatus[choice] = KeychainStore.status(choice)
     } catch { testStatus[choice] = "Couldn't update Keychain. Check the key and Keychain access." }
   }

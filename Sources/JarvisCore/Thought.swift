@@ -86,6 +86,20 @@ public enum ThoughtAnswer: Equatable, Sendable {
   case reply(String)  // an existing thread
   case name(String)  // a project or a thread
 
+  private static let requestWords: Set<String> = [
+    "what", "whats", "who", "whos", "when", "whens", "where", "wheres", "which", "why", "how", "hows",
+    "is", "are", "do", "does", "did", "can", "could", "will", "should", "ask", "tell", "set", "add",
+    "remind", "read", "play", "pause", "next", "previous", "turn", "go", "show", "check", "explain",
+    "write", "find", "search", "look", "give", "call", "text", "email", "open", "pull", "switch",
+    "close", "click", "scroll", "type", "stop", "help", "i", "im", "its", "thats",
+  ]
+  /// A short name, not a new request that happens to follow the question.
+  private static func namesPlace(_ s: String) -> Bool {
+    let words = s.split(separator: " ").map(String.init)
+    return (1...8).contains(words.count) && !requestWords.contains(words[0])
+      && Set(words).isDisjoint(with: ["to", "and", "then"])
+  }
+
   /// `asked` means Jarvis just asked where it goes, so a bare name or "no" is an answer too.
   public static func parse(_ text: String, asked: Bool) -> ThoughtAnswer? {
     let s = TextCleaner.withoutCourtesy(WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text))
@@ -112,15 +126,15 @@ public enum ThoughtAnswer: Equatable, Sendable {
     if let name = capture(s, "^(?:send|give|pass) \(thing) (?:over )?to (.+)$")
       ?? capture(s, "^(?:reply|respond) to (.+) with \(thing)$").map({ $0 + " thread" })
       ?? capture(s, "^(?:put|use) \(thing) (?:in|into) (.+)$")
-      ?? capture(s, "^((?:start|open|spin up|make|create) .+) with \(thing)$")
-      ?? (asked ? s : nil)
+      ?? capture(s, "^((?:start|spin up|make|create) .+) with \(thing)$")
+      ?? (asked && namesPlace(s) ? s : nil)
     { return destination(name) }
     return nil
   }
 
   private static func destination(_ raw: String) -> ThoughtAnswer? {
     var s = raw, starts = false
-    for word in ["start ", "open ", "spin up ", "make ", "create "] where s.hasPrefix(word) {
+    for word in ["start ", "spin up ", "make ", "create "] where s.hasPrefix(word) {
       s.removeFirst(word.count)
       starts = true
       break

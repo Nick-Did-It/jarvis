@@ -78,13 +78,15 @@ import JarvisT3
   var agents = AgentWatch(), announced: ThreadSummary?, notices = NoticeQueue(),
     idleSince = Instant.now
   // Set with every routed transcript, from how that capture began.
-  private(set) var turnOrigin = TurnOrigin.roomAudio
+  var turnOrigin = TurnOrigin.roomAudio
   var pendingInput: ConfirmInput?, tail = [String](), lastReply: String?, partial = "",
     streamed = false, generating = false, firstTokenRecorded = false
   private var unrevealed = [String]()
   var lastReplyLocal = false
-  /// Words from before recognition last started, and whether the last question was about them.
-  var thoughtPrefix = "", thoughtOrigin = TurnOrigin.roomAudio, thoughtAsked = false, wordsAt = Instant.now
+  /// Words from before recognition last started, and how long a bare name still answers the
+  /// question about them.
+  var thoughtPrefix = "", thoughtOrigin = TurnOrigin.roomAudio, thoughtAskedUntil: Instant?,
+    thoughtRestartedAt: Instant?, wordsAt = Instant.now
   var lastRefresh = Instant.now, lastPoll = Instant.now, sessionStart: Instant?
   var routeUsed = RouteBadge.local {
     didSet { if oldValue != routeUsed { m.routeBadge = routeUsed.rawValue } }
@@ -144,6 +146,7 @@ import JarvisT3
     m.doneThinking = { [weak self] in self?.doneThinking() }
     m.endCall = { [weak self] in self?.endTurn(clearSession: true) }
     m.newChat = { [weak self] in self?.event(.doubleEscape) }
+    m.restart = { [weak self] in self?.restartKeepingThought() }
     m.mute = { [weak self] in self?.event(.muteToggled) }
     m.toggleStudio = { [weak self] in self?.event(.studioManualToggled) }
     m.talk = { [weak self] in
@@ -370,10 +373,7 @@ import JarvisT3
         || audio.micChannel != m.config.micChannel)
       && audio.engine.isRunning
     let keepCache = HarnessKind.canReuseT3Cache(from: harnessConfig, to: m.config)
-    // Adding a project to send it to must not lose the thought.
-    let thought = m.thought
-    event(.doubleEscape)
-    m.thought = thought
+    restartKeepingThought()
     if restart { audio.stop() }
     configure()
     studio.update()
@@ -618,6 +618,7 @@ import JarvisT3
     if old != new {
       if new == .listening {
         idleSince = .now
+        thoughtAskedUntil = nil
         // Keep short-term conversation memory across turns until the 5-minute idle timeout or mute.
         m.caption = "Ready. Say \"Jarvis\" or use push-to-talk."
       } else if case .muted(.studioAuto(let cause)) = new {
@@ -748,7 +749,7 @@ import JarvisT3
     // Rolling a wake window must preserve the start of the ambient sound.
     if m.state != .listening { soundStart = t }
     partial = ""
-    wordsAt = t
+    if !m.state.isThinkingAloud { wordsAt = t }
     asr.joinsSegments = m.state != .listening
     do {
       try asr.begin(
@@ -772,7 +773,7 @@ import JarvisT3
     asr.end()
   }
   func failedRecognition() {
-    if m.state.isThinkingAloud { return recognitionEndedWhileThinking(partial) }
+    if m.state.isThinkingAloud { return recognitionEndedWhileThinking(partial, words: []) }
     if let usable = m.state.transcript(final: nil, partial: partial) {
       final(usable)
       return
@@ -836,22 +837,20 @@ import JarvisT3
     let changed = trimmed != partial
     partial = trimmed
     if changed { wordsAt = .now }
-    if m.state.isThinkingAloud { return hearThought(trimmed) }
+    if m.state.isThinkingAloud { return hearThought(trimmed, words: asr.closedWords) }
     if case .followUp = m.state {
       // Transition even if EnergyVAD didn't cross threshold on a quiet studio mic.
       started = .now
       turn()
       clock.record(.vadStart)
       event(.vadStart)
+      if opensThought(trimmed, .roomAudio) { return }
       m.bubble.hear(trimmed, turn: cfg.turn)
       partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout())
       return
     }
     if case .capturing(let trigger, _) = m.state {
-      if ThoughtPhrase.rest(trimmed) != nil {
-        beginThought(trigger.origin, keeping: m.thought)
-        return hearThought(trimmed)
-      }
+      if opensThought(trimmed, trigger.origin) { return }
       m.bubble.hear(trimmed, turn: cfg.turn)
       if changed {
         audio.hang = RecognitionPolicy.captureHangMs(trimmed, state: m.state)
@@ -872,12 +871,16 @@ import JarvisT3
       m.bubble = Bubble()
       m.bubble.hear(trimmed, turn: cfg.turn)
       event(.wakeMatched(remainder: wake.remainder))
+      if opensThought(trimmed, .roomAudio) { return }
       partialQuietDeadline = Instant.now.advanced(
         by: RecognitionPolicy.partialTimeout(bareWake: wake.remainder == nil))
     }
   }
   func final(_ result: String) {
-    if m.state.isThinkingAloud { return recognitionEndedWhileThinking(result.isEmpty ? partial : result) }
+    let closedWords = asr.closedWords
+    if m.state.isThinkingAloud {
+      return recognitionEndedWhileThinking(result.isEmpty ? partial : result, words: closedWords)
+    }
     guard let text = m.state.transcript(final: result, partial: partial) else {
       failedRecognition()
       return
@@ -887,6 +890,7 @@ import JarvisT3
     case .listening, .followUp: heard(text)
     default: break
     }
+    if m.state.isThinkingAloud { return recognitionEndedWhileThinking(text, words: closedWords) }
     let time = started ?? soundStart ?? .now
     let needsWake = captureNeedsWake
     let lastPartial = partial
@@ -910,7 +914,7 @@ import JarvisT3
       event(.bareWake)
     case .route(let routed) where ThoughtPhrase.rest(routed) != nil:
       beginThought(trigger.origin, keeping: m.thought)
-      recognitionEndedWhileThinking(routed)
+      recognitionEndedWhileThinking(routed, words: closedWords)
     case .route(let routed):
       m.bubble.hear(routed, turn: cfg.turn)
       event(.transcriptFinal(routed, audioStart: time))
