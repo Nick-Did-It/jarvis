@@ -181,13 +181,11 @@ import JarvisT3
       // Setup explains each permission before macOS asks for it.
       if !m.config.needsSetup { await broker.launch() }
       m.grants = broker.status(m.config.mode)
-      m.speechLocales = await Task.detached(priority: .userInitiated) {
-        SpeechRecognizerLoop.onDeviceEnglishLocales()
-      }.value
       applySpeechLocale()
       configureControl?()
       studio.start()
       enable()
+      m.refreshSpeechLocales()
       prefetch()
       // Show something once on launch so the user sees Jarvis is running and its state.
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self = self] in
@@ -292,7 +290,9 @@ import JarvisT3
   }
 
   func applySpeechLocale() {
-    let resolved = SpeechLocale.resolve(saved: m.config.speechLocale, available: m.speechLocales)
+    let resolved = SpeechLocale.resolve(
+      saved: m.config.speechLocale, available: m.speechLocales,
+      isAvailable: SpeechRecognizerLoop.isOnDeviceAvailable)
     m.speechLocaleFallback = resolved.fellBack
     guard asr.localeID != resolved.active else {
       pendingSpeechLocale = nil

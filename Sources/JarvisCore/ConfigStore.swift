@@ -73,9 +73,13 @@ public enum SpeechLocale {
   }
 
   public static func resolve(
-    saved: String, available: [SpeechLocaleOption]
+    saved: String, available: [SpeechLocaleOption], isAvailable: ((String) -> Bool)? = nil
   ) -> (active: String, fellBack: Bool) {
     let clean = sanitize(saved)
+    if available.isEmpty {
+      if let isAvailable, !isAvailable(clean) { return (defaultID, clean != defaultID) }
+      return (clean, false)
+    }
     if available.contains(where: { $0.id == clean }) { return (clean, false) }
     return (defaultID, clean != defaultID)
   }

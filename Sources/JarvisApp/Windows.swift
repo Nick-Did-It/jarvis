@@ -304,10 +304,13 @@ struct SpeechLocalePicker: View {
     let options = m.speechLocales
     Picker("Speech language", selection: $m.config.speechLocale) {
       if !options.contains(where: { $0.id == saved }) {
-        Text("\(SpeechLocale.displayName(saved)) (unavailable)").tag(saved)
+        let label = SpeechLocale.displayName(saved)
+        Text(m.speechLocaleFallback || !options.isEmpty ? "\(label) (unavailable)" : label).tag(saved)
       }
       if options.isEmpty {
-        Text(SpeechLocale.displayName(SpeechLocale.defaultID)).tag(SpeechLocale.defaultID)
+        if saved != SpeechLocale.defaultID {
+          Text(SpeechLocale.displayName(SpeechLocale.defaultID)).tag(SpeechLocale.defaultID)
+        }
       } else {
         ForEach(options) { option in Text(option.name).tag(option.id) }
       }

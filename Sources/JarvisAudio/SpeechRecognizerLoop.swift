@@ -18,6 +18,10 @@ public final class SpeechRecognizerLoop: SpeechRecognizing {
     localeID = clean
     recognizer = SFSpeechRecognizer(locale: Locale(identifier: clean))
   }
+  public static func isOnDeviceAvailable(_ id: String) -> Bool {
+    let clean = SpeechLocale.sanitize(id)
+    return SFSpeechRecognizer(locale: Locale(identifier: clean))?.supportsOnDeviceRecognition == true
+  }
   public static func onDeviceEnglishLocales() -> [SpeechLocaleOption] {
     let english = SFSpeechRecognizer.supportedLocales()
       .filter { $0.language.languageCode?.identifier == "en" }

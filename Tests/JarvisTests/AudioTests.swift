@@ -968,6 +968,14 @@ struct SpeechLocaleTests {
     let missingUK = SpeechLocale.resolve(saved: "en-GB", available: [us])
     #expect(missingUK.active == "en-US" && missingUK.fellBack)
 
+    // Empty list means "not loaded yet": never revert saved en-GB or warn before availability is known.
+    let unloaded = SpeechLocale.resolve(saved: "en-GB", available: [])
+    #expect(unloaded.active == "en-GB" && !unloaded.fellBack)
+    let unloadedAvailable = SpeechLocale.resolve(saved: "en-GB", available: [], isAvailable: { $0 == "en-GB" })
+    #expect(unloadedAvailable.active == "en-GB" && !unloadedAvailable.fellBack)
+    let unloadedMissing = SpeechLocale.resolve(saved: "en-GB", available: [], isAvailable: { $0 == "en-US" })
+    #expect(unloadedMissing.active == "en-US" && unloadedMissing.fellBack)
+
     let defaultUS = SpeechLocale.resolve(saved: "en-US", available: [us])
     #expect(defaultUS.active == "en-US" && !defaultUS.fellBack)
 
