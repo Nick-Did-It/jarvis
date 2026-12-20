@@ -145,3 +145,38 @@ struct ModelLaunchTests {
       == "Open Terminal? It wasn't part of your request. Click Confirm, or say cancel.")
   }
 }
+
+struct BankAddressTests {
+  @Test func hostsMatchOnDomainBoundaries() {
+    for host in ["chase.com", "secure.chase.com", "WWW.WellsFargo.com", "online.citi.com",
+      "www.capitalone.com", "client.schwab.com", "public.com", "www.paypal.com", "mybank.bank",
+      "onlinebanking.example.com", "checkout.stripe.com", "chase.com."] {
+      #expect(isMoneyHost(host), "\(host)")
+    }
+    for host in ["purchase.com", "notchase.com", "chase.com.example.org", "republic.com", "citi.org",
+      "cities.com", "foodbank.org", "docs.stripe.com", "example.com", "com", ""] {
+      #expect(!isMoneyHost(host), "\(host)")
+    }
+  }
+
+  @Test func aBankAddressBlocksWhateverTheTitleSays() {
+    var page = gate("com.google.Chrome", title: "Welcome back")
+    #expect(evaluate(.say("hi"), page) == .allow)
+    page.pageHosts = ["example.com", "secure.chase.com"]
+    #expect(evaluate(.say("hi"), page) == .deny(.blocked))
+    #expect(evaluate(.scroll(dx: 0, dy: 1), page) == .deny(.blocked))
+    page.pageHosts = ["example.com"]
+    #expect(evaluate(.say("hi"), page) == .allow)
+    // Nothing readable means the title decides, as before.
+    page.pageHosts = []
+    #expect(evaluate(.say("hi"), page) == .allow)
+    page.windowTitle = "Wells Fargo"
+    #expect(evaluate(.say("hi"), page) == .deny(.blocked))
+  }
+
+  @Test func onlyBrowsersAreCheckedByAddress() {
+    var page = gate("com.apple.Notes", title: "Ideas")
+    page.pageHosts = ["chase.com"]
+    #expect(evaluate(.say("hi"), page) == .allow)
+  }
+}

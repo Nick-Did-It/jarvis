@@ -241,6 +241,7 @@ public struct GateContext: Sendable {
   public var killEngaged: Bool
   public var frontmostBundleID: String
   public var windowTitle: String?
+  public var pageHosts: [String] = []  // web addresses the browser reported, if any
   public var target: TargetFacts?  // role, subrole, title, identifier, label, isSecure
   public var secureInputActive: Bool  // IsSecureEventInputEnabled()
   public var actionsInLastSecond: Int

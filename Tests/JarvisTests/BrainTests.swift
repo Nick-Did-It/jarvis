@@ -252,7 +252,7 @@ private final class CloudStub: URLProtocol, @unchecked Sendable {
     }
     if value == "follow-up-test" { Self.bodies.withLock { $0["follow-up-test"] = data } }
     if value == "stub-credential" { Self.bodies.withLock { $0[url.host!] = data } }
-    let primary = url.path.contains("gemini-3.1-flash-tts-preview:")
+    let primary = url.path.contains("gemini-3.8-flash-lite-tts:")
     let status: Int
     switch value {
     case "reject-me": status = 401
@@ -459,12 +459,12 @@ struct CloudBrainTests {
       let client = CloudBrainClient(spend: spend, stub: CloudStub.self) {
         $0 == .geminiFlash ? key : nil
       }
-      let audio = try await client.synthesize("Hello", voice: "Fenrir", cap: 1)
+      let audio = try await client.synthesize("Hello <laugh> there", voice: "Fenrir", cap: 1)
       #expect(audio.pcm16 == CloudStub.samples)
       #expect(audio.sampleRate == (key == "wav" ? 16000 : 24000))
       let requests = CloudStub.requests.withLock { $0[key] ?? [] }
-      let primary = "/v1beta/models/gemini-3.1-flash-tts-preview:generateContent"
-      let fallback = "/v1beta/models/gemini-2.5-flash-preview-tts:generateContent"
+      let primary = "/v1beta/models/gemini-3.8-flash-lite-tts:generateContent"
+      let fallback = "/v1beta/models/gemini-3.8-flash-tts:generateContent"
       #expect(requests.map { $0.url!.path } == (key == "wav" ? [primary, fallback] : [primary]))
       #expect(
         requests.allSatisfy {
@@ -473,8 +473,14 @@ struct CloudBrainTests {
         })
       let data = try #require(CloudStub.bodies.withLock { $0[key] })
       let body = String(decoding: data, as: UTF8.self)
-      #expect(body.contains("Fenrir") && body.contains("AUDIO") && !body.contains(key))
-      #expect(abs(await spend.today() - (key == "wav" ? 0.001005 : 0.00201)) < 1e-10)
+      #expect(body.contains("Fenrir") && body.contains("AUDIO_L16") && !body.contains(key))
+      // Gemini 3.8 speaks its input word for word, so nothing but the reply may be in it.
+      let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+      let contents = try #require(json["contents"] as? [[String: Any]])
+      #expect(contents.first?["role"] as? String == "user")
+      let parts = try #require(contents.first?["parts"] as? [[String: String]])
+      #expect(contents.count == 1 && parts == [["text": "Hello  laugh  there"]])
+      #expect(abs(await spend.today() - (key == "wav" ? 0.00181 : 0.00121)) < 1e-10)
     }
   }
 

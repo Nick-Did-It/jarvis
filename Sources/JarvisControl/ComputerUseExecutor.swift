@@ -52,7 +52,7 @@ import JarvisCore
     openApp: (String) async throws -> Void, visionCheck: () async throws -> Void,
     plan: Plan, confirm: Confirm
   ) async throws -> String {
-    guard let mode = config.mode, broker.authorizedForControl,
+    guard let mode = config.activeMode, broker.authorizedForControl,
       mode != .drive || config.driveEnabled,
       let front = NSWorkspace.shared.frontmostApplication, var id = front.bundleIdentifier,
       !denied(id)
@@ -97,12 +97,12 @@ import JarvisCore
       var info = try await inspect(pid, ax)
       try check(pid, mode)
       func gate(_ a: UIAction, _ n: Node?) -> GateDecision {
-        evaluate(
-          a,
-          .init(
-            mode: mode, killEngaged: kill.isEngaged, frontmostBundleID: id, windowTitle: info.title,
-            target: n?.facts, secureInputActive: IsSecureEventInputEnabled(),
-            actionsInLastSecond: posts.count), goal: goal)
+        var context = GateContext(
+          mode: mode, killEngaged: kill.isEngaged, frontmostBundleID: id, windowTitle: info.title,
+          target: n?.facts, secureInputActive: IsSecureEventInputEnabled(),
+          actionsInLastSecond: posts.count)
+        context.pageHosts = info.pageHosts
+        return evaluate(a, context, goal: goal)
       }
       guard gate(.say(""), info.focused) == .allow else { throw ErrorCode.denied }
       let action: UIAction

@@ -15,6 +15,8 @@ import SwiftUI
   @Published var problem = ""
   @Published var activePTT = ""
   @Published var activeMic = ""
+  @Published var activeChannels = 1
+  var micChannels: Int { mics.first { $0.id == config.micUID }?.channels ?? activeChannels }
   let micMeter = MicMeterModel()
   @Published var warning = ""
   @Published var voiceWarning = ""
@@ -25,7 +27,7 @@ import SwiftUI
   @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
   let installedVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.6")!
+    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.7")!
   @Published var checkingUpdates = false
   @Published var updateStatus: UpdateStatus?
   var checkUpdates: (() -> Void)?
@@ -115,6 +117,10 @@ import SwiftUI
   }
   @Published var grants = Set<Permission>()
   @Published var inputMonitorActive = false
+  @Published var setupStep: SetupStep?
+  @Published var setup = SetupProgress()
+  @Published var speechAvailable = true
+  var openSetup: (() -> Void)?, closeSettings: (() -> Void)?
   var canEnableDrive: Bool { grants.isSuperset(of: [.accessibility, .inputMonitoring]) }
   let voices = EnglishVoices().voices()
   @Published private(set) var mics = [MicDevice]()
@@ -184,6 +190,13 @@ struct StatusView: View {
       }
       if !m.voiceWarning.isEmpty {
         Text(m.voiceWarning).font(.caption).foregroundStyle(.orange)
+      }
+      if m.config.needsSetup {
+        if m.controlPaused {
+          Text("\(m.config.mode?.label ?? "Drive") is paused until you finish setup.")
+            .font(.caption).fixedSize(horizontal: false, vertical: true)
+        }
+        Button("Finish setup…") { m.openSetup?() }
       }
       Divider()
       Button(m.state.listeningActionTitle) { m.mute?() }
@@ -272,6 +285,31 @@ struct HUD: View {
       .regularMaterial, in: RoundedRectangle(cornerRadius: 20))
   }
 }
+struct MicPicker: View {
+  @ObservedObject var m: AppModel
+  var body: some View {
+    Picker("Microphone", selection: Binding(
+      get: { m.config.micUID },
+      set: { id in
+        var config = m.config
+        config.micUID = id
+        config.micChannel = 0
+        m.config = config
+      })) {
+      Text("System default").tag("")
+      ForEach(m.mics) { mic in Text(mic.name).tag(mic.id) }
+    }
+    if m.micChannels > 1 {
+      Picker("Input channel", selection: $m.config.micChannel) {
+        Text("1 and 2 together").tag(0)
+        ForEach(1...min(64, m.micChannels), id: \.self) { Text("Channel \($0) only").tag($0) }
+        if m.config.micChannel > m.micChannels {
+          Text("Channel \(m.config.micChannel) (not on this mic)").tag(m.config.micChannel)
+        }
+      }
+    }
+  }
+}
 struct SettingsView: View {
   @ObservedObject var m: AppModel
   var body: some View {
@@ -290,6 +328,7 @@ struct SettingsView: View {
           Text(error).font(.caption).foregroundStyle(.orange)
         }
         Text("Version \(m.installedVersion.description)")
+        Button(m.config.needsSetup ? "Finish setup…" : "Run setup again…") { m.openSetup?() }
         Toggle("Check for updates weekly", isOn: $m.config.checkUpdatesWeekly)
           .disabled(m.config.strictLocalOnly)
         Button("Check for updates") { m.checkUpdates?() }
@@ -322,10 +361,7 @@ struct SettingsView: View {
         .font(.caption).fixedSize(horizontal: false, vertical: true)
       }
       Section("Speech") {
-        Picker("Microphone", selection: $m.config.micUID) {
-          Text("System default").tag("")
-          ForEach(m.mics) { mic in Text(mic.name).tag(mic.id) }
-        }
+        MicPicker(m: m)
         Picker("Voice engine", selection: $m.config.voiceEngine) {
           Text("macOS System Voice (Local, Free)").tag(VoiceEngine.system)
           Text("Gemini Natural Voice (uses Gemini key)").tag(VoiceEngine.gemini)
@@ -381,6 +417,11 @@ struct SettingsView: View {
               if !$0 { m.config.driveEnabled = false }
             }))
         if m.config.mode != nil {
+          if m.controlPaused {
+            Text("\(m.config.mode?.label ?? "Drive") is paused until you finish setup.")
+              .foregroundStyle(.orange)
+            Button("Finish setup…") { m.openSetup?() }
+          }
           LabeledContent("Wake-word approvals",
             value: m.config.voiceConfirmOnWake ? "Click or spoken yes" : "Click only")
           LabeledContent("Esc and takeover monitor",
@@ -453,13 +494,7 @@ struct SettingsView: View {
         }
         Button("Add project") { m.config.projects.append(.init("", "")) }
       }
-    }.formStyle(.grouped).frame(minWidth: 520, idealWidth: 580, minHeight: 420, idealHeight: 680)
-      .onChange(of: m.config) { old, new in
-        // A background timestamp save must not interrupt an active voice turn.
-        var previous = old
-        previous.lastUpdateCheck = new.lastUpdateCheck
-        if previous != new { m.save?() }
-      }
+    }.formStyle(.grouped)
   }
 
   @ViewBuilder private var updateDetails: some View {
@@ -570,17 +605,18 @@ private final class ConfirmationPanel: NSPanel {
     popover.behavior = .transient
     settings.onClose = { [weak self] in
       self?.model.resetKeys()
+      self?.model.setupStep = nil
       self?.settings.contentViewController = nil
     }
     settings.title = "Jarvis"
     settings.isReleasedWhenClosed = false
-    m.settings = { [weak self] in
+    let showWindow = { [weak self] in
       guard let self else { return }
       self.popover.performClose(nil)
       self.model.refreshLoginItem()
       if self.settings.contentViewController == nil {
         self.settings.contentViewController = NSHostingController(
-          rootView: SettingsView(m: self.model))
+          rootView: SettingsRoot(m: self.model))
         self.settings.setContentSize(NSSize(width: 580, height: 680))
         self.settings.center()
       }
@@ -590,6 +626,16 @@ private final class ConfirmationPanel: NSPanel {
       self.model.refreshKeys()
       self.settings.makeKeyAndOrderFront(nil)
     }
+    m.settings = { [weak m] in
+      m?.setupStep = nil
+      showWindow()
+    }
+    m.openSetup = { [weak m] in
+      guard let m else { return }
+      m.setupStep = m.setupStep ?? .permissions
+      showWindow()
+    }
+    m.closeSettings = { [weak self] in self?.settings.close() }
     panel.cancel = { [weak m] in
       if let m, let id = m.pending?.id { m.confirm?(id, .escape) }
     }

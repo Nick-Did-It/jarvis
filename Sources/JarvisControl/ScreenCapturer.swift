@@ -83,6 +83,12 @@ import ScreenCaptureKit
       title ?? "", ["sign in", "log in", "login", "password", "passcode", "auth", "2fa", "account"])
   }
 
+  nonisolated static func pageAllowsCapture(id: String, title: String?, hosts: [String]) -> Bool {
+    guard isBrowser(id) else { return true }
+    guard let title, !title.isEmpty else { return false }
+    return !isMoneyPage(title) && !hosts.contains(where: isMoneyHost)
+  }
+
   static func verify(
     _ info: AXInspector, _ id: String, _ pid: pid_t, _ ax: Bool, _ cloud: Bool
   ) throws {
@@ -94,7 +100,7 @@ import ScreenCaptureKit
           && (info.frame != nil || info.window == nil)
         : !cloud && heavyApps.contains(id),
       info.focused?.facts.isSecure != true,
-      !isBrowser(id) || (!(info.title ?? "").isEmpty && !isMoneyPage(info.title ?? ""))
+      pageAllowsCapture(id: id, title: info.title, hosts: info.pageHosts)
     else { throw ErrorCode.denied }
   }
 }

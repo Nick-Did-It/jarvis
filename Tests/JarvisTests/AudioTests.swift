@@ -654,3 +654,50 @@ extension WakeMatcherTests {
     #expect(WakeBudget.quietUntil(after: start, end: stop) == stop.advanced(by: .milliseconds(250)))
   }
 }
+
+struct MicChannelTests {
+  private func mix(_ input: [[Float]], channel: Int) -> [Float] {
+    let frames = input[0].count
+    let pointers = input.map { samples -> UnsafeMutablePointer<Float> in
+      let p = UnsafeMutablePointer<Float>.allocate(capacity: frames)
+      p.initialize(from: samples, count: frames)
+      return p
+    }
+    defer { pointers.forEach { $0.deallocate() } }
+    var out = [Float](repeating: 9, count: frames)
+    pointers.withUnsafeBufferPointer { source in
+      out.withUnsafeMutableBufferPointer {
+        ChannelMix.write(source.baseAddress!, channels: input.count, channel: channel,
+          frames: frames, to: $0.baseAddress!)
+      }
+    }
+    return out
+  }
+
+  @Test func theDefaultStillMixesTheFirstTwoChannels() {
+    #expect(mix([[0.2, 0.5]], channel: 0) == [0.2, 0.5])
+    #expect(mix([[0.25, 0.75], [0.5, 0.75]], channel: 0) == [0.75, 1])
+    #expect(mix([[0.25], [0.5], [0.1]], channel: 0) == [0.75])
+  }
+
+  @Test func aChosenChannelIsUsedAlone() {
+    let inputs: [[Float]] = [[0.1, 0.1], [0.2, 0.2], [0.3, 0.4], [0, 0]]
+    #expect(mix(inputs, channel: 1) == [0.1, 0.1])
+    #expect(mix(inputs, channel: 3) == [0.3, 0.4])
+  }
+
+  // Unplugging a large interface must not leave Jarvis deaf.
+  @Test func aMissingChannelFallsBackToTheDefault() {
+    #expect(mix([[0.25], [0.5]], channel: 7) == [0.75])
+    #expect(mix([[0.25]], channel: 2) == [0.25])
+  }
+
+  @Test func savedChannelIsChecked() throws {
+    func decode(_ json: String) throws -> Int {
+      try JSONDecoder().decode(Config.self, from: Data(json.utf8)).micChannel
+    }
+    #expect(try decode("{}") == 0)
+    #expect(try decode(#"{"micChannel":3}"#) == 3)
+    for bad in ["-1", "65", "\"2\"", "1.5"] { #expect(try decode(#"{"micChannel":"# + bad + "}") == 0) }
+  }
+}

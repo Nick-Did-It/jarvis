@@ -5,8 +5,9 @@ import JarvisCore
 import Synchronization
 
 public struct MicDevice: Identifiable, Hashable, Sendable {
-  public let id: String, name: String, deviceID: AudioDeviceID
-  public init(_ id: String, _ name: String, _ deviceID: AudioDeviceID) {
+  public let id: String, name: String, deviceID: AudioDeviceID, channels: Int
+  public init(_ id: String, _ name: String, _ deviceID: AudioDeviceID, channels: Int = 1) {
+    self.channels = channels
     self.id = id
     self.name = name
     self.deviceID = deviceID
@@ -39,7 +40,8 @@ public enum MicCatalog {
       guard AudioObjectGetPropertyData(d, &inAddr, 0, nil, &bsz, raw) == noErr else { continue }
       let abl = UnsafeMutableAudioBufferListPointer(
         raw.assumingMemoryBound(to: AudioBufferList.self))
-      guard abl.reduce(0, { $0 + Int($1.mNumberChannels) }) > 0 else { continue }
+      let channels = abl.reduce(0) { $0 + Int($1.mNumberChannels) }
+      guard channels > 0 else { continue }
       var nRef: Unmanaged<CFString>?
       var nsz = UInt32(MemoryLayout.size(ofValue: nRef))
       var na = AudioObjectPropertyAddress(
@@ -55,7 +57,7 @@ public enum MicCatalog {
         let name = nRef?.takeRetainedValue() as String?,
         let uid = uRef?.takeRetainedValue() as String?
       else { continue }
-      result.append(MicDevice(uid, name, d))
+      result.append(MicDevice(uid, name, d, channels: channels))
     }
     return result.sorted { $0.name < $1.name }
   }
@@ -70,6 +72,24 @@ public enum MicCatalog {
         == noErr
     else { return "System Default" }
     return devices().first(where: { $0.deviceID == def })?.name ?? "System Default"
+  }
+}
+
+enum ChannelMix {
+  /// Channel 0 sums the first two, so a mic on either input of a small interface works. Any
+  /// other number picks that channel alone and falls back to the sum if the mic lacks it.
+  static func write(
+    _ source: UnsafePointer<UnsafeMutablePointer<Float>>, channels: Int, channel: Int,
+    frames: Int, to out: UnsafeMutablePointer<Float>
+  ) {
+    if (1...channels).contains(channel) {
+      out.update(from: source[channel - 1], count: frames)
+    } else if channels == 1 {
+      out.update(from: source[0], count: frames)
+    } else {
+      let a = source[0], b = source[1]
+      for i in 0..<frames { out[i] = max(-1, min(1, a[i] + b[i])) }
+    }
   }
 }
 
@@ -129,10 +149,10 @@ public final class AudioPipeline: AudioInput {
   private var bargeRing = RingBuffer<Float>(capacity: 6400, repeating: 0)
   private var detector = BargeInDetector()
   private var fifo: FIFO?, ring = RingBuffer<Float>(capacity: 32000, repeating: 0)
-  public var voiceProcessing = true, micUID = ""
+  public var voiceProcessing = true, micUID = "", micChannel = 0
   public var onFrames: ((UnsafeBufferPointer<Float>, Instant) -> Void)?,
     onEvent: ((AudioEvent, Instant) -> Void)?, onLevel: ((Float) -> Void)?
-  public private(set) var activeMicName = ""
+  public private(set) var activeMicName = "", activeChannels = 1
   public var hang = 600, capturing = false
   public private(set) var usingVoiceProcessing = false
   private var vad = EnergyVAD(), echo = EchoGate(), explicitDevice = false
@@ -197,6 +217,7 @@ public final class AudioPipeline: AudioInput {
     // channel 1 and drops channel 2. Bypass VoiceProcessing when the selected input has 2+ channels
     // so stereo/dual-preamp studio mics work at full gain out of the box.
     let rawFormat = node.outputFormat(forBus: 0)
+    activeChannels = max(1, Int(rawFormat.channelCount))
     let useVP = voiceProcessing && rawFormat.channelCount == 1
     try node.setVoiceProcessingEnabled(useVP)
     usingVoiceProcessing = node.isVoiceProcessingEnabled
@@ -245,24 +266,18 @@ public final class AudioPipeline: AudioInput {
     }
     q.ready.resume()
     fifo = q
+    let channel = micChannel
     node.installTap(onBus: 0, bufferSize: 1024, format: format) { input, _ in
       // VoiceProcessingIO on multi-channel studio interfaces exposes 10+ channels where
-      // AVAudioConverter(N-ch -> 1-ch) outputs silence without a channel map. Sum up to the
-      // first 2 channels without halving single-mic gain (clamped to -1...1), then resample.
+      // AVAudioConverter(N-ch -> 1-ch) outputs silence without a channel map. Pick or sum
+      // channels first without halving single-mic gain, then resample.
       let n = Int(min(input.frameLength, monoIn.frameCapacity))
       let chCount = Int(input.format.channelCount)
       guard n > 0, chCount > 0, let src = input.floatChannelData,
         let dst = monoIn.floatChannelData?[0]
       else { return }
       monoIn.frameLength = AVAudioFrameCount(n)
-      let mixCh = min(chCount, 2)
-      if mixCh == 1 {
-        dst.update(from: src[0], count: n)
-      } else {
-        let s0 = src[0]
-        let s1 = src[1]
-        for i in 0..<n { dst[i] = max(-1, min(1, s0[i] + s1[i])) }
-      }
+      ChannelMix.write(src, channels: chCount, channel: channel, frames: n, to: dst)
       var supplied = false
       buffer.frameLength = buffer.frameCapacity
       let status = converter.convert(to: buffer, error: nil) { _, state in

@@ -16,8 +16,8 @@ struct Node {
 struct AXInspector {
   let app: AXUIElement
   var window: AXUIElement?, focused: Node?, title: String?, frame: CGRect?, nodes = [Node](),
-    secure = [CGRect](), complete = true
-  private var visited = 0
+    secure = [CGRect](), complete = true, pageHosts = [String]()
+  private var visited = 0, pagesRead = 0
   private(set) var truncated = false
   static func get(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
     var value: CFTypeRef?
@@ -29,6 +29,17 @@ struct AXInspector {
   static func element(_ app: AXUIElement, _ key: String) -> AXUIElement? {
     guard let e = get(app, key), CFGetTypeID(e) == AXUIElementGetTypeID() else { return nil }
     return (e as! AXUIElement)
+  }
+  /// Only the host leaves this function. Paths and queries can hold private data.
+  static func host(_ value: CFTypeRef?) -> String? {
+    let url: URL?
+    if let value, CFGetTypeID(value) == CFURLGetTypeID() {
+      url = (value as! CFURL) as URL
+    } else {
+      url = (value as? String).flatMap(URL.init(string:))
+    }
+    guard let url, !url.isFileURL, let host = url.host(), !host.isEmpty else { return nil }
+    return host.lowercased()
   }
   static func rect(_ element: AXUIElement) -> CGRect? {
     rect(get(element, kAXPositionAttribute), get(element, kAXSizeAttribute))
@@ -113,7 +124,9 @@ struct AXInspector {
     if tree { walk(window ?? app, [], sidebar: sidebar) }
   }
   private static let maxVisited = 4000
-  private mutating func walk(_ el: AXUIElement, _ path: [Int], sidebar: Bool) {
+  private mutating func walk(
+    _ el: AXUIElement, _ path: [Int], sidebar: Bool, insidePage: Bool = false
+  ) {
     guard visited < Self.maxVisited, path.count < 128 else {
       truncated = true
       return
@@ -124,6 +137,13 @@ struct AXInspector {
       return
     }
     if sidebar || nodes.count < 150 { nodes.append(node) }
+    // Best effort, outermost pages only. A slow or missing answer leaves the title check in
+    // charge and never marks the inspection incomplete.
+    let page = node.facts.role == "AXWebArea"
+    if page, !insidePage, !sidebar, pagesRead < 3 {
+      pagesRead += 1
+      if let host = Self.host(Self.get(el, kAXURLAttribute as String)) { pageHosts.append(host) }
+    }
     if node.facts.isSecure {
       if let rect = node.frame { secure.append(rect) } else { complete = false }
       return
@@ -140,7 +160,7 @@ struct AXInspector {
         truncated = true
         break
       }
-      walk(child, path + [i], sidebar: sidebar)
+      walk(child, path + [i], sidebar: sidebar, insidePage: insidePage || page)
     }
   }
   static func hit(_ point: CGPoint, pid: pid_t) throws -> Node {
