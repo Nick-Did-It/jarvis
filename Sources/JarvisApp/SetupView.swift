@@ -221,6 +221,7 @@ struct SetupView: View {
           Button("Talk now") { m.talk?() }.disabled(m.state.isMuted)
         }, at: .pushToTalk)
       caption(m.activePTT)
+      if !m.typingKey.isEmpty { caption("Rather type? Press \(m.typingKey), or choose Type to Jarvis in the menu.") }
       if m.state.isMuted { warning(m.caption) }
     }
     Section("How you approve things") {

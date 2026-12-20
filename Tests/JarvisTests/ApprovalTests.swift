@@ -295,6 +295,16 @@ struct ApprovalPressTests {
       #expect(try press(make, tagged: false) == .confirmed)
       #expect(try press(make, tagged: true) == .cancelled)
     }
+    func chord(_ code: CGKeyCode) -> CGEvent? {
+      let event = key(code)
+      event?.flags = .maskCommand
+      return event
+    }
+    for make in [{ chord(36) }, { chord(76) }] {
+      #expect(try press(make, tagged: false) == .confirmed)
+      #expect(try press(make, tagged: true) == .cancelled)
+    }
+    #expect(try press({ chord(53) }, tagged: false) == .cancelled)
     // Return is Cancel, and a leftover event proves nothing about who pressed the button.
     for make in [{ key(36) }, { key(76) }, { key(53) }, { key(0) }, { mouse(.mouseMoved) }, { mouse(.leftMouseDown) }] {
       #expect(try press(make, tagged: false) == .cancelled)

@@ -30,6 +30,7 @@ extension PendingAction {
   // The HUD shows every word, even when the spoken preview has to be brief.
   public var confirmationText: String {
     let full = Self.confirmationText(kind, harness: harnessKind) { $0 }
+    if typed { return full + " Press ⌘Return to confirm, or Esc to cancel." }
     return full + Self.prompt(click: requiresClick, long: truncated)
   }
   // Ends on "no" or "cancel", so an echo of the question can never approve it.
@@ -88,7 +89,7 @@ extension PendingAction {
   /// word and long messages. An open call and payments always need Confirm itself.
   public init(
     _ kind: Kind, now: Instant = .now, timeout: Int = 12, harnessKind: HarnessKind = .t3,
-    origin: TurnOrigin = .roomAudio, voiceOnWake: Bool = false, goal: String = ""
+    origin: TurnOrigin = .roomAudio, voiceOnWake: Bool = false, typed: Bool = false, goal: String = ""
   ) {
     self.harnessKind = harnessKind
     self.kind = kind
@@ -104,17 +105,18 @@ extension PendingAction {
     self.truncated = truncated
     let physical = Self.isPayment(kind, goal: goal) || origin == .openCall
     physicalOnly = physical
-    requiresClick = physical || (!voiceOnWake && (truncated || origin == .roomAudio))
-    handsFree = voiceOnWake && !physical
+    self.typed = typed
+    requiresClick = physical || typed || (!voiceOnWake && (truncated || origin == .roomAudio))
+    handsFree = voiceOnWake && !requiresClick
     readback = payload.replacingOccurrences(
       of: #"\b(?:yes|yeah|yep|yup|confirm|go[\W_]+ahead|do[\W_]+it|send[\W_]+it)\b"#,
       with: "affirmative", options: [.caseInsensitive, .regularExpression])
       + (truncated && !requiresClick ? " The whole message is on screen." : "")
       + Self.prompt(click: requiresClick, long: truncated)
-    let answer = min(Self.longestTimeout, max(8, truncated ? max(30, timeout) : timeout))
+    let answer = min(Self.longestTimeout, max(8, truncated || typed ? max(30, timeout) : timeout))
     self.timeout = .seconds(answer)
     // Room to read the question aloud slowly. A voice that never finishes cannot hold it open.
-    let reading = Double(readback.split(whereSeparator: \.isWhitespace).count) * 0.6
+    let reading = typed ? 0 : Double(readback.split(whereSeparator: \.isWhitespace).count) * 0.6
     expiresAt = now.advanced(by: .seconds(reading + Double(answer)))
   }
   public static let longestTimeout = 60

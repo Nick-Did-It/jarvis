@@ -191,6 +191,8 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
   /// The person chose to approve by voice, and this is something a voice may approve.
   let handsFree: Bool
   let truncated: Bool
+  /// Asked from the keyboard. Nothing is read aloud and no voice is listened for.
+  let typed: Bool
   public let timeout: Duration  // to answer once the question ends, 12 s unless changed in Settings
   public internal(set) var expiresAt: ContinuousClock.Instant
 }

@@ -1,0 +1,59 @@
+import Accessibility
+import JarvisCore
+
+/// Typing to Jarvis. The answer stays on screen without a sound, and a paused mic stays paused, so
+/// this works during a recording or for someone who does not speak.
+extension Orchestrator {
+  /// Opens the box. During a question it only takes the keyboard, so ⌘Return and Esc can answer it.
+  func startTyping() {
+    windows.popover.performClose(nil)
+    if m.pending == nil {
+      switch m.state {
+      case .capturing(.thought, _): parkThought()
+      case .capturing, .followUp:
+        // The keys would be heard as part of the request.
+        abortTurn()
+        event(.escape)
+      default: break
+      }
+      m.typing = true
+    }
+    windows.refresh()
+    windows.takeKeyboard()
+  }
+
+  func stopTyping() {
+    guard m.typing else { return }
+    m.typing = false
+    windows.refresh()
+  }
+
+  func submitTyped() {
+    let text = m.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty, text.count <= AgentMessage.limit, m.pending == nil else { return }
+    m.draft = ""
+    if m.state.isThinkingAloud { parkThought() }
+    abortTurn()
+    turn()
+    typedTurn = true
+    kill.reset()
+    let named = WakeMatcher().match(text)?.remainder != nil
+    let request = named ? WakeMatcher.stripPrefix(text) : text
+    m.bubble = Bubble()
+    m.bubble.hear(request, turn: cfg.turn, exact: true)
+    prefetch(whileMuted: true)
+    event(.typed)
+    m.typedBusy = true
+    turnOrigin = .pushToTalk
+    route(request)
+    windows.refresh()
+  }
+
+  /// The answer is on screen. Jarvis says nothing and opens no follow-up window. VoiceOver reads it.
+  func endTypedTurn(_ answer: String) {
+    AccessibilityNotification.Announcement(answer).post()
+    m.typedBusy = false
+    event(.escape)
+    windows.refresh()
+  }
+}

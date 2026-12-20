@@ -1,17 +1,25 @@
 import AppKit
 import JarvisCore
 
-/// What pressing Confirm means, from the event behind it. A click or the Space key approves unless
+extension NSEvent {
+  /// Computer Use posted this, so it is meant for another app.
+  public var isFromJarvis: Bool {
+    cgEvent?.getIntegerValueField(.eventSourceUserData) == jarvisTag
+  }
+}
+/// What pressing Confirm means, from the event behind it. A click, Space or ⌘Return approves unless
 /// Jarvis posted it. Anything else cancels.
 public enum ApprovalPress {
   public static func input(_ event: NSEvent?) -> ConfirmInput {
-    guard let event, let cg = event.cgEvent else { return .escape }
+    guard let event, event.cgEvent != nil else { return .escape }
     switch event.type {
     case .leftMouseUp: break
-    case .keyDown, .keyUp: guard event.keyCode == 49 else { return .escape }
+    case .keyDown, .keyUp:
+      let chord = event.modifierFlags.contains(.command) && [36, 76].contains(event.keyCode)
+      guard event.keyCode == 49 || chord else { return .escape }
     default: return .escape
     }
-    return .click(isSynthetic: cg.getIntegerValueField(.eventSourceUserData) == jarvisTag)
+    return .click(isSynthetic: event.isFromJarvis)
   }
 }
 struct MovementFilter {

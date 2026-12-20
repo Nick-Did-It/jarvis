@@ -52,6 +52,7 @@ public func reduce(_ s: AudioState, _ e: AudioEvent, now: Instant, config c: Aud
     return capture(c.onCall ? .call : .wake, [.stopSpeechNow, .startRecognition(preRollMs: 400)])
   case (_, .pttDown), (.speaking, .bargeIn(.hotkey)):
     return capture(.pushToTalk(hold: true), [.stopSpeechNow, .startRecognition(preRollMs: 0)])
+  case (_, .typed): return (.thinking(turn: c.turn), [.stopSpeechNow, .stopRecognition, .armEscape])
   case (.capturing(.pushToTalk(true), let turn), .pttUp):
     if let start = c.pttStart, now < start.advanced(by: .milliseconds(300)) {
       return (.capturing(.pushToTalk(hold: false), turn: turn), [])

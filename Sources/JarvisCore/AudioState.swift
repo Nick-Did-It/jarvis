@@ -117,6 +117,7 @@ public enum AudioEvent: Equatable, Sendable {
   case wakeMatched(remainder: String?)
   case bareWake  // the final transcript held only the wake word
   case pttDown, pttUp, vadStart, vadEnd
+  case typed  // a request from the keyboard, which leaves a paused mic paused
   case thoughtBegan(TurnOrigin), thoughtEnded
   case callSpeech  // words on an open call
   case transcriptFinal(String, audioStart: ContinuousClock.Instant)

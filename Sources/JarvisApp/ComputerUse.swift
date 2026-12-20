@@ -128,6 +128,8 @@ extension Orchestrator {
       }
       guard !Task.isCancelled else { return }
     }
+    // The keyboard has to belong to the app Jarvis is working in.
+    stopTyping()
     event(.actingStarted)
     do {
       var config = m.config

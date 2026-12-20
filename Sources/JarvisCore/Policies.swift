@@ -163,6 +163,12 @@ public enum HotkeyPolicy {
   public static func valid(_ h: Hotkey) -> Bool {
     h != Hotkey(49, 2048) && h.code < 128 && !(54...63).contains(h.code) && (h.code == 53 || h.mods & 7936 != 0)
   }
+  /// Push-to-talk with Shift opens the typing box. Nil if that is already taken.
+  public static func typing(_ keys: [Hotkey]) -> Hotkey? {
+    guard let talk = keys.first, talk.mods & 512 == 0 else { return nil }
+    let key = Hotkey(talk.code, talk.mods | 512)
+    return valid(key) && !keys.contains(key) ? key : nil
+  }
   public static func conflicts(_ data: Data) -> Bool {
     let dict =
       try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]

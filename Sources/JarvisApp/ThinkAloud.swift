@@ -125,6 +125,8 @@ extension Orchestrator {
     context.references = conversation
     switch answer {
     case .answer: return false
+    case .resume where m.state.isMuted:
+      say("Listening is paused. Resume it from the menu first.", localOnly: true)
     case .resume: beginThought(turnOrigin, keeping: m.thought)
     case .later: say("Okay. I'll keep it on screen.", localOnly: true)
     case .discard:
