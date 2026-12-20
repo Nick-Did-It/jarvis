@@ -408,7 +408,9 @@ import JarvisT3
       event(.escape)
     }
   }
-  func arm(_ value: Bool) { keys.arm(!tapActive && (value || m.config.mode != nil)) }
+  func updateEscape() {
+    keys.arm(m.state.needsEscapeHotkey(tapActive: tapActive, overlayVisible: executor.visible))
+  }
   func event(_ e: AudioEvent, preserveCache: Bool = false) {
     let old = m.state
     if case .followUp = old, e == .vadStart { kill.reset() }
@@ -439,8 +441,7 @@ import JarvisT3
       case .stopRecognition:
         if case .capturing = new { endRecognition() } else { cancelRecognition() }
       case .stopSpeechNow: stopSpeech()
-      case .armEscape: arm(true)
-      case .disarmEscape: arm(false)
+      case .armEscape, .disarmEscape: updateEscape()
       case .speak(let text):
         cfg.reprompted = true
         cfg.readbackEnd = nil
@@ -818,7 +819,7 @@ import JarvisT3
       return
     }
     m.state = .thinking(turn: cfg.turn)
-    arm(true)
+    updateEscape()
     job = Task {
       do {
         clock.record(.t3CliStart)

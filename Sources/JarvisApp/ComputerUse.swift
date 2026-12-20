@@ -68,7 +68,7 @@ extension Orchestrator {
       guard let self else { return }
       tapActive = false
       event(.doubleEscape)
-      arm(false)
+      updateEscape()
     }
     tap.onTakeover = { [weak self] in
       guard let self, executor.active, m.pending == nil,
@@ -81,14 +81,14 @@ extension Orchestrator {
       say("You've got it.")
     }
     executor.marks = { [weak self] mark in self?.clock.record(mark) }
-    executor.onHide = { [weak self] in if self?.m.state == .listening { self?.arm(false) } }
+    executor.onHide = { [weak self] in if self?.m.state == .listening { self?.updateEscape() } }
   }
   func configureTap() {
     tap.stop()
     tapActive = false
     guard let mode = m.config.mode else {
       broker.disable()
-      arm(false)
+      updateEscape()
       return
     }
     broker.restore(for: mode)
@@ -102,7 +102,7 @@ extension Orchestrator {
     } else if m.warning == warning {
       m.warning = ""
     }
-    arm(false)
+    updateEscape()
   }
   func confirmed(_ kind: PendingAction.Kind, goal: String) async -> Bool {
     await withCheckedContinuation { continuation in

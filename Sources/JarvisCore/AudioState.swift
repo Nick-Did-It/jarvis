@@ -56,6 +56,11 @@ extension AudioState {
     }
   }
 
+  /// Esc is a system-wide hotkey, so claim it only while there is something to cancel.
+  public func needsEscapeHotkey(tapActive: Bool, overlayVisible: Bool) -> Bool {
+    !tapActive && (hasActiveTurn || overlayVisible)
+  }
+
   public func shouldReopenHUD(hasPendingAction: Bool) -> Bool {
     hasPendingAction || hasActiveTurn
   }

@@ -564,3 +564,22 @@ struct SafetyBaselineTests {
     }
   }
 }
+
+struct EscapeHotkeyTests {
+  @Test func onlyWhileSomethingCanBeCancelled() {
+    let busy: [AudioState] = [.capturing(.wake, turn: 1), .thinking(turn: 1), .acting(turn: 1),
+      .speaking(turn: 1, followUpAfter: true), .followUp(deadline: .now),
+      .confirming(UUID(), deadline: .now)]
+    let idle: [AudioState] = [.listening, .muted(.manual), .muted(.studioAuto(.abletonInput)),
+      .muted(.permissionMissing)]
+    for state in busy {
+      #expect(state.needsEscapeHotkey(tapActive: false, overlayVisible: false))
+      // The event tap already sees Esc, and it leaves the key to other apps.
+      #expect(!state.needsEscapeHotkey(tapActive: true, overlayVisible: true))
+    }
+    for state in idle {
+      #expect(!state.needsEscapeHotkey(tapActive: false, overlayVisible: false))
+      #expect(state.needsEscapeHotkey(tapActive: false, overlayVisible: true))
+    }
+  }
+}
