@@ -169,7 +169,7 @@ struct ToolTests {
     let result = try await router.route("find release notes", context: context)
     #expect(result == .tool(name: "notes", query: "releases"))
     fake.snapshot.tool = "other"
-    await #expect(throws: ErrorCode.invalid) {
+    await #expect(throws: ErrorCode.unknownTool) {
       try await router.route("find release notes", context: context)
     }
   }

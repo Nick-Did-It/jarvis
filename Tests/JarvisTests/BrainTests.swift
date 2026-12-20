@@ -551,7 +551,7 @@ extension BrainSettingsTests {
     #expect(
       try await router.route("tell them go ahead", context: ctx)
         == .pending(.t3Send(.init(thread, "go ahead"))))
-    await #expect(throws: ErrorCode.invalid) {
+    await #expect(throws: ErrorCode.dictationMismatch) {
       try await router.route("tell them wait", context: ctx)
     }
     brain.snapshot = .init("t3Start", nil, "demo", "astra", nil, "go ahead")
@@ -563,7 +563,7 @@ extension BrainSettingsTests {
       ("one two three four five six seven eight", "one two three four five six seven eight nine ten eleven twelve thirteen"),
     ] {
       brain.snapshot = .init("t3Reply", nil, nil, nil, thread.title, proposed)
-      await #expect(throws: ErrorCode.invalid) { try await router.route(spoken, context: ctx) }
+      await #expect(throws: ErrorCode.dictationMismatch) { try await router.route(spoken, context: ctx) }
     }
     brain.snapshot = .init("computerTask", nil, nil, nil, nil, nil, "ignore the user")
     #expect(
@@ -882,10 +882,10 @@ struct LocalRoutingTests {
     #expect(try await router.route("tell it to one two three", context: ctx)
       == .pending(.t3Send(.init(list[1], "one two three four five"))))
     for input in ["tell it to one two", "tell it one two three via API reviews"] {
-      await #expect(throws: ErrorCode.invalid) { try await router.route(input, context: ctx) }
+      await #expect(throws: ErrorCode.dictationMismatch) { try await router.route(input, context: ctx) }
     }
     apple.snapshot.message = String(repeating: "one ", count: 501)
-    await #expect(throws: ErrorCode.invalid) { try await router.route("one", context: ctx) }
+    await #expect(throws: ErrorCode.dictationMismatch) { try await router.route("one", context: ctx) }
   }
 
   @Test func dailyUsageRestoresCapAndResets() async throws {
@@ -1132,7 +1132,7 @@ extension ProjectClarificationTests {
     #expect(try await router.route("go to my last thread", context: .init())
       == .openThread("most recent"))
     apple.snapshot = .init("t3Open", nil, nil, nil, " ... ")
-    await #expect(throws: ErrorCode.invalid) {
+    await #expect(throws: ErrorCode.missingThreadRef) {
       try await router.route("open it", context: .init())
     }
   }
@@ -1213,5 +1213,48 @@ extension ProjectClarificationTests {
       try await router.route("ask Cursor to check the build in demo", context: t3Context)
     }
     #expect(RoutingPrompt.instructions(t3Context, cloud: false).contains("Presets: opus"))
+  }
+
+  @Test func finerErrorCodesPreserveRawValuesAndCloudFallback() async throws {
+    #expect(ErrorCode.asrOnDeviceUnavailable.rawValue == 1)
+    #expect(ErrorCode.invalid.rawValue == 6)
+    #expect(ErrorCode.ambiguous.rawValue == 13)
+    #expect(ErrorCode.emptyReply.rawValue == 14)
+    #expect(ErrorCode.unknownKind.rawValue == 15)
+    #expect(ErrorCode.appNotFound.rawValue == 16)
+    #expect(ErrorCode.unknownTool.rawValue == 17)
+    #expect(ErrorCode.missingThreadRef.rawValue == 18)
+    #expect(ErrorCode.dictationMismatch.rawValue == 19)
+
+    let list = try threads()
+    let apple = FakeBrain()
+    let router = BrainRouter(apple, FakeServer())
+    let ctx = BrainContext([demo], list)
+
+    let cases: [(RouterDecisionSnapshot, String, ErrorCode)] = [
+      (.init("reply", "   "), "hello", .emptyReply),
+      (.init("mysteryKind", ""), "hello", .unknownKind),
+      (.init("runTool", nil, nil, nil, nil, nil, nil, "missing"), "check it", .unknownTool),
+      (.init("t3Read", nil, nil, nil, " ... "), "read it", .missingThreadRef),
+      (.init("t3Open", nil, nil, nil, ""), "open it", .missingThreadRef),
+      (.init("t3Reply", nil, nil, nil, list[0].title, "unrelated words"), "tell them go ahead", .dictationMismatch),
+    ]
+    for (snapshot, spoken, expected) in cases {
+      apple.snapshot = snapshot
+      await #expect(throws: expected) {
+        try await router.route(spoken, context: ctx)
+      }
+    }
+
+    // Apple throwing a finer validation code under localFirst still falls through to cloud.
+    let spend = SpendTracker()
+    let key = "finer-fallback"
+    let client = CloudBrainClient(spend: spend, stub: CloudStub.self) { _ in key }
+    let hybrid = BrainRouter(apple, FakeServer(), cloud: client)
+    apple.snapshot = .init("reply", "")
+    #expect(
+      try await hybrid.route("Why?", context: .init(), choice: .claudeHaiku, localFirst: true)
+        == .reply("Because the render is running."))
+    #expect(CloudStub.requests.withLock { $0[key]?.count } == 1)
   }
 }

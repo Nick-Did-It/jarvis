@@ -337,17 +337,17 @@ public actor BrainRouter {
     switch kind {
     case "reply":
       guard let reply = d.spokenReply, !TextCleaner.clean(reply).isEmpty else {
-        throw ErrorCode.invalid
+        throw ErrorCode.emptyReply
       }
       return .reply(reply)
     case "runTool":
       guard let name = d.tool, context.tools.contains(where: { $0.name == name }) else {
-        throw ErrorCode.invalid
+        throw ErrorCode.unknownTool
       }
       return .tool(name: name, query: d.message ?? "")
     case "t3Read", "t3Open":
       guard let ref = d.threadRef, !TextCleaner.normalize(ref).isEmpty else {
-        throw ErrorCode.invalid
+        throw ErrorCode.missingThreadRef
       }
       return kind == "t3Open" ? .openThread(ref) : .read(ref)
     case "t3Status": return .status
@@ -355,7 +355,7 @@ public actor BrainRouter {
       guard let msg = d.message, !msg.isEmpty, msg.count <= 2000,
         Self.matchesDictation(msg, text), !matches(text, ["api reviews"]),
         !matches(msg, ["api reviews"])
-      else { throw ErrorCode.invalid }
+      else { throw ErrorCode.dictationMismatch }
       if kind == "t3Start" {
         let name = (d.preset ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let preset: Preset
@@ -414,11 +414,11 @@ public actor BrainRouter {
     case "computerTask", "needsVision": return .computer(text)
     default:
       if let spoken = d.spokenReply?.trimmingCharacters(in: .whitespacesAndNewlines),
-        !spoken.isEmpty
+        !TextCleaner.clean(spoken).isEmpty
       {
         return .reply(spoken)
       }
-      throw ErrorCode.invalid
+      throw ErrorCode.unknownKind
     }
   }
 }
