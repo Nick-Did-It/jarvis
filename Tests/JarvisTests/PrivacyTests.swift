@@ -346,6 +346,13 @@ extension ComputerStepTests {
     let bundle = "com.t3tools.t3code"
     let installRow = TargetFacts(role: "AXButton", title: "Freefall install evaluation")
     let deployRow = TargetFacts(role: "AXStaticText", title: "Run deploy and publish v0.2.2")
+    for title in ["Continue", "Confirm", "OK"] {
+      for mode in [ComputerUseMode.background, .drive] {
+        #expect(T3Sidebar.canSelect(
+          facts: .init(role: "AXButton", title: title), mode: mode, killEngaged: false,
+          bundleID: bundle, secureInputActive: false))
+      }
+    }
     let deleteButton = TargetFacts(role: "AXButton", title: "Demo", identifier: "delete-thread")
     let secureField = TargetFacts(role: "AXButton", title: "Demo", isSecure: true)
 
@@ -370,5 +377,16 @@ extension ComputerStepTests {
     #expect(!T3Sidebar.canSelect(
       facts: secureField, mode: .background, killEngaged: false, bundleID: bundle,
       secureInputActive: false))
+  }
+}
+
+// Spoken scroll, tab and zoom commands skip the planner in the modes that support them.
+struct DirectActionTests {
+  @Test func supportedModes() {
+    let scroll = UIAction.scroll(dx: 0, dy: -4)
+    let keys = [UIAction.keyCombo(key: .t, modifiers: [.command]),
+      .keyCombo(key: .tab, modifiers: [.control]), .keyCombo(key: .plus, modifiers: [.command])]
+    #expect(scroll.runsDirectly(in: .drive) && scroll.runsDirectly(in: .background))
+    for key in keys { #expect(key.runsDirectly(in: .drive) && !key.runsDirectly(in: .background)) }
   }
 }

@@ -107,7 +107,7 @@ import JarvisCore
       let action: UIAction
       var isFinal = false
       var captured: CGRect?
-      if let first, mode == .drive || (mode == .background && first.isScroll) {
+      if let first, first.runsDirectly(in: mode) {
         action = first
       } else {
         // T3 message bodies stay local. A Drive request can still leave T3
@@ -276,9 +276,10 @@ extension UIAction {
     default: false
     }
   }
-  fileprivate var isScroll: Bool {
-    if case .scroll = self { return true }
-    return false
+  // Background can press and scroll through Accessibility but cannot post keys.
+  func runsDirectly(in mode: ComputerUseMode) -> Bool {
+    if mode == .background, case .scroll = self { return true }
+    return mode == .drive
   }
   fileprivate var ax: Bool {
     switch self {

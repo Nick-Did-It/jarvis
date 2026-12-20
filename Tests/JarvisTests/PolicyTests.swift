@@ -462,3 +462,102 @@ struct PrivateStorageTests {
     #expect(throws: ErrorCode.unavailable) { try DiagnosticsLog.openLog(link) }
   }
 }
+
+// Working behavior that safety changes must leave alone.
+struct SafetyBaselineTests {
+  private func gate(
+    _ id: String = "app", title: String? = nil, _ target: TargetFacts? = nil,
+    mode: ComputerUseMode = .drive
+  ) -> GateContext {
+    .init(mode: mode, killEngaged: false, frontmostBundleID: id, windowTitle: title,
+      target: target, secureInputActive: false, actionsInLastSecond: 0)
+  }
+
+  @Test func ordinaryClicksStayPromptFree() {
+    let point = UIAction.click(.init(bundleID: "app", point: .init(1, 2)), button: .left, count: 1)
+    for role in ["AXTab", "AXRadioButton", "AXTextField", "AXSearchField"] {
+      #expect(evaluate(point, gate("app", .init(role: role))) == .allow)
+    }
+    for label in ["Book", "Look", "Eyes", "Next page", "Inbox", "Continued reading", "Bookmarks"] {
+      for facts in [TargetFacts(role: "AXButton", title: label), .init(role: "AXLink", label: label)] {
+        #expect(evaluate(point, gate("app", facts)) == .allow)
+        #expect(evaluate(.axPress(.init(bundleID: "app", title: label)), gate("app", facts)) == .allow)
+      }
+    }
+  }
+
+  // Substring matching already prompts for these. Record it so it never gets stricter by accident.
+  @Test func knownOverPromptsStaySpokenPrompts() {
+    for label in ["Recorder", "Border color"] {
+      #expect(evaluate(.axPress(.init(bundleID: "app", title: label)),
+        gate("app", .init(role: "AXButton", title: label))) == .confirm(.sensitive))
+    }
+  }
+
+  @Test func navigationKeysStayPromptFree() {
+    for (key, mods): (KeyName, Set<Modifier>) in [
+      (.l, [.command]), (.f, [.command]), (.t, [.command]), (.r, [.command]), (.a, [.command]),
+      (.tab, [.control]), (.tab, [.control, .shift]), (.plus, [.command]), (.minus, [.command]),
+      (.tab, []), (.up, []), (.down, []), (.left, []), (.right, []), (.escape, []),
+    ] {
+      let action = UIAction.keyCombo(key: key, modifiers: mods)
+      #expect(evaluate(action, gate("com.google.Chrome", title: "Docs")) == .allow)
+      #expect(evaluate(action, gate("com.apple.Notes", title: "Ideas")) == .allow)
+    }
+  }
+
+  @Test func typingIntoAnOrdinaryFieldStaysPromptFree() {
+    let field = TargetFacts(role: "AXTextArea", title: "Body")
+    #expect(evaluate(.typeText("Grocery list"), gate("com.apple.Notes", title: "Ideas", field)) == .allow)
+  }
+
+  @Test func shortActionsAcceptASpokenYesAndLongOnesNeedAClick() {
+    func pending(_ words: Int) -> PendingAction {
+      .init(.t3Start(.init(demo, .opus, Array(repeating: "go", count: words).joined(separator: " "))))
+    }
+    for word in ["yes", "confirm", "send it"] {
+      #expect(resolve(pending(25), .transcript(word), reprompted: false) == .confirmed)
+      #expect(resolve(pending(26), .transcript(word), reprompted: false) != .confirmed)
+    }
+    #expect(resolve(pending(26), .click(isSynthetic: false), reprompted: false) == .confirmed)
+  }
+
+  @Test func savedSettingsSurviveAnOlderFile() throws {
+    let old = #"""
+      {"mode":"drive","driveEnabled":true,"cloudVisionEnabled":true,"brainChoice":"claudeHaiku",
+       "timeout":15,"voiceProcessing":false,"localFirstRouting":true}
+      """#
+    let config = try JSONDecoder().decode(Config.self, from: Data(old.utf8))
+    #expect(config.mode == .drive && config.driveEnabled && config.cloudVisionEnabled)
+    #expect(config.brainChoice == .claudeHaiku && config.timeout == 15)
+    #expect(!config.voiceProcessing && config.localFirstRouting && !config.strictLocalOnly)
+  }
+
+  @Test func ordinalReadsIndexTheListTheUserHeard() throws {
+    let list = try threads()
+    var chat = Conversation()
+    chat.lastThreads = [list[0], list[2]]
+    #expect(!list[0].waitingForInput && list[2].waitingForInput)
+    #expect(chat.listed(0, fallback: list) == list[0])
+    #expect(chat.listed(1, fallback: list) == list[2])
+  }
+
+  @Test func escapeStaysArmedForEveryActiveTurn() {
+    let config = AudioConfig()
+    for (state, event): (AudioState, AudioEvent) in [
+      (.listening, .wakeMatched(remainder: nil)), (.listening, .pttDown),
+      (.thinking(turn: 1), .replyReady), (.thinking(turn: 1), .actingStarted),
+      (.thinking(turn: 1), .pendingCreated(UUID())), (.followUp(deadline: .now + .seconds(9)), .vadStart),
+    ] {
+      let effects = reduce(state, event, now: .now, config: config).1
+      #expect(effects.contains(.armEscape) && !effects.contains(.disarmEscape))
+    }
+    for (state, event): (AudioState, AudioEvent) in [
+      (.speaking(turn: 1, followUpAfter: false), .ttsFinished), (.acting(turn: 1), .actingEnded),
+      (.thinking(turn: 1), .escape), (.thinking(turn: 1), .muteToggled),
+    ] {
+      let effects = reduce(state, event, now: .now, config: config).1
+      #expect(effects.contains(.disarmEscape) && !effects.contains(.armEscape))
+    }
+  }
+}
