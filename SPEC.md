@@ -245,7 +245,7 @@ The on-device router in `JarvisBrain/FoundationModelBrain.swift` uses `DynamicGe
 
 - Jarvis supplies fresh context on every turn and retries once without history on overflow. It keeps ten exchanges in RAM for up to five idle minutes.
 - Local instructions include capped app names, project aliases and current T3 title summaries.
-- A simple request with no dialogue history first gets a short fixed prompt (`quickDecision`) that may only reply, open an app or say it is unsure. Requests with numbers, dates or arithmetic skip it. An unsure or failed answer is discarded unheard and the request takes the full route.
+- A simple request with no dialogue history first gets a short fixed prompt (`quickDecision`) that may only reply, open an installed app by its exact name or say it is unsure. Requests with numbers, dates or arithmetic skip it. An unsure or failed answer is discarded unheard and the request takes the full route.
 - Streaming: `session.streamResponse(to:schema:)`. When `kind == "reply"`, feed `spokenReply` snapshots to `SentenceChunker`.
 - Validation is code, not the model: `project` must resolve in `ProjectRegistry`, `preset` must be in `Preset.allCases`, `threadRef` must resolve in `ThreadMatcher`. Any failure → spoken "I couldn't match that project/thread" and no action.
 - Errors: `exceededContextWindowSize` → reset session, retry once. `guardrailViolation` → "I can't do that one locally", no Tier 2 escalation. Model unavailable (`availability != .available`, checked per request) → spoken notice with an explicit Qwen option.

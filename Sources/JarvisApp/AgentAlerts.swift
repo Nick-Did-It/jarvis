@@ -18,7 +18,8 @@ extension Orchestrator {
   func deliverNotices(_ now: Instant) {
     updateTimers(now)
     let hearing = vadActive || started != nil || finalDeadline != nil
-    guard audio.engine.isRunning,
+    // The restart after sleep would cut an alert off, and it is only said once.
+    guard audio.engine.isRunning, !engineRecovery.settling,
       let text = notices.next(m.state, idleSince: idleSince, hearing: hearing, now: now)
     else { return }
     cancelRecognition()

@@ -108,10 +108,14 @@ struct AgendaParserTests {
       ("evening", "in the evening", { (5...11).contains($0) ? $0 + 12 : nil }),
       ("night", "at night", { (6...11).contains($0) ? $0 + 12 : nil }),
     ]
+    // The recognizer writes "at eight", and sometimes "at seven thirty".
+    let names = NumberFormatter()
+    names.locale = Locale(identifier: "en_US")
+    names.numberStyle = .spellOut
     for (part, after, meant) in parts {
       for hour in 1...12 {
-        for minute in [0, 30] {
-          let time = "\(hour)" + (minute == 0 ? "" : ":30")
+        let word = names.string(from: NSNumber(value: hour))!
+        for (time, minute) in [("\(hour)", 0), ("\(hour):30", 30), (word, 0), (word + " thirty", 30)] {
           let expected = meant(hour).map { reminder("call Sam", day(1, $0, minute)) } ?? .unclear(.time)
           for when in ["tomorrow \(part) at \(time)", "at \(time) tomorrow \(part)", "tomorrow at \(time) \(after)"] {
             for text in ["remind me to call Sam " + when, "remind me " + when + " to call Sam"] {
@@ -121,6 +125,17 @@ struct AgendaParserTests {
         }
       }
     }
+    for (text, expected): (String, AgendaRequest) in [
+      ("remind me to call Sam by 8 tomorrow night", reminder("call Sam", day(1, 20))),
+      ("remind me to call Sam by eight tomorrow night", reminder("call Sam", day(1, 20))),
+      ("remind me to call Sam tomorrow night by nine", reminder("call Sam", day(1, 21))),
+      ("remind me to call Sam tomorrow night at eight o'clock", reminder("call Sam", day(1, 20))),
+      ("remind me to call Sam tomorrow at seven forty-five pm", reminder("call Sam", day(1, 19, 45))),
+      ("remind me to call Sam tomorrow morning at eight a.m.", reminder("call Sam", day(1, 8))),
+      ("remind me to meet Sam at one Main Street tomorrow",
+        reminder("meet Sam at one Main Street", day(1), allDay: true)),
+    ] { #expect(parse(text) == expected, "\(text)") }
+    #expect(parse("remind me to call Sam tomorrow at seven thirty") == .unclear(.time))
     for text in ["remind me to call Sam Friday night at 5:30",
       "add lunch to my calendar tomorrow from 5 to 6 in the evening",
       "remind me to call Sam at fifteen past four", "remind me to call Sam at half past noon"] {

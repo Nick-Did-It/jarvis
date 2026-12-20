@@ -49,10 +49,10 @@ public struct CustomHarnessConfig: Codable, Equatable, Sendable {
       let parts = arg.split(maxSplits: 1) { $0 == "=" || $0.isWhitespace }
       guard let first = parts.first else { continue }
       let flag = String(first)
-      if arg.utf8.contains(0) || flag.hasPrefix("--dangerously-")
+      if arg.utf8.contains(0) || flag.hasPrefix("--dangerously-") || flag.hasPrefix("-dangerously-")
         || arg.contains("danger-full-access")
         || (arg.contains("approval_policy") && arg.contains("never"))
-        || ["--yolo", "--full-auto", "--approve-for-me", "--allow-dangerously-skip-permissions"].contains(flag)
+        || ["--yolo", "--full-auto", "--approve-for-me", "--allow-dangerously-skip-permissions", "-anever"].contains(flag)
       { throw ErrorCode.invalid }
       if let blocked = blockedValues[flag] {
         let value = parts.count == 2 ? String(parts[1]) : lower.dropFirst(index + 1).first

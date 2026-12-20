@@ -295,6 +295,8 @@ public struct EngineRecovery: Sendable {
   public private(set) var attempts = 0
   private var lastRestartAt: Instant?, lastSeenFrame: Instant?, wokeAt: Instant?
   public init() {}
+  /// Asleep, or just awake with a restart still to come.
+  public var settling: Bool { sleeping || wokeAt != nil }
 
   public mutating func noteWillSleep() {
     sleeping = true

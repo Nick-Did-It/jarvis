@@ -220,6 +220,7 @@ struct HarnessTests {
       ["--approve-for-me"], ["-s", "danger-full-access"], ["-a", "never"],
       ["-c", "sandbox_mode=\"danger-full-access\""], ["-c", "approval_policy=\"never\""],
       ["--sandbox=danger-full-access"], ["--YOLO"], ["--DANGEROUSLY-skip-permissions"],
+      ["-dangerously-skip-permissions"], ["-aNever"],
     ] {
       #expect(throws: ErrorCode.invalid) { try CustomHarnessConfig(executable: path, args: args) }
     }

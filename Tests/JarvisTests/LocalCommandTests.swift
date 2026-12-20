@@ -183,6 +183,8 @@ extension LocalCommandTests {
     for text in ["start a timer app in demo", "create a timer for the landing page",
       "tell it to set a timer for ten minutes", "start a thread about a timer",
       "start an agent to fix the timer", "start codex to build a timer", "start fixing the timer",
+      "start codex to make a timer for 10 minutes", "start an agent to set a timer for 5 minutes",
+      "create a view with a timer for 30 seconds",
       "stop working on the timer", "start a build with a timer",
       "make a timer for the website", "create a 5 minute timer for the landing page", "give me a timer design", "create a timer for five ministries"] {
       #expect(parseTier0(text) == .passThrough(text))

@@ -51,6 +51,7 @@ public enum TimerRequest: Equatable, Sendable {
     if after.first == "for", direct, seconds(before) != nil {
       name = label(after.dropFirst())  // "a 10 minute timer for the pasta"
     } else if after.first == "for" {
+      guard isName(before) else { return nil }
       name = label(before)
       after = after.dropFirst()
       // "10 minutes to check the oven" has a purpose. "10 minutes to 5" is a clock time.

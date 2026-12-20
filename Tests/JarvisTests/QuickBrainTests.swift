@@ -43,8 +43,14 @@ struct QuickBrainTests {
       #expect(spoken == (strict || choice == .appleOnDevice ? ["Paris."] : []))
     }
     apple.quick = .init("openApp", nil, nil, nil, nil, nil, "Mail")
-    #expect(try await router.route("Switch to Mail", context: .init()) == .open("Mail"))
+    var installed = BrainContext()
+    installed.apps = ["Ableton Live 12 Suite", "Mail"]
+    #expect(try await router.route("Switch to Mail", context: installed) == .open("Mail"))
     #expect(apple.quickCalls == 4 && apple.fullCalls == 0)
+    // The full prompt lists the installed apps, so it can still place a misheard name.
+    apple.quick = .init("openApp", nil, nil, nil, nil, nil, "Able Tone")
+    #expect(try await router.route("Bring up Able Tone", context: installed) == .reply("Full answer."))
+    #expect(apple.fullCalls == 1)
   }
 
   @Test @MainActor func quickMissUsesFullAppleOrSelectedProviderWithoutLeakingSpeech() async throws {

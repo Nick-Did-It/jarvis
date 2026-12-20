@@ -44,7 +44,7 @@ extension PendingAction {
       s = "New \(agent) thread in \(p.project.name): '\(format(p.message))'."
     case .t3Send(let p):
       s =
-        "Reply to '\(p.thread.title)'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
+        "Reply to '\(TextCleaner.oneLine(p.thread.title))'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
         + ": '\(format(p.message))'."
     case .ui(.openApp(let name), _, _, _):
       s = "Open \(name)? It wasn't part of your request."

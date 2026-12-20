@@ -101,6 +101,7 @@ public enum Agenda {
       body = body.trimmingCharacters(in: .whitespaces)
     }
     var start: Date?, allDay = false
+    digitTime(&body)
     if let range = find(#"\bin "# + SpokenDuration.pattern + #"\b"#, body),
       let seconds = SpokenDuration.seconds(String(body[range].dropFirst(3)))
     {
@@ -144,11 +145,26 @@ public enum Agenda {
   private static let halfDayHour = "(?:0?[1-9]|1[0-2]|" + hourNames.joined(separator: "|") + ")"
   private static let noMeridiem = #"(?!\s*(?:a\.?m|p\.?m)\b)"#
 
+  private static func number(_ word: String) -> Int {
+    Int(word) ?? (hourNames.firstIndex(of: word.lowercased()) ?? 0) + 1
+  }
+
+  /// "At seven thirty" becomes "at 7:30", which the rules below can read.
+  private static func digitTime(_ text: inout String) {
+    let spoken = #"(?<=\bat |\bby |\baround )("# + hourNames.joined(separator: "|")
+      + #") (ten|fifteen|(?:twenty|thirty|forty|fifty)(?:[ -]five)?)\b"#
+    guard let range = find(spoken, text), let found = groups(spoken, text),
+      let seconds = SpokenDuration.seconds(found[1] + " minutes") else { return }
+    text.replaceSubrange(range, with: "\(number(found[0])):\(Int(seconds) / 60)")
+  }
+
   /// Apple's detector skips "in the evening" and "at night", so "5:30 in the evening" became
-  /// 5:30 a.m. False when the hour does not fit the words, like "12 at night" or "1 tonight".
+  /// 5:30 a.m. It also skips hours written as words, so "tonight at eight" became 7 p.m. This
+  /// writes the hour out as "8 pm". False when the hour does not fit the words, like "12 at
+  /// night" or "1 tonight".
   private static func settleMeridiem(_ text: inout String) -> Bool {
-    func number(_ word: String) -> Int {
-      Int(word) ?? (hourNames.firstIndex(of: word.lowercased()) ?? 0) + 1
+    func exact(_ hour: String, _ minutes: String, _ part: String) -> String {
+      "\(number(hour))\(minutes) " + (part.lowercased() == "morning" ? "am" : "pm")
     }
     func fits(_ word: String, _ part: String) -> Bool {
       let hour = number(word)
@@ -160,16 +176,19 @@ public enum Agenda {
       }
     }
     let part = "(morning|afternoon|evening|tonight|night)"
-    if let found = groups(#"\b"# + part + #" (?:at|by|around) ("# + halfDayHour + #")\b(?::\d\d)?+"#
-      + noMeridiem, text), !fits(found[1], found[0]) { return false }
-    let spoken = #"(?:(?<=\bat )|(?<=\bby )|(?<=\baround )|\b(?=\w+(?::\d\d|\s*o'?clock)))("# + halfDayHour
-      + #")(:\d\d)?(?:\s*o'?clock)?\s+(in the |at )?(?:(?:this|tomorrow|(?:on )?\w+day) )?"# + part + #"\b"#
-    guard let range = find(spoken, text), let found = groups(spoken, text) else { return true }
-    guard fits(found[0], found[3]) else { return false }
-    if !found[2].isEmpty {
-      text.replaceSubrange(
-        range, with: "\(number(found[0]))\(found[1]) " + (found[3].lowercased() == "morning" ? "am" : "pm"))
+    let after = #"\b"# + part + #" (?:at|by|around) ("# + halfDayHour
+      + #")\b(:\d\d)?+(?:\s*o'?clock)?+"# + noMeridiem
+    if let range = find(after, text), let found = groups(after, text) {
+      guard fits(found[1], found[0]) else { return false }
+      text.replaceSubrange(range, with: found[0] + " at " + exact(found[1], found[2], found[0]))
+      return true
     }
+    let spoken = #"(?:(?<=\bat )|(?<=\bby )|(?<=\baround )|\b(?=\w+(?::\d\d|\s*o'?clock)))("# + halfDayHour
+      + #")(:\d\d)?(?:\s*o'?clock)?\s+(in the |at )?((?:this|tomorrow|(?:on )?\w+day) )?"# + part + #"\b"#
+    guard let range = find(spoken, text), let found = groups(spoken, text) else { return true }
+    guard fits(found[0], found[4]) else { return false }
+    let day = found[2].isEmpty ? " " + found[3] + found[4] : ""
+    text.replaceSubrange(range, with: exact(found[0], found[1], found[4]) + day)
     return true
   }
 

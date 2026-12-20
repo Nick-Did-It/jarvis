@@ -953,8 +953,12 @@ struct EngineRecoveryTests {
     #expect(!check(running: false, ms: 1000))
     // After wake, wait ~1 s then restart once.
     recovery.noteDidWake(at: at(2000))
+    // Alerts wait, because this restart would cut them off.
+    #expect(recovery.settling)
     #expect(!check(running: true, lastFrame: at(2500), ms: 2900))
+    #expect(recovery.settling)
     #expect(check(running: true, lastFrame: at(2500), ms: 3000))
+    #expect(!recovery.settling)
     // Second check right after wake restart does not loop.
     #expect(!check(running: true, lastFrame: at(3100), ms: 3500))
 
@@ -965,6 +969,7 @@ struct EngineRecoveryTests {
     ] {
       recovery.noteDidWake(at: at(5000))
       #expect(!check(muted, running: false, ms: 7000))
+      #expect(!recovery.settling)
       #expect(!check(.listening, running: true, lastFrame: at(7100), ms: 7200))
     }
     recovery.noteDidWake(at: at(8000))

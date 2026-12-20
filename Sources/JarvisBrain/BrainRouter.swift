@@ -235,7 +235,10 @@ public actor BrainRouter {
         guard !answer.isEmpty, !answer.hasPrefix("i wont "), !answer.hasPrefix("i will not ")
         else { return nil }
       case "openApp":
-        guard let target = decision.target, !TextCleaner.normalize(target).isEmpty else { return nil }
+        // Only the full prompt lists the installed apps, so it gets any name that is not one of them.
+        let target = TextCleaner.normalize(decision.target ?? "")
+        guard !target.isEmpty, context.apps.contains(where: { TextCleaner.normalize($0) == target })
+        else { return nil }
       default: return nil
       }
       final = decision
