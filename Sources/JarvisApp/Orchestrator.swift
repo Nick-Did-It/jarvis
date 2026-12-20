@@ -73,6 +73,7 @@ import JarvisT3
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
   private(set) var vadActive = false
+  var timers = VoiceTimers()
   private var captureNeedsWake = false
   var agents = AgentWatch(), announced: ThreadSummary?, notices = NoticeQueue(),
     idleSince = Instant.now
@@ -111,6 +112,12 @@ import JarvisT3
     m.onLocalesRefreshed = { [weak self] in self?.applySpeechLocale() }
     m.checkUpdates = { [weak self] in self?.checkUpdates(manual: true) }
     checkUpdates()
+    m.dismissTimers = { [weak self] in
+      guard let self else { return }
+      notices.dismissTimers()
+      m.timerNotice = ""
+      windows.refresh()
+    }
     m.stop = { [weak self] in self?.endTurn(clearSession: false) }
     m.endCall = { [weak self] in self?.endTurn(clearSession: true) }
     m.newChat = { [weak self] in self?.event(.doubleEscape) }

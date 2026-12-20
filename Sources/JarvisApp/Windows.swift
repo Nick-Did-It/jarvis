@@ -14,6 +14,7 @@ import SwiftUI
   @Published var reply = ""
   @Published var problem = ""
   @Published var lastNotice = ""
+  @Published var timerNotice = ""
   @Published var activePTT = ""
   @Published var activeMic = ""
   @Published var activeChannels = 1
@@ -48,6 +49,7 @@ import SwiftUI
   @Published var routeBadge = "Local"
   @Published var todaySpendText = "$0.00"
   let spend = SpendTracker(file: ConfigStore.usageFile)
+  var dismissTimers: (() -> Void)?
   var stop: (() -> Void)?
   var endCall: (() -> Void)?
   var canEnd: Bool { state.hasActiveTurn }
@@ -178,6 +180,17 @@ struct MicMeterBar: View {
     ProgressView(value: Double(meter.level), total: 1).tint(meter.level > 0.25 ? .green : .gray)
   }
 }
+private struct TimerBanner: View {
+  @ObservedObject var m: AppModel
+  var body: some View {
+    if !m.timerNotice.isEmpty {
+      HStack {
+        Text(m.state.timerBanner(m.timerNotice)).bold()
+        Button("Dismiss") { m.dismissTimers?() }.controlSize(.small)
+      }
+    }
+  }
+}
 struct StatusView: View {
   @ObservedObject var m: AppModel
   var body: some View {
@@ -198,7 +211,8 @@ struct StatusView: View {
           MicMeterBar(meter: m.micMeter)
         }
       }
-      if !m.lastNotice.isEmpty {
+      TimerBanner(m: m)
+      if !m.state.isMuted && !m.lastNotice.isEmpty {
         Text("Last alert: " + m.lastNotice).font(.caption).foregroundStyle(.secondary)
           .lineLimit(3).fixedSize(horizontal: false, vertical: true)
       }
@@ -264,7 +278,8 @@ struct HUD: View {
             .controlSize(.small)
         }
       }
-      if m.pending == nil {
+      TimerBanner(m: m)
+      if m.pending == nil && !m.state.isMuted && (m.state.hasActiveTurn || !m.problem.isEmpty) {
         Group {
           if m.state == .listening && !m.problem.isEmpty {
             Text(m.problem).lineLimit(3)
@@ -717,8 +732,8 @@ private final class ConfirmationPanel: NSPanel {
     item.button?.image = NSImage(
       systemSymbolName: model.symbol, accessibilityDescription: model.label)
     switch model.state {
-    case .listening where !panel.confirming && model.problem.isEmpty,
-      .muted where !panel.confirming:
+    case .listening where !panel.confirming && model.problem.isEmpty && model.timerNotice.isEmpty,
+      .muted where !panel.confirming && model.timerNotice.isEmpty:
       panel.orderOut(nil)
     default:
       guard let screen = NSScreen.main else { return }
