@@ -59,7 +59,7 @@ Saying “cancel” or pressing Esc works every time. To let a spoken yes approv
 
 **On screen.** Stop cancels the current reply or computer task and keeps the conversation. End clears the conversation and follow-up timer, then hides the HUD. The menu bar has the same End call control. Jarvis stays open and listens for its wake word. Reopen Jarvis from Applications or Spotlight to see the current turn or confirmation. When idle, Jarvis opens Settings instead.
 
-**Speech.** Claude and Gemini stream replies over server-sent events (SSE) so speech starts with the first sentence or long clause while captions print word by word in sync with playback. Gemini Natural Voice can prepare up to three chunks at once and plays them in order. Settings → Speech offers speeds from 1.0x to 1.3x.
+**Speech.** Claude and Gemini stream replies over server-sent events (SSE) so speech starts with the first sentence or long clause while captions print word by word in sync with playback. Gemini Natural Voice can prepare up to three chunks at once and plays them in order. Settings → Speech offers speeds from 1.0x to 1.3x. Settings → Speech and Setup also let you pick any on-device English accent installed in System Settings → Keyboard → Dictation (default US English); Jarvis never falls back to server recognition.
 
 **Interruptions.** Speak over a reply to take another turn. On inputs without echo cancellation, including multi-channel USB interfaces, Jarvis measures speaker bleed and listens for 360 ms of sustained louder sound so brief phone beeps do not cut him off. It keeps 400 ms of mic audio in memory to catch the start of your words. If loud speakers trigger interruptions, turn off **Interrupt Jarvis by speaking** and use push-to-talk or Stop.
 

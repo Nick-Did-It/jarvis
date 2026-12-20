@@ -62,7 +62,8 @@ import JarvisT3
   }
   var conversation = Conversation()
   var runner: MultiHarnessRunner, cache: T3StatusCache
-  private var harnessConfig: Config
+  private var harnessConfig: Config, lastSavedConfig: Config
+  private var pendingSpeechLocale: String?
   private var updateTask: Task<Void, Never>?
   private var lastUpdateAttempt: Date?
   var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget(),
@@ -93,6 +94,7 @@ import JarvisT3
     m = model
     windows = Windows(model)
     harnessConfig = model.config
+    lastSavedConfig = model.config
     runner = MultiHarnessRunner(config: model.config)
     cache = T3StatusCache(runner)
   }
@@ -103,6 +105,7 @@ import JarvisT3
       self?.index = Task.detached(priority: .utility) { AppIndex() }
     }
     m.save = { [weak self] in self?.settingsChanged() }
+    m.onLocalesRefreshed = { [weak self] in self?.applySpeechLocale() }
     m.checkUpdates = { [weak self] in self?.checkUpdates(manual: true) }
     checkUpdates()
     m.stop = { [weak self] in self?.endTurn(clearSession: false) }
@@ -178,7 +181,10 @@ import JarvisT3
       // Setup explains each permission before macOS asks for it.
       if !m.config.needsSetup { await broker.launch() }
       m.grants = broker.status(m.config.mode)
-      m.speechAvailable = asr.available
+      m.speechLocales = await Task.detached(priority: .userInitiated) {
+        SpeechRecognizerLoop.onDeviceEnglishLocales()
+      }.value
+      applySpeechLocale()
       configureControl?()
       studio.start()
       enable()
@@ -285,7 +291,33 @@ import JarvisT3
     }
   }
 
+  func applySpeechLocale() {
+    let resolved = SpeechLocale.resolve(saved: m.config.speechLocale, available: m.speechLocales)
+    m.speechLocaleFallback = resolved.fellBack
+    guard asr.localeID != resolved.active else {
+      pendingSpeechLocale = nil
+      m.speechAvailable = asr.available
+      return
+    }
+    guard SpeechLocale.canRebuild(in: m.state), m.pending == nil else {
+      pendingSpeechLocale = resolved.active
+      return
+    }
+    pendingSpeechLocale = nil
+    cancelRecognition()
+    asr.setLocale(resolved.active)
+    m.speechAvailable = asr.available
+  }
+
   func settingsChanged() {
+    var localeOnly = lastSavedConfig
+    localeOnly.speechLocale = m.config.speechLocale
+    if localeOnly == m.config, (!SpeechLocale.canRebuild(in: m.state) || m.pending != nil) {
+      lastSavedConfig = m.config
+      applySpeechLocale()
+      do { try ConfigStore.save(m.config) } catch { m.warning = "Could not save settings." }
+      return
+    }
     if m.config.strictLocalOnly {
       updateTask?.cancel()
       updateTask = nil
@@ -306,7 +338,9 @@ import JarvisT3
     configure()
     studio.update()
     configureControl?()
+    applySpeechLocale()
     if restart, case .listening = m.state { startEngine() }
+    lastSavedConfig = m.config
     do { try ConfigStore.save(m.config) } catch { m.warning = "Could not save settings." }
     if !keepCache { prefetch() }
   }
@@ -329,6 +363,9 @@ import JarvisT3
       checkUpdates()
       m.updateSpend()
       prefetch()
+    }
+    if pendingSpeechLocale != nil, SpeechLocale.canRebuild(in: m.state), m.pending == nil {
+      applySpeechLocale()
     }
     if engineRecovery.shouldRestart(
       state: m.state, engineRunning: audio.engine.isRunning, studioBlocked: studio.cause != nil,

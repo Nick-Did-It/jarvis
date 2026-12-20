@@ -134,8 +134,8 @@ Pipeline:
 6. No match within 1.5 s of segment start, or by `vadEnd` → `cancel()`. A segment is capped at 10 s.
 7. Duty-cycle cap for music or room noise: after a 4 s segment with no wake match, require 1 s of non-speech before the next `begin`, and allow at most 12 `begin` calls per minute while `.listening`. Over the cap, recognition pauses 30 s (VAD keeps running).
 
-`SpeechRecognizerLoop` (SFSpeechRecognizer, `en-US`):
-- `request.requiresOnDeviceRecognition = true` always. If `recognizer.supportsOnDeviceRecognition == false`, wake and voice input are disabled (`ErrorCode.asrOnDeviceUnavailable`), PTT shows "on-device speech unavailable". Never fall back to server recognition.
+`SpeechRecognizerLoop` (SFSpeechRecognizer, saved English locale, default `en-US`):
+- `request.requiresOnDeviceRecognition = true` always for every locale. Only English locales with `supportsOnDeviceRecognition == true` on this Mac are offered; if a saved locale stops being available, Jarvis falls back to `en-US` without overwriting the saved choice. If on-device recognition is unavailable, wake and voice input are disabled (`ErrorCode.asrOnDeviceUnavailable`), PTT shows "on-device speech unavailable". Never fall back to server recognition.
 - `shouldReportPartialResults = true`, `addsPunctuation = false`, `taskHint = .dictation`.
 - One `SFSpeechRecognitionTask` per segment. Finish with `endAudio()`, cancel with `task.cancel()`.
 

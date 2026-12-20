@@ -185,9 +185,14 @@ struct SetupView: View {
     } footer: {
       Text("If macOS does not ask, Jarvis opens System Settings. Turn Jarvis on there and come back.")
     }
+    Section {
+      SpeechLocalePicker(m: m)
+    }
     if m.grants.contains(.speechRecognition) && !m.speechAvailable {
       Section {
-        warning("On-device speech is not ready for US English. Turn on Dictation in System Settings → Keyboard and wait for the download to finish.")
+        warning(
+          "On-device speech is not ready for \(SpeechLocale.displayName(m.config.speechLocale)). Turn on Dictation in System Settings → Keyboard and wait for the download to finish."
+        )
       }
     }
   }

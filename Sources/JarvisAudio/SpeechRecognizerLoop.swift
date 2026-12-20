@@ -2,12 +2,30 @@ import JarvisCore
 import Speech
 
 public final class SpeechRecognizerLoop: SpeechRecognizing {
-  private let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+  private var recognizer: SFSpeechRecognizer?
+  public private(set) var localeID = SpeechLocale.defaultID
   private var task: SFSpeechRecognitionTask?, request: SFSpeechAudioBufferRecognitionRequest?,
     generation = 0
   public var onPartial: ((String) -> Void)?, onFinal: ((String) -> Void)?, onFailure: (() -> Void)?
   public var available: Bool { recognizer?.supportsOnDeviceRecognition == true }
-  public init() {}
+  public init(localeID: String = SpeechLocale.defaultID) {
+    setLocale(localeID)
+  }
+  public func setLocale(_ id: String) {
+    let clean = SpeechLocale.sanitize(id)
+    guard recognizer == nil || localeID != clean else { return }
+    cancel()
+    localeID = clean
+    recognizer = SFSpeechRecognizer(locale: Locale(identifier: clean))
+  }
+  public static func onDeviceEnglishLocales() -> [SpeechLocaleOption] {
+    let english = SFSpeechRecognizer.supportedLocales()
+      .filter { $0.language.languageCode?.identifier == "en" }
+      .map(\.identifier)
+    return SpeechLocale.options(from: english) { id in
+      SFSpeechRecognizer(locale: Locale(identifier: id))?.supportsOnDeviceRecognition == true
+    }
+  }
   public func begin(preRoll: [Float], contextualStrings: [String]) throws {
     cancel()
     guard let recognizer, available else { throw ErrorCode.asrOnDeviceUnavailable }

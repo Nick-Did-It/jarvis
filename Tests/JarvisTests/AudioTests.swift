@@ -935,3 +935,64 @@ struct EngineRecoveryTests {
     }
   }
 }
+
+struct SpeechLocaleTests {
+  @Test func configDecodingSanitizesUnknownAndNonEnglishLocales() throws {
+    let old = try JSONDecoder().decode(Config.self, from: Data("{}".utf8))
+    #expect(old.speechLocale == "en-US")
+
+    var gb = try JSONDecoder().decode(Config.self, from: Data(#"{"speechLocale":"en_gb"}"#.utf8))
+    #expect(gb.speechLocale == "en-GB")
+    let roundTrip = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(gb))
+    #expect(roundTrip.speechLocale == "en-GB")
+    gb.speechLocale = "fr-FR"
+    #expect(gb.speechLocale == "en-US")
+
+    for bad in [#"{"speechLocale":"fr-FR"}"#, #"{"speechLocale":"en-ZZ"}"#,
+                #"{"speechLocale":"en"}"#, #"{"speechLocale":""}"#, #"{"speechLocale":17}"#] {
+      let decoded = try JSONDecoder().decode(Config.self, from: Data(bad.utf8))
+      #expect(decoded.speechLocale == "en-US")
+    }
+  }
+
+  @Test func fallbackDisplayNamesAndSafeRebuildGate() {
+    let us = SpeechLocaleOption("en-US", SpeechLocale.displayName("en-US"))
+    let uk = SpeechLocaleOption("en-GB", SpeechLocale.displayName("en-GB"))
+    #expect(us.name == "English (United States)")
+    #expect(uk.name == "English (United Kingdom)")
+
+    let activeUK = SpeechLocale.resolve(saved: "en-GB", available: [us, uk])
+    #expect(activeUK.active == "en-GB" && !activeUK.fellBack)
+
+    // Missing saved locale falls back to en-US and flags fallback without mutating the saved value.
+    let missingUK = SpeechLocale.resolve(saved: "en-GB", available: [us])
+    #expect(missingUK.active == "en-US" && missingUK.fellBack)
+
+    let defaultUS = SpeechLocale.resolve(saved: "en-US", available: [us])
+    #expect(defaultUS.active == "en-US" && !defaultUS.fellBack)
+
+    // Never rebuild mid-capture or during a pending approval.
+    let now = Instant.now
+    for blocked: AudioState in [
+      .capturing(.wake, turn: 1), .capturing(.pushToTalk(hold: true), turn: 1),
+      .capturing(.followUp, turn: 1), .confirming(UUID(), deadline: now),
+    ] {
+      #expect(!SpeechLocale.canRebuild(in: blocked))
+    }
+    for allowed: AudioState in [
+      .listening, .muted(.manual), .thinking(turn: 1), .speaking(turn: 1, followUpAfter: false),
+      .followUp(deadline: now), .acting(turn: 1),
+    ] {
+      #expect(SpeechLocale.canRebuild(in: allowed))
+    }
+
+    // Catalog offers only on-device English locales, en-US first, with readable names.
+    let filtered = SpeechLocale.options(
+      from: ["fr-FR", "en-GB", "en-AU", "en-US", "en-IN", "en-ZZ"],
+      onDevice: { ["fr-FR", "en-GB", "en-US", "en-IN"].contains($0) })
+    #expect(filtered.map(\.id) == ["en-US", "en-IN", "en-GB"])
+    #expect(filtered.map(\.name) == [
+      "English (United States)", "English (India)", "English (United Kingdom)",
+    ])
+  }
+}
