@@ -31,7 +31,7 @@ plutil -replace CFBundleShortVersionString -string "$(cat VERSION)" "$info"
 plutil -replace CFBundleVersion -string "$(git rev-list --count HEAD)" "$info"
 plutil -lint "$info"
 ID=${JARVIS_SIGN_ID:-}
-sign=(--force --identifier "$BUNDLE_ID" --entitlements Resources/Jarvis.entitlements --timestamp=none)
+sign=(--force --options runtime --identifier "$BUNDLE_ID" --entitlements Resources/Jarvis.entitlements --timestamp=none)
 if [[ -n "$ID" ]]; then
   echo "Signing with JARVIS_SIGN_ID"
 else
@@ -47,6 +47,11 @@ fi
 if [[ -z "$ID" || "$ID" == "-" ]]; then echo "A persistent signing identity is required" >&2; exit 1; fi
 codesign "${sign[@]}" --sign "$ID" "$tmp"
 codesign --verify --strict --verbose=2 "$tmp"
+signature=$(codesign -d --verbose=2 "$tmp" 2>&1)
+if [[ ! $signature =~ flags=0x[0-9a-f]+\([^\)]*runtime ]]; then
+  echo "Hardened runtime is missing from the signature" >&2
+  exit 1
+fi
 req=$(codesign -d -r- "$tmp" 2>&1 | grep '^designated =>')
 record=build/.designated-requirement
 if [[ -f $record && $(cat "$record") != "$req" ]]; then

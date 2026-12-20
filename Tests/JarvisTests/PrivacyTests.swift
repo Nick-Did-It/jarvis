@@ -27,6 +27,15 @@ struct PrivacyLintTests {
     #expect(script.range(of: "[0-9a-f]{64}", options: .regularExpression) == nil)
   }
 
+  @Test func releaseBuildsUseTheHardenedRuntimeWithoutExceptions() throws {
+    let script = try String(contentsOf: root.appending(path: "scripts/build-app.sh"), encoding: .utf8)
+    #expect(script.contains("sign=(--force --options runtime "))
+    let data = try Data(contentsOf: root.appending(path: "Resources/Jarvis.entitlements"))
+    let keys = try #require(
+      PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Bool])
+    #expect(keys == ["com.apple.security.device.audio-input": true])
+  }
+
   @Test func sources() throws {
     let files = try #require(
       FileManager.default.enumerator(
