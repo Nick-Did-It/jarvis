@@ -390,17 +390,20 @@ public final class CloudBrainClient: Sendable {
     guard let value = key(.geminiFlash), !value.isEmpty else { throw CloudError.missing("Gemini") }
     guard VoiceEngine.voices.contains(voice), !text.isEmpty else { throw CloudError.unavailable }
     let limit = 2048
+    // Gemini 3.8 speaks its input word for word and treats <tags> as sounds, so send only the reply.
+    let transcript = text.map { "<>".contains($0) ? " " : String($0) }.joined()
     let body: [String: Any] = [
-      "contents": [["parts": [["text": "Read aloud verbatim:\n" + text]]]],
+      "contents": [["role": "user", "parts": [["text": transcript]]]],
       "generationConfig": [
         "responseModalities": ["AUDIO"], "maxOutputTokens": limit,
+        "responseFormat": ["audio": ["mimeType": "AUDIO_L16"]],
         "speechConfig": ["voiceConfig": ["prebuiltVoiceConfig": ["voiceName": voice]]],
       ] as [String: Any],
     ]
     let data = try JSONSerialization.data(withJSONObject: body)
-    for legacy in [false, true] {
+    for fallback in [false, true] {
       try Task.checkCancellation()
-      let model = legacy ? "gemini-2.5-flash-preview-tts" : "gemini-3.1-flash-tts-preview"
+      let model = fallback ? "gemini-3.8-flash-tts" : "gemini-3.8-flash-lite-tts"
       var req = URLRequest(
         url: try Self.validate(
           "https://generativelanguage.googleapis.com/v1beta/models/\(model):generateContent"))
@@ -410,14 +413,14 @@ public final class CloudBrainClient: Sendable {
       req.setValue("application/json", forHTTPHeaderField: "Content-Type")
       req.httpBody = data
       let estimate = SpendTracker.speechCost(
-        input: data.count + 1024, output: limit, legacy: legacy)
+        input: data.count + 1024, output: limit, fallback: fallback)
       guard let hold = await spend.reserve(estimate, cap: cap) else { throw CloudError.cap }
       do {
         let json = try await generate(req, hold: hold) {
-          Self.usage($0, .geminiFlash, speechLegacy: legacy)
+          Self.usage($0, .geminiFlash, speechFallback: fallback)
         }
         return try Self.audio(json)
-      } catch CloudError.http(404) where !legacy { continue }
+      } catch CloudError.http(404) where !fallback { continue }
     }
     throw CloudError.unavailable
   }
@@ -455,7 +458,7 @@ public final class CloudBrainClient: Sendable {
     return (pcm, rate)
   }
 
-  private static func usage(_ json: [String: Any], _ choice: BrainChoice, speechLegacy: Bool? = nil)
+  private static func usage(_ json: [String: Any], _ choice: BrainChoice, speechFallback: Bool? = nil)
     -> Double?
   {
     let claude = choice == .claudeHaiku
@@ -473,8 +476,8 @@ public final class CloudBrainClient: Sendable {
       guard (0...1_000_000).contains(thoughts) else { return nil }
       output = generated + thoughts
     }
-    if let legacy = speechLegacy {
-      return SpendTracker.speechCost(input: input, output: output, legacy: legacy)
+    if let speechFallback {
+      return SpendTracker.speechCost(input: input, output: output, fallback: speechFallback)
     }
     return SpendTracker.cost(choice, input: input, output: output)
   }

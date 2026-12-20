@@ -58,9 +58,10 @@ public actor SpendTracker {
     }
     return (Double(input) * rates.0 + Double(output) * rates.1) / 1_000_000
   }
-  // USD per million text input / audio output tokens. No free-tier discount.
-  public static func speechCost(input: Int, output: Int, legacy: Bool) -> Double {
-    let rates = legacy ? (0.50, 10.0) : (1.0, 20.0)
+  // USD per million text input / audio output tokens for Gemini 3.8 Flash-Lite TTS and its
+  // Flash TTS fallback. These are the prices from January 1, 2027. Earlier use costs half.
+  public static func speechCost(input: Int, output: Int, fallback: Bool) -> Double {
+    let rates = fallback ? (1.0, 18.0) : (1.0, 12.0)
     return (Double(input) * rates.0 + Double(output) * rates.1) / 1_000_000
   }
   public func today(at now: Date = Date()) -> Double {
