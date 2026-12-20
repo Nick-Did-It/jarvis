@@ -84,7 +84,7 @@ struct AppIndex: Sendable {
   }
   @discardableResult func open(_ name: String, controlled: Bool = false) async throws -> pid_t {
     guard let url = AppResolver.resolve(name, in: apps, controlled: controlled) else {
-      throw ErrorCode.invalid
+      throw ErrorCode.appNotFound
     }
     if controlled {
       guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else { throw ErrorCode.denied }
@@ -240,7 +240,12 @@ extension Orchestrator {
         case ErrorCode.t3ProjectUnknown: explanation = "I couldn't match that project or preset."
         case ErrorCode.ollamaUnreachable: explanation = "The local model isn't available."
         case ErrorCode.timeout: explanation = "That took too long. Try again in a few seconds."
-        case ErrorCode.invalid:
+        case ErrorCode.appNotFound:
+          explanation = "I couldn't find that app in Applications."
+        case ErrorCode.missingThreadRef:
+          explanation = "Which thread?"
+        case ErrorCode.invalid, ErrorCode.emptyReply, ErrorCode.unknownKind,
+          ErrorCode.unknownTool, ErrorCode.dictationMismatch:
           if attemptedAppLaunch {
             explanation = "I couldn't find that app in Applications."
           } else {
@@ -267,7 +272,7 @@ extension Orchestrator {
   private func allowsModelLaunch(_ name: String, request: String) async throws -> Bool {
     let index = await index.value
     try Task.checkCancellation()
-    guard let url = index.resolveURL(name) else { throw ErrorCode.invalid }
+    guard let url = index.resolveURL(name) else { throw ErrorCode.appNotFound }
     let label = url.deletingPathExtension().lastPathComponent
     guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else {
       say("I only open \(label) when you ask for it by name. Say open \(label).", localOnly: true)
@@ -307,7 +312,7 @@ extension Orchestrator {
 
   private func runTool(_ name: String, query: String, request: String) async throws {
     guard let tool = m.config.effectiveTools.first(where: { $0.name == name }) else {
-      throw ErrorCode.invalid
+      throw ErrorCode.unknownTool
     }
     let turn = cfg.turn
     let choice = routeUsed == .qwen && !m.config.strictLocalOnly ? .ollamaQwen : m.config.effectiveBrain

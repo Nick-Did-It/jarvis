@@ -153,6 +153,7 @@ public final class AudioPipeline: AudioInput {
   public var onFrames: ((UnsafeBufferPointer<Float>, Instant) -> Void)?,
     onEvent: ((AudioEvent, Instant) -> Void)?, onLevel: ((Float) -> Void)?
   public private(set) var activeMicName = "", activeChannels = 1
+  public private(set) var selectedMicMissing = false, lastFrameAt: Instant?, startedAt: Instant?
   public var hang = 600, capturing = false
   public private(set) var usingVoiceProcessing = false
   private var vad = EnergyVAD(), echo = EchoGate(), explicitDevice = false
@@ -163,6 +164,9 @@ public final class AudioPipeline: AudioInput {
   }
   public func speechEnded() {
     echo.end(at: .now)
+  }
+  public func openEchoGate() {
+    echo.open()
   }
   public init() {
     engine.attach(player)
@@ -181,6 +185,9 @@ public final class AudioPipeline: AudioInput {
       if engine.isRunning { return }
       stop()
     }
+    selectedMicMissing = false
+    lastFrameAt = nil
+    startedAt = nil
     var selectedName: String?
     let node = engine.inputNode
     if node.isVoiceProcessingEnabled { try node.setVoiceProcessingEnabled(false) }
@@ -203,6 +210,7 @@ public final class AudioPipeline: AudioInput {
         selectedName = dev.name
         devID = dev.deviceID
       } else {
+        selectedMicMissing = true
         throw ErrorCode.audio
       }
       guard
@@ -238,6 +246,7 @@ public final class AudioPipeline: AudioInput {
       guard let self, let q, self.fifo === q else { return }
       q.drain { frames, time in
         guard self.fifo === q else { return }
+        self.lastFrameAt = time
         if let onLevel = self.onLevel, !frames.isEmpty {
           var peak: Float = 0
           for s in frames {
@@ -291,7 +300,10 @@ public final class AudioPipeline: AudioInput {
       }
       if status != .error { q.push(buffer) }
     }
-    do { try engine.start() } catch {
+    do {
+      try engine.start()
+      startedAt = .now
+    } catch {
       stop()
       throw error
     }
@@ -313,6 +325,8 @@ public final class AudioPipeline: AudioInput {
     tones.stop()
     engine.stop()
     usingVoiceProcessing = false
+    lastFrameAt = nil
+    startedAt = nil
     echo = EchoGate()
     engine.reset()
     connectOutput()

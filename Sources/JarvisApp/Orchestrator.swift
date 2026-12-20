@@ -65,11 +65,14 @@ import JarvisT3
   private var harnessConfig: Config
   private var updateTask: Task<Void, Never>?
   private var lastUpdateAttempt: Date?
-  var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget()
+  var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget(),
+    engineRecovery = EngineRecovery()
+  private var workspaceObservers = [NSObjectProtocol]()
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
   private(set) var vadActive = false
+  private var captureNeedsWake = false
   var agents = AgentWatch(), announced: ThreadSummary?, notices = NoticeQueue(),
     idleSince = Instant.now
   // Set with every routed transcript, from how that capture began.
@@ -131,6 +134,15 @@ import JarvisT3
     }
     m.confirm = { [weak self] id, input in self?.answer(id, input) }
     audio.onBargeIn = { [weak self] in self?.interrupt() }
+    let nc = NSWorkspace.shared.notificationCenter
+    workspaceObservers = [
+      nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) {
+        [weak self] _ in MainActor.assumeIsolated { self?.engineRecovery.noteWillSleep() }
+      },
+      nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) {
+        [weak self] _ in MainActor.assumeIsolated { self?.engineRecovery.noteDidWake(at: .now) }
+      },
+    ]
     audio.onFrames = { [weak self] frames, _ in self?.asr.append(frames) }
     audio.onEvent = { [weak self] event, time in self?.vad(event, time) }
     audio.onLevel = { [weak self] peak in
@@ -204,10 +216,13 @@ import JarvisT3
       cfg.voiceProcessing = audio.usingVoiceProcessing
       m.activeMic = audio.activeMicName
       m.activeChannels = audio.activeChannels
-      m.caption = "Ready. Say \"Jarvis\" or use push-to-talk."
+      if m.state == .listening { m.caption = "Ready. Say \"Jarvis\" or use push-to-talk." }
     } catch {
       m.state = .muted(.permissionMissing)
-      m.caption = "Microphone unavailable."
+      m.caption =
+        audio.selectedMicMissing
+        ? "Selected microphone disconnected. Reconnect it or choose another in Settings."
+        : "Microphone unavailable."
       DiagnosticsLog.error(cfg.turn, .audio)
     }
   }
@@ -318,8 +333,15 @@ import JarvisT3
       m.updateSpend()
       prefetch()
     }
-    if m.state == .listening && !audio.engine.isRunning {
+    if engineRecovery.shouldRestart(
+      state: m.state, engineRunning: audio.engine.isRunning, studioBlocked: studio.cause != nil,
+      lastFrame: audio.lastFrameAt, startedAt: audio.startedAt, now: now)
+    {
       cancelRecognition()
+      if case .speaking = m.state { stopSpeech(); event(.escape) }
+      else if case .capturing = m.state { event(.escape) }
+      else if case .followUp = m.state { event(.escape) }
+      audio.stop()
       startEngine()
     }
     deliverNotices(now)
@@ -335,15 +357,17 @@ import JarvisT3
         endRecognition()
       }
     }
-    if m.state == .listening, vadActive, let quietUntil, now >= quietUntil {
-      // A new VAD start during cooldown won't fire again until the next silence.
+    if m.state == .listening, vadActive, started == nil, finalDeadline == nil, asr.available,
+      audio.engine.isRunning, quietUntil.map({ now >= $0 }) ?? true
+    {
+      // Resume wake listening after cooldown, ASR failure, or budget pause while sound continues.
       startWakeWindow(now)
     }
     if let start = started {
       if case .listening = m.state {
-        switch budget.window(start: start, now: now, vadActive: vadActive) {
+        switch budget.window(start: start, now: now, vadActive: vadActive, partial: partial) {
         case .keep: break
-        case .restart: begin(400, now)
+        case .restart(let preRollMs): begin(preRollMs, now)
         case .cancel: cancelRecognition()
         }
       } else if case .followUp = m.state {
@@ -591,6 +615,8 @@ import JarvisT3
     partial = ""
   }
   func shutdown() {
+    for obs in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(obs) }
+    workspaceObservers = []
     updateTask?.cancel()
     kill.engage()
     release?()
@@ -599,6 +625,8 @@ import JarvisT3
   }
   func begin(_ ms: Int, _ t: Instant) {
     cancelRecognition()
+    if case .capturing(.pushToTalk, _) = m.state { audio.openEchoGate() }
+    captureNeedsWake = m.state == .listening
     started = t
     // Rolling a wake window must preserve the start of the ambient sound.
     if m.state != .listening { soundStart = t }
@@ -610,6 +638,7 @@ import JarvisT3
     } catch { failedRecognition() }
   }
   func cancelRecognition() {
+    captureNeedsWake = false
     started = nil
     finalDeadline = nil
     partialQuietDeadline = nil
@@ -729,6 +758,8 @@ import JarvisT3
     default: break
     }
     let time = started ?? soundStart ?? .now
+    let needsWake = captureNeedsWake
+    let lastPartial = partial
     cancelRecognition()
     clock.record(.asrFinal)
     if case .confirming = m.state {
@@ -744,13 +775,14 @@ import JarvisT3
       return
     }
     guard case .capturing = m.state else { return }
-    let wake = WakeMatcher().match(text)
-    if wake != nil && wake?.remainder == nil {
+    switch WakeBudget.finalAction(for: text, partial: lastPartial, requiresWake: needsWake) {
+    case .bareWake:
       event(.bareWake)
-      return
+    case .route(let routed):
+      event(.transcriptFinal(routed, audioStart: time))
+    case .ignore:
+      event(.escape)
     }
-    let routed = wake != nil ? WakeMatcher.stripPrefix(text) : text
-    event(.transcriptFinal(routed, audioStart: time))
   }
   func finished(_ t: UInt32) {
     guard t == cfg.turn else { return }
