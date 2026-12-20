@@ -662,7 +662,7 @@ Zero mic, zero screen capture, zero network, zero live `t3`. Live classes are ne
 | 9.8 | `ResourceGateTests` | each of the 5 conditions alone flips allow → deny; pressure 2 and 4 deny; same model already loaded allows; other model loaded denies |
 | 9.9 | `HeavyLockReaderTests` | temp files: missing, empty → free; own pid → held; reaped child pid → free; garbage → held; source contains no `flock` call |
 | 9.10 | `T3StatusTests` | fixture list → buckets for running, waiting+bg tasks, waitingForInput, completed unsettled < 6 h and > 6 h, settled, failed, unknown status string, extra JSON fields, child threads skipped; spoken summary text; show fixture → last assistant text, cleaned, 2 sentences |
-| 9.11 | `T3CommandBuilderTests` | exact argv for start and send; message only in stdin; every preset maps to provider/model/option; `claude_api_reviews` and unknown providers rejected; unregistered project rejected; symlink escaping `$HOME` rejected; 2001-char message rejected |
+| 9.11 | `T3CommandBuilderTests` | exact argv for start and send; message only in stdin; every preset maps to provider/model/option; `claude_api_reviews` and unknown providers rejected; unregistered project rejected; symlink escaping `$HOME` rejected; a message one character over `AgentMessage.limit` rejected |
 | 9.12 | `T3RunnerTests` | FakeLauncher: timeout terminates that handle only; exit 1 + "No T3 Code project matches" → `t3ProjectUnknown`; concurrent refreshes single-flight to one launch; env contains only HOME and PATH |
 | 9.13 | `ConfirmationGateTests` | readback text for start/send/ui; readback never contains "yes"; each confirm and cancel word; ambiguous → reprompt then cancel; timeout → cancel; synthetic click → cancel |
 | 9.14 | `SafetyGateTests` | mode × action capability matrix; every denylist id; nil browser title; money titles; secure subrole and labels; secure input active; each risk keyword and key combo; Return in messaging app; Terminal typing; rate limit; kill engaged denies all; `why` text ignored |
@@ -676,6 +676,10 @@ Zero mic, zero screen capture, zero network, zero live `t3`. Live classes are ne
 | 9.22 | `ScreenMaskerTests` | synthetic 200×100 @2x `CGImage` + secure frames → pixels inside are black, outside untouched; multi-display origin offsets; non-art app without AX → refuse |
 | 9.23 | `PermissionPolicyTests` | Coordinator = {mic, speech}; each mode's set per 6.1 |
 | 9.24 | `StudioPolicyTests` | each cause mutes; 1.5 s hysteresis; own PID ignored; manual states never auto-cleared |
+| 9.25 | `SegmentJoinerTests`, `BubbleTests` | words before every pause survive; the repeated last segment appears once, with odd or missing times too; room talk before the wake word is dropped; the bubble keeps the full request with the answer under it and noise never replaces it |
+| 9.26 | `SignOffTests`, `ThoughtPhraseTests`, `ThoughtAnswerTests` | sign-offs count only as words of their own; the start phrase only at the beginning; each destination; a new request after the question is not an answer |
+| 9.27 | `ThinkAloudReducerTests`, `LongMessageTests` | quiet and key release never end a thought; ending it routes nothing; 120 s without words expires; 10,000 characters pass and 10,001 do not; long messages need a click |
+| 9.28 | `OpenCallTests` | no wake word only on the call; every turn returns to it; `.openCall` needs a click even with `voiceConfirmOnWake`; a project question keeps the origin of the request; pre-roll never reaches his own voice; start and end phrases |
 
 `scripts/test.sh`: `swift test --parallel` and exit non-zero on any failure. Target runtime < 30 s.
 
@@ -716,6 +720,15 @@ Pass:
 8. "Close this window". Confirm pill appears; let it time out. Window stays open.
 9. 1Password front, then a Safari login page with the password field focused: each request is refused, no capture.
 10. Disk: `touch /tmp/jarvis-marker` before step 3; after step 9 run `find ~/Library ~/Documents "$TMPDIR" -newer /tmp/jarvis-marker -iname '*jarvis*'`. Only `config.json` and the latency CSV appear. Grep the CSV for anything not matching the 7.2 regex: none. Optional: `sudo fs_usage -w -f filesys <pid>` during steps 3–6 shows writes only to those two paths.
+
+**D. Long requests and the call**
+1. Start a request with the wake word, pause for about 1.5 s in the middle and finish it. The bubble shows every word from both halves.
+2. "Let me think out loud", talk for two minutes with pauses of 5 to 20 s, then "that's it". Nothing is sent. "Send it to <scratch>", read the prompt against what you said, then click Confirm. The agent receives those exact words.
+3. Hold ⌃Space for a minute with pauses. The turn ends when you let go.
+4. "Stay on the call". Ask two questions without the wake word. The phone icon and the bubble stay. Jarvis never answers his own voice from the speakers.
+5. On the call, start an agent and have someone else say "yes, send it". Nothing is sent until you click.
+6. "Goodbye". The phone icon goes away and a sentence without the wake word does nothing.
+7. Repeat step 4, then sleep and wake the Mac. The call has ended.
 
 ## 11. Build, signing, packaging (`scripts/build-app.sh`)
 
