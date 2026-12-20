@@ -7,6 +7,26 @@ import Testing
 @testable import JarvisControl
 
 struct PrivacyLintTests {
+  // Covers static, class and multi-line declarations as well as plain methods.
+  static let publicStringAPI = #"public\s+(?:\w+\s+)*func\s[^{]*:\s*String"#
+
+  @Test func logStringLintMatchesEveryDeclarationForm() {
+    func flagged(_ source: String) -> Bool {
+      source.range(of: Self.publicStringAPI, options: .regularExpression) != nil
+    }
+    #expect(flagged("public func log(_ text: String) {"))
+    #expect(flagged("public static func log(_ text: String) {"))
+    #expect(flagged("public static func log(\n  _ turn: UInt32, _ text: String?\n) {"))
+    #expect(!flagged("public static func value(_ t: UInt32, _ v: Double) { append(row(t, v)) }"))
+    #expect(!flagged("static func row(_ t: UInt32) -> String {"))
+  }
+
+  @Test func publicScanCarriesNoNameFingerprints() throws {
+    let script = try String(
+      contentsOf: root.appending(path: "scripts/check-public.sh"), encoding: .utf8)
+    #expect(script.range(of: "[0-9a-f]{64}", options: .regularExpression) == nil)
+  }
+
   @Test func sources() throws {
     let files = try #require(
       FileManager.default.enumerator(
@@ -48,7 +68,7 @@ struct PrivacyLintTests {
       if name == "SpeechRecognizerLoop.swift" {
         #expect(src.contains("requiresOnDeviceRecognition = true"))
       }
-      if name == "DiagnosticsLog.swift" { forbid(#"public func .*\([^)]*:\s*String"#) }
+      if name == "DiagnosticsLog.swift" { forbid(Self.publicStringAPI) }
     }
     #expect(count > 20)
   }
