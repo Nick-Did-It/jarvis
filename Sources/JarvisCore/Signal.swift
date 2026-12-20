@@ -254,3 +254,111 @@ public struct BargeInDetector {
     return false
   }
 }
+
+public enum EngineAction: Equatable, Sendable {
+  case none
+  case stop
+  case restart
+}
+
+public struct EngineRecovery: Sendable {
+  public private(set) var sleeping = false
+  public private(set) var waitingForDevice = false
+  public private(set) var consecutiveFailures = 0
+  private var pendingRestartAt: Instant?
+
+  public init() {}
+
+  public mutating func noteConfigChange(at now: Instant) {
+    guard !sleeping else { return }
+    waitingForDevice = false
+    pendingRestartAt = now.advanced(by: .milliseconds(400))
+  }
+
+  public mutating func noteDevicesChanged(at now: Instant, engineRunning: Bool) {
+    guard !sleeping, waitingForDevice || !engineRunning else { return }
+    waitingForDevice = false
+    consecutiveFailures = 0
+    pendingRestartAt = now.advanced(by: .milliseconds(400))
+  }
+
+  public mutating func noteWillSleep() {
+    sleeping = true
+    pendingRestartAt = nil
+  }
+
+  public mutating func noteDidWake(at now: Instant) {
+    sleeping = false
+    waitingForDevice = false
+    consecutiveFailures = 0
+    pendingRestartAt = now.advanced(by: .seconds(1))
+  }
+
+  public mutating func noteStartSucceeded() {
+    waitingForDevice = false
+    consecutiveFailures = 0
+    pendingRestartAt = nil
+  }
+
+  /// Returns true on the first failure in a streak so diagnostics log once instead of spamming.
+  @discardableResult
+  public mutating func noteStartFailed(missingSelectedMic: Bool, at now: Instant) -> Bool {
+    let first = consecutiveFailures == 0 && !waitingForDevice
+    if missingSelectedMic {
+      waitingForDevice = true
+      pendingRestartAt = nil
+      return first
+    }
+    consecutiveFailures = min(consecutiveFailures + 1, 6)
+    let delaySeconds = min(30, 1 << (consecutiveFailures - 1))
+    pendingRestartAt = now.advanced(by: .seconds(delaySeconds))
+    return first
+  }
+
+  public mutating func reset() {
+    waitingForDevice = false
+    consecutiveFailures = 0
+    pendingRestartAt = nil
+  }
+
+  public mutating func poll(
+    state: AudioState, engineRunning: Bool, studioBlocked: Bool, now: Instant
+  ) -> EngineAction {
+    if sleeping {
+      pendingRestartAt = nil
+      return engineRunning ? .stop : .none
+    }
+    if state.isMuted || studioBlocked {
+      pendingRestartAt = nil
+      return .none
+    }
+    if let deadline = pendingRestartAt {
+      guard now >= deadline else { return .none }
+      pendingRestartAt = nil
+      return .restart
+    }
+    if !engineRunning && !waitingForDevice {
+      let delay: Duration =
+        consecutiveFailures == 0
+        ? .milliseconds(400)
+        : .seconds(min(30, 1 << min(consecutiveFailures - 1, 5)))
+      pendingRestartAt = now.advanced(by: delay)
+    }
+    return .none
+  }
+
+  public static func statusMessage(
+    selectedMicUID: String, previousMic: String, activeMic: String,
+    started: Bool, missingSelectedMic: Bool
+  ) -> String {
+    if !started {
+      return missingSelectedMic
+        ? "Selected microphone disconnected. Reconnect it or choose another in Settings."
+        : "Microphone unavailable."
+    }
+    if selectedMicUID.isEmpty, !previousMic.isEmpty, !activeMic.isEmpty, previousMic != activeMic {
+      return "Microphone changed to \(activeMic)."
+    }
+    return "Ready. Say \"Jarvis\" or use push-to-talk."
+  }
+}

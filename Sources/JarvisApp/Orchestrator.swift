@@ -65,7 +65,9 @@ import JarvisT3
   private var harnessConfig: Config
   private var updateTask: Task<Void, Never>?
   private var lastUpdateAttempt: Date?
-  var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget()
+  var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget(),
+    engineRecovery = EngineRecovery()
+  private var workspaceObservers = [NSObjectProtocol]()
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
@@ -129,6 +131,32 @@ import JarvisT3
     }
     m.confirm = { [weak self] id, input in self?.answer(id, input) }
     audio.onBargeIn = { [weak self] in self?.interrupt() }
+    audio.onConfigChange = { [weak self] in self?.engineRecovery.noteConfigChange(at: .now) }
+    audio.onDevicesChanged = { [weak self] in
+      guard let self else { return }
+      self.m.refreshDevices()
+      self.engineRecovery.noteDevicesChanged(at: .now, engineRunning: self.audio.engine.isRunning)
+    }
+    audio.startMonitoring()
+    let nc = NSWorkspace.shared.notificationCenter
+    workspaceObservers = [
+      nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) {
+        [weak self] _ in
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.engineRecovery.noteWillSleep()
+          if self.audio.engine.isRunning {
+            self.cancelRecognition()
+            self.stopSpeech()
+            self.audio.stop()
+          }
+        }
+      },
+      nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) {
+        [weak self] _ in
+        MainActor.assumeIsolated { self?.engineRecovery.noteDidWake(at: .now) }
+      },
+    ]
     audio.onFrames = { [weak self] frames, _ in self?.asr.append(frames) }
     audio.onEvent = { [weak self] event, time in self?.vad(event, time) }
     audio.onLevel = { [weak self] peak in
@@ -197,16 +225,32 @@ import JarvisT3
       event(.studioChanged(cause))
       return
     }
+    guard !m.state.isMuted, !engineRecovery.sleeping else { return }
+    let previousMic = m.activeMic
     do {
       try audio.start()
+      engineRecovery.noteStartSucceeded()
       cfg.voiceProcessing = audio.usingVoiceProcessing
       m.activeMic = audio.activeMicName
       m.activeChannels = audio.activeChannels
-      m.caption = "Ready. Say \"Jarvis\" or use push-to-talk."
+      if m.state == .listening {
+        m.caption = EngineRecovery.statusMessage(
+          selectedMicUID: m.config.micUID, previousMic: previousMic, activeMic: audio.activeMicName,
+          started: true, missingSelectedMic: false)
+      }
+      windows.refresh()
     } catch {
-      m.state = .muted(.permissionMissing)
-      m.caption = "Microphone unavailable."
-      DiagnosticsLog.error(cfg.turn, .audio)
+      let shouldLog = engineRecovery.noteStartFailed(
+        missingSelectedMic: audio.selectedMicMissing, at: .now)
+      m.activeMic = ""
+      if !requiredPermissions(nil).isSubset(of: m.grants) {
+        m.state = .muted(.permissionMissing)
+      }
+      m.caption = EngineRecovery.statusMessage(
+        selectedMicUID: m.config.micUID, previousMic: previousMic, activeMic: "",
+        started: false, missingSelectedMic: audio.selectedMicMissing)
+      if shouldLog { DiagnosticsLog.error(cfg.turn, .audio) }
+      windows.refresh()
     }
   }
   func configure() {
@@ -292,7 +336,8 @@ import JarvisT3
     configure()
     studio.update()
     configureControl?()
-    if restart, case .listening = m.state { startEngine() }
+    engineRecovery.reset()
+    if (restart || !audio.engine.isRunning), case .listening = m.state { startEngine() }
     do { try ConfigStore.save(m.config) } catch { m.warning = "Could not save settings." }
     if !keepCache { prefetch() }
   }
@@ -316,8 +361,24 @@ import JarvisT3
       m.updateSpend()
       prefetch()
     }
-    if m.state == .listening && !audio.engine.isRunning {
+    switch engineRecovery.poll(
+      state: m.state, engineRunning: audio.engine.isRunning, studioBlocked: studio.cause != nil,
+      now: now)
+    {
+    case .none: break
+    case .stop:
       cancelRecognition()
+      stopSpeech()
+      audio.stop()
+    case .restart:
+      cancelRecognition()
+      switch m.state {
+      case .speaking, .capturing, .followUp:
+        stopSpeech()
+        event(.escape)
+      default: break
+      }
+      audio.stop()
       startEngine()
     }
     if let start = sessionStart, start.duration(to: now) >= .seconds(300) { resetSession() }
@@ -580,6 +641,8 @@ import JarvisT3
     partial = ""
   }
   func shutdown() {
+    for obs in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(obs) }
+    workspaceObservers = []
     updateTask?.cancel()
     kill.engage()
     release?()

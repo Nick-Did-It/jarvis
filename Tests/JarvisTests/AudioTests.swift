@@ -823,3 +823,108 @@ struct MicChannelTests {
     for bad in ["-1", "65", "\"2\"", "1.5"] { #expect(try decode(#"{"micChannel":"# + bad + "}") == 0) }
   }
 }
+
+struct EngineRecoveryTests {
+  @Test func configChangeDebouncesAndNeverStartsWhileMutedOrStudio() {
+    let t0 = Instant.now
+    func at(_ ms: Int) -> Instant { t0.advanced(by: .milliseconds(ms)) }
+    var recovery = EngineRecovery()
+    func poll(_ state: AudioState, running: Bool, studio: Bool = false, ms: Int) -> EngineAction {
+      recovery.poll(state: state, engineRunning: running, studioBlocked: studio, now: at(ms))
+    }
+
+    // Burst of config change notifications coalesces into one debounced restart.
+    recovery.noteConfigChange(at: t0)
+    recovery.noteConfigChange(at: at(150))
+    recovery.noteConfigChange(at: at(300))
+    #expect(poll(.listening, running: true, ms: 650) == .none)
+    #expect(poll(.listening, running: true, ms: 700) == .restart)
+    #expect(poll(.listening, running: true, ms: 950) == .none)
+
+    // Never starts the mic while muted or in Studio mode.
+    for muted: AudioState in [
+      .muted(.manual), .muted(.studioManual), .muted(.studioAuto(.abletonInput)),
+      .muted(.permissionMissing),
+    ] {
+      recovery.noteConfigChange(at: at(1000))
+      #expect(poll(muted, running: false, ms: 2000) == .none)
+    }
+    recovery.noteConfigChange(at: at(2000))
+    #expect(poll(.listening, running: false, studio: true, ms: 3000) == .none)
+  }
+
+  @Test func sleepWakeAndBackoffAvoidTightRestartLoops() {
+    let t0 = Instant.now
+    func at(_ ms: Int) -> Instant { t0.advanced(by: .milliseconds(ms)) }
+    var recovery = EngineRecovery()
+    func poll(_ state: AudioState, running: Bool, ms: Int) -> EngineAction {
+      recovery.poll(state: state, engineRunning: running, studioBlocked: false, now: at(ms))
+    }
+
+    // Sleep stops a running engine and suppresses restarts until wake settles.
+    recovery.noteWillSleep()
+    #expect(poll(.listening, running: true, ms: 0) == .stop)
+    recovery.noteConfigChange(at: at(200))
+    #expect(poll(.listening, running: false, ms: 1000) == .none)
+    recovery.noteDidWake(at: at(2000))
+    #expect(poll(.listening, running: false, ms: 2900) == .none)
+    #expect(poll(.listening, running: false, ms: 3000) == .restart)
+
+    // Repeated transient failures back off (1s, 2s, 4s...) and log only the first failure.
+    let firstLog = recovery.noteStartFailed(missingSelectedMic: false, at: at(3000))
+    #expect(firstLog)
+    #expect(poll(.listening, running: false, ms: 3900) == .none)
+    #expect(poll(.listening, running: false, ms: 4000) == .restart)
+    let secondLog = recovery.noteStartFailed(missingSelectedMic: false, at: at(4000))
+    #expect(!secondLog)
+    #expect(poll(.listening, running: false, ms: 5900) == .none)
+    #expect(poll(.listening, running: false, ms: 6000) == .restart)
+    recovery.noteStartSucceeded()
+    #expect(recovery.consecutiveFailures == 0)
+  }
+
+  @Test func unpluggedChosenMicWaitsForDeviceChangeAndDefaultSwitchIsShown() {
+    let t0 = Instant.now
+    func at(_ ms: Int) -> Instant { t0.advanced(by: .milliseconds(ms)) }
+    var recovery = EngineRecovery()
+    func poll(running: Bool, ms: Int) -> EngineAction {
+      recovery.poll(state: .listening, engineRunning: running, studioBlocked: false, now: at(ms))
+    }
+
+    // Unplugged explicit mic stops retrying until hardware changes.
+    let logged = recovery.noteStartFailed(missingSelectedMic: true, at: t0)
+    #expect(logged)
+    #expect(recovery.waitingForDevice)
+    for sec in [1, 5, 30, 60] {
+      #expect(poll(running: false, ms: sec * 1000) == .none)
+    }
+    // Unrelated device event while healthy does not disrupt a running engine.
+    var healthy = EngineRecovery()
+    healthy.noteDevicesChanged(at: t0, engineRunning: true)
+    let healthyAction = healthy.poll(
+      state: .listening, engineRunning: true, studioBlocked: false, now: at(1000))
+    #expect(healthyAction == .none)
+
+    // Replugging fires device change -> schedules one debounced restart.
+    recovery.noteDevicesChanged(at: at(61_000), engineRunning: false)
+    #expect(poll(running: false, ms: 61_300) == .none)
+    #expect(poll(running: false, ms: 61_400) == .restart)
+
+    // Status text clearly reports disconnected explicit mic or a System Default mic switch.
+    #expect(
+      EngineRecovery.statusMessage(
+        selectedMicUID: "scarlett", previousMic: "Scarlett 2i2 USB", activeMic: "",
+        started: false, missingSelectedMic: true
+      ).contains("Selected microphone disconnected"))
+    #expect(
+      EngineRecovery.statusMessage(
+        selectedMicUID: "", previousMic: "Scarlett 2i2 USB", activeMic: "MacBook Pro Microphone",
+        started: true, missingSelectedMic: false
+      ) == "Microphone changed to MacBook Pro Microphone.")
+    #expect(
+      EngineRecovery.statusMessage(
+        selectedMicUID: "", previousMic: "", activeMic: "MacBook Pro Microphone",
+        started: true, missingSelectedMic: false
+      ) == "Ready. Say \"Jarvis\" or use push-to-talk.")
+  }
+}

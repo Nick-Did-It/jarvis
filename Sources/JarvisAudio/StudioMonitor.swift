@@ -4,13 +4,20 @@ import JarvisCore
 
 public final class StudioMonitor {
   private let system = AudioObjectID(kAudioObjectSystemObject)
-  private var policy = StudioPolicy(), activity = InputActivity(), objects = Set<AudioObjectID>(), observer: NSObjectProtocol?,
-    delayed: DispatchWorkItem?
+  private var policy = StudioPolicy(), activity = InputActivity(), objects = Set<AudioObjectID>(),
+    observer: NSObjectProtocol?, wakeObserver: NSObjectProtocol?, delayed: DispatchWorkItem?
   private lazy var listener: AudioObjectPropertyListenerBlock = { [weak self] _, _ in self?.update()
   }
   public var other = true, onChange: ((StudioCause?) -> Void)?
   public private(set) var cause: StudioCause?
   public init() {}
+  deinit {
+    let nc = NSWorkspace.shared.notificationCenter
+    if let observer { nc.removeObserver(observer) }
+    if let wakeObserver { nc.removeObserver(wakeObserver) }
+    listen(system, kAudioHardwarePropertyProcessObjectList, add: false)
+    for id in objects { listen(id, kAudioProcessPropertyIsRunningInput, add: false) }
+  }
   private func address(_ key: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
     .init(
       mSelector: key, mScope: kAudioObjectPropertyScopeGlobal,
@@ -25,8 +32,12 @@ public final class StudioMonitor {
     }
   }
   public func start() {
-    observer = NSWorkspace.shared.notificationCenter.addObserver(
+    let nc = NSWorkspace.shared.notificationCenter
+    observer = nc.addObserver(
       forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.update() }
+    wakeObserver = nc.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
     ) { [weak self] _ in self?.update() }
     listen(system, kAudioHardwarePropertyProcessObjectList, add: true)
     update()

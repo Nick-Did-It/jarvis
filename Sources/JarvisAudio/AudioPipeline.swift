@@ -152,10 +152,13 @@ public final class AudioPipeline: AudioInput {
   public var voiceProcessing = true, micUID = "", micChannel = 0
   public var onFrames: ((UnsafeBufferPointer<Float>, Instant) -> Void)?,
     onEvent: ((AudioEvent, Instant) -> Void)?, onLevel: ((Float) -> Void)?
+  public var onConfigChange: (() -> Void)?, onDevicesChanged: (() -> Void)?
   public private(set) var activeMicName = "", activeChannels = 1
+  public private(set) var selectedMicMissing = false
   public var hang = 600, capturing = false
   public private(set) var usingVoiceProcessing = false
   private var vad = EnergyVAD(), echo = EchoGate(), explicitDevice = false
+  private var configObserver: NSObjectProtocol?, hardwareListener: AudioObjectPropertyListenerBlock?
   public func speechBegan() {
     guard !usingVoiceProcessing, !echo.playing else { return }
     echo.begin()
@@ -171,12 +174,60 @@ public final class AudioPipeline: AudioInput {
     speed.pitch = 0
     connectOutput()
   }
+  deinit {
+    if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
+    if let listener = hardwareListener {
+      let sys = AudioObjectID(kAudioObjectSystemObject)
+      for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+        var addr = AudioObjectPropertyAddress(
+          mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+          mElement: kAudioObjectPropertyElementMain)
+        AudioObjectRemovePropertyListenerBlock(sys, &addr, .main, listener)
+      }
+    }
+  }
+  public func startMonitoring() {
+    guard configObserver == nil else { return }
+    configObserver = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in self?.onConfigChange?() }
+    let listener: AudioObjectPropertyListenerBlock = { [weak self] count, addresses in
+      guard let self else { return }
+      var devicesChanged = false
+      var defaultChanged = false
+      for i in 0..<Int(count) {
+        switch addresses[i].mSelector {
+        case kAudioHardwarePropertyDevices: devicesChanged = true
+        case kAudioHardwarePropertyDefaultInputDevice: defaultChanged = true
+        default: break
+        }
+      }
+      if defaultChanged && self.micUID.isEmpty { self.onConfigChange?() }
+      if devicesChanged {
+        self.onDevicesChanged?()
+        if !self.micUID.isEmpty, self.engine.isRunning,
+          !MicCatalog.devices().contains(where: { $0.id == self.micUID })
+        {
+          self.onConfigChange?()
+        }
+      }
+    }
+    hardwareListener = listener
+    let sys = AudioObjectID(kAudioObjectSystemObject)
+    for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
+      var addr = AudioObjectPropertyAddress(
+        mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain)
+      AudioObjectAddPropertyListenerBlock(sys, &addr, .main, listener)
+    }
+  }
   private func connectOutput() {
     engine.connect(player, to: speed, format: playback)
     engine.connect(speed, to: engine.mainMixerNode, format: playback)
     engine.connect(tones, to: engine.mainMixerNode, format: playback)
   }
   public func start() throws {
+    selectedMicMissing = false
     if fifo != nil {
       if engine.isRunning { return }
       stop()
@@ -203,6 +254,7 @@ public final class AudioPipeline: AudioInput {
         selectedName = dev.name
         devID = dev.deviceID
       } else {
+        selectedMicMissing = true
         throw ErrorCode.audio
       }
       guard
