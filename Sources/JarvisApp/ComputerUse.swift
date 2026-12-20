@@ -123,7 +123,7 @@ extension Orchestrator {
     let task = goal == "continue" ? executor.pausedGoal ?? goal : goal
     if needsStartApproval(task, direct: action != nil, origin: turnOrigin) {
       guard await confirmed(.control(goal: goal), goal: task) else {
-        if !Task.isCancelled { audio.play(.cancel) }
+        if !Task.isCancelled { playCancel() }
         return
       }
       guard !Task.isCancelled else { return }

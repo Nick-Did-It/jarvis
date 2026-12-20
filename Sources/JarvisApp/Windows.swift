@@ -19,6 +19,7 @@ import SwiftUI
   @Published var draft = ""
   @Published var typedBusy = false  // a typed request is being answered
   @Published var typingKey = ""
+  var typedText: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
   var startTyping: (() -> Void)?, stopTyping: (() -> Void)?, submitTyped: (() -> Void)?
   @Published var problem = ""
   @Published var lastNotice = ""
@@ -283,11 +284,10 @@ struct TypingBox: View {
           .onSubmit { m.submitTyped?() }
           .onExitCommand { m.stopTyping?() }
         Button("Send") { m.submitTyped?() }
-          .disabled(m.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            || m.draft.count > AgentMessage.limit)
+          .disabled(m.typedText.isEmpty || m.typedText.count > AgentMessage.limit)
         Button("Close") { m.stopTyping?() }
       }.controlSize(.small)
-      if m.draft.count > AgentMessage.limit {
+      if m.typedText.count > AgentMessage.limit {
         Text("Over the \(AgentMessage.limit.formatted()) character limit.").foregroundStyle(.orange)
       } else {
         Text("Return sends, Esc closes. Answers stay on screen without a sound.").foregroundStyle(.secondary)
@@ -297,8 +297,10 @@ struct TypingBox: View {
 }
 struct HUD: View {
   @ObservedObject var m: AppModel
-  /// Muting hides what was said. Someone typing with the mic paused still needs the answer.
-  private var showsWords: Bool { m.pending == nil && (!m.state.isMuted || m.typing || m.typedBusy) }
+  /// Muting clears what was said, so words on screen while muted were typed and need their answer.
+  private var showsWords: Bool {
+    m.pending == nil && (!m.state.isMuted || m.typing || m.typedBusy || !m.bubble.isEmpty)
+  }
   private var callHint: String {
     if m.state.isThinkingAloud { return "Still on the call." }  // "Goodbye" ends the thought first.
     let reach = m.config.effectiveBrain.provider.map { " What Jarvis hears can go to \($0)." } ?? ""
@@ -372,13 +374,14 @@ struct HUD: View {
               .tint(.red)
               .controlSize(.small)
           }
-          // On a call this button is in the row below, where it stays put.
-          if !m.onCall {
+          // On a call this button is in the row below, where it stays put. End also discards a
+          // waiting thought, which is out of sight while muted.
+          if !m.onCall && !m.state.isMuted {
             Button("End") { m.endCall?() }
               .buttonStyle(.bordered)
               .controlSize(.small)
           }
-        } else if m.pending == nil && !m.state.isMuted && !m.bubble.isEmpty && !m.typing {
+        } else if m.pending == nil && !m.bubble.isEmpty && !m.typing {
           Button("Close") { m.closeBubble?() }
             .buttonStyle(.bordered)
             .controlSize(.small)
@@ -834,7 +837,8 @@ final class ConfirmationPanel: NSPanel {
     }
     m.closeSettings = { [weak self] in self?.settings.close() }
     panel.cancel = { [weak m] in
-      if let m, let id = m.pending?.id { m.confirm?(id, .escape) }
+      guard let m else { return }
+      if let id = m.pending?.id { m.confirm?(id, .escape) } else if m.typing { m.stopTyping?() }
     }
     panel.isOpaque = false
     panel.backgroundColor = .clear
@@ -862,11 +866,12 @@ final class ConfirmationPanel: NSPanel {
   }
   var hasKeyboard: Bool { panel.isKeyWindow }
   func takeKeyboard() {
-    if !popover.isShown { panel.makeKey() }
+    let fromMenu = popover.isShown
+    if !fromMenu { panel.makeKey() }
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
       guard let self, panel.takesKeys else { return }
       // A closing menu hands the keyboard back to the app in front.
-      if !panel.isKeyWindow { panel.makeKey() }
+      if fromMenu { panel.makeKey() }
       // Words kept from last time arrive selected, where the next key would replace them.
       if let text = panel.firstResponder as? NSTextView, text.selectedRange().length == text.string.utf16.count {
         text.moveToEndOfDocument(nil)
@@ -881,7 +886,7 @@ final class ConfirmationPanel: NSPanel {
     switch model.state {
     case .listening where !panel.takesKeys && model.problem.isEmpty && model.timerNotice.isEmpty
       && model.bubble.isEmpty && model.thought.isEmpty && !model.onCall,
-      .muted where !panel.takesKeys && !model.typedBusy && model.timerNotice.isEmpty:
+      .muted where !panel.takesKeys && !model.typedBusy && model.bubble.isEmpty && model.timerNotice.isEmpty:
       panel.orderOut(nil)
     default:
       guard let screen = NSScreen.main else { return }

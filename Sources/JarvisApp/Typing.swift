@@ -25,11 +25,13 @@ extension Orchestrator {
   func stopTyping() {
     guard m.typing else { return }
     m.typing = false
+    // Muting hides what was said, and so does closing the box while muted.
+    if m.state.isMuted, !m.typedBusy { m.bubble = Bubble() }
     windows.refresh()
   }
 
   func submitTyped() {
-    let text = m.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = m.typedText
     guard !text.isEmpty, text.count <= AgentMessage.limit, m.pending == nil else { return }
     m.draft = ""
     if m.state.isThinkingAloud { parkThought() }
@@ -56,4 +58,18 @@ extension Orchestrator {
     event(.escape)
     windows.refresh()
   }
+
+  /// The mic came back in the middle of a typed request, by itself or by hand. The request goes on
+  /// as usual, so nothing in the room can start another one over it.
+  func rejoinTypedTurn() {
+    guard m.state == .listening else { return }
+    if let p = m.pending {
+      event(.pendingCreated(p.id, deadline: p.expiresAt))
+    } else if m.typedBusy {
+      event(.typed)
+    }
+  }
+
+  /// Typed requests stay silent.
+  func playCancel() { if !typedTurn { audio.play(.cancel) } }
 }

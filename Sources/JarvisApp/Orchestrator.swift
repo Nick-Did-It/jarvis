@@ -130,9 +130,12 @@ import JarvisT3
     m.stop = { [weak self] in self?.endTurn(clearSession: false) }
     m.closeBubble = { [weak self] in
       guard let self else { return }
-      // "Which project?" may still hold a copy of the discarded words.
-      if !m.thought.isEmpty { _ = conversation.takeDraft("cancel", projects: []) }
-      m.thought = ""
+      // A thought waits out of sight while muted, so closing a typed answer must not discard it.
+      if !m.state.isMuted {
+        // "Which project?" may still hold a copy of the discarded words.
+        if !m.thought.isEmpty { _ = conversation.takeDraft("cancel", projects: []) }
+        m.thought = ""
+      }
       m.bubble = Bubble()
       m.typing = false
       if m.state.hasActiveTurn {
@@ -270,6 +273,7 @@ import JarvisT3
     }
     m.state = .listening
     if let cause = studio.cause { event(.studioChanged(cause)) } else { startEngine() }
+    rejoinTypedTurn()
     windows.refresh()
   }
   func startEngine() {
@@ -550,6 +554,7 @@ import JarvisT3
     streamed = false
     firstTokenRecorded = false
     typedTurn = false
+    m.typedBusy = false
     revealTask?.cancel()
     revealTask = nil
     unrevealed = []
@@ -600,9 +605,10 @@ import JarvisT3
       // Typed while the mic is paused, where the state machine holds no question to cancel.
       if m.state.isMuted, let p = m.pending { return answer(p.id, .escape) }
       // With the monitor running, Esc arrives from every app. Only a live turn takes it.
-      if m.state.hasActiveTurn { m.bubble = Bubble() }
+      if m.state.hasActiveTurn || m.typedBusy { m.bubble = Bubble() }
       abortTurn()
       event(.escape)
+      if m.state.isMuted { windows.refresh() }
     }
   }
   func updateEscape() {
@@ -698,6 +704,7 @@ import JarvisT3
     } else if e == .doubleEscape {
       windows.refresh()
     }
+    if old.isMuted { rejoinTypedTurn() }
   }
   func resetSession(clearCache: Bool = false) {
     sessionStart = nil
@@ -858,7 +865,7 @@ import JarvisT3
   }
   private func startWakeWindow(_ time: Instant) {
     quietUntil = nil
-    guard !m.typedBusy, m.pending == nil, budget.admit(time) else { return }
+    guard budget.admit(time) else { return }
     turn()
     clock.record(.vadStart)
     begin(WakeBudget.preRollMs(at: time, voiceTail: voiceTail), time)
@@ -1053,6 +1060,7 @@ import JarvisT3
   func say(_ raw: String, localOnly: Bool = false) {
     let text = TextCleaner.clean(raw)
     guard !text.isEmpty else {
+      m.typedBusy = false
       event(.escape)
       return
     }
@@ -1113,7 +1121,10 @@ import JarvisT3
   }
   /// Stay in this turn after an approval, so new sound cannot start another one.
   func resumeTurn() {
-    m.typedBusy = typedTurn
+    if typedTurn {
+      m.typedBusy = true
+      windows.refresh()
+    }
     // A typed request never turns a paused mic back on.
     if !m.state.isMuted { m.state = .thinking(turn: cfg.turn) }
     updateEscape()
@@ -1139,7 +1150,7 @@ import JarvisT3
       return
     }
     guard allowed, !m.config.strictLocalOnly, p.harnessKind == m.config.harnessKind else {
-      audio.play(.cancel)
+      playCancel()
       return
     }
     resumeTurn()

@@ -136,7 +136,10 @@ extension Orchestrator {
     job = Task {
       defer {
         // The job ends here while a question is open. Approving it starts the next one.
-        if !Task.isCancelled, id == cfg.turn { m.typedBusy = false }
+        if !Task.isCancelled, id == cfg.turn, m.typedBusy {
+          m.typedBusy = false
+          windows.refresh()
+        }
         if Task.isCancelled {
           m.updateSpend()
         } else if id == cfg.turn {
@@ -322,7 +325,7 @@ extension Orchestrator {
       .ui(.openApp(label), .launch, app: label, target: nil), goal: request)
     try Task.checkCancellation()
     guard allowed else {
-      audio.play(.cancel)
+      playCancel()
       return false
     }
     resumeTurn()
@@ -444,11 +447,8 @@ extension Orchestrator {
       hangUp()
       event(.escape)
     case .studio(on: false):
-      if m.state == .muted(.studioManual) {
-        event(.studioManualToggled)
-      } else {
-        say("Studio mode is already off.")
-      }
+      say(m.state == .muted(.studioManual) ? "Studio mode is on. Press ⌥S to turn it off."
+        : "Studio mode is already off.")
     case .repeatLast: say(lastReply ?? "Nothing to repeat.", localOnly: lastReplyLocal)
     case .computerUse:
       m.config.mode = nil
