@@ -29,10 +29,12 @@ public struct DoubleEscDetector: Sendable {
 extension PendingAction {
   // The HUD shows every word, even when the spoken preview has to be brief.
   public var confirmationText: String {
-    Self.confirmationText(kind, harness: harnessKind) { $0 } + Self.prompt(requiresClick)
+    let full = Self.confirmationText(kind, harness: harnessKind) { $0 }
+    return full + Self.prompt(click: requiresClick, long: truncated)
   }
-  private static func prompt(_ click: Bool) -> String {
-    click ? " Review the full message and click Confirm or Cancel." : " Confirm or cancel?"
+  private static func prompt(click: Bool, long: Bool) -> String {
+    if long { return " Review the full message and click Confirm, or say cancel." }
+    return click ? " Click Confirm, or say cancel." : " Confirm or cancel?"
   }
   private static func confirmationText(_ kind: Kind, harness: HarnessKind, format: (String) -> String) -> String {
     let s: String
@@ -60,11 +62,19 @@ extension PendingAction {
       default: operation = "interact"
       }
       s = "In \(app), \(risk.rawValue). Allow \(operation) on \(control.isEmpty ? "unknown control" : control)?"
+    case .control(let goal):
+      s = goal == "continue" ? "Resume the paused Computer Use task."
+        : "Start Computer Use: '\(format(goal))'."
     }
     return s
   }
 
-  public init(_ kind: Kind, now: Instant = .now, timeout: Int = 12, harnessKind: HarnessKind = .t3) {
+  /// An action approves by voice only if a physical key or click began the turn, or the user
+  /// relaxed that in Settings. Long messages and payments always need a click.
+  public init(
+    _ kind: Kind, now: Instant = .now, timeout: Int = 12, harnessKind: HarnessKind = .t3,
+    origin: TurnOrigin = .roomAudio, voiceOnWake: Bool = false, goal: String = ""
+  ) {
     self.harnessKind = harnessKind
     self.kind = kind
     id = UUID()
@@ -78,11 +88,29 @@ extension PendingAction {
         + (w.count > 25 ? " …and \(w.count-25) more words" : "")
     }
     let payload = Self.confirmationText(kind, harness: harnessKind, format: brief)
-    requiresClick = truncated
+    self.truncated = truncated
+    requiresClick = truncated || Self.isPayment(kind, goal: goal)
+      || (origin == .roomAudio && !voiceOnWake)
     readback = payload.replacingOccurrences(
       of: #"\b(?:yes|confirm|send[\W_]+it)\b"#, with: "affirmative",
-      options: [.caseInsensitive, .regularExpression]) + Self.prompt(truncated)
+      options: [.caseInsensitive, .regularExpression]) + Self.prompt(click: requiresClick, long: truncated)
   }
+  private static func isPayment(_ kind: Kind, goal: String) -> Bool {
+    switch kind {
+    // Jarvis has no payment path through a coding agent. Its message is only text.
+    case .t3Start, .t3Send: return false
+    case .control(let goal): return JarvisCore.isPayment(goal)
+    case .ui(let action, _, _, let target):
+      return JarvisCore.isPayment(goal)
+        || [target?.title, target?.label, target?.identifier, action.target?.title,
+          action.target?.identifier].contains { $0.map(JarvisCore.isPayment) ?? false }
+    }
+  }
+}
+/// Planned tasks can press controls that never prompt, so one started by room audio needs a
+/// click first. So does one that asks to spend money.
+public func needsStartApproval(_ goal: String, direct: Bool, origin: TurnOrigin) -> Bool {
+  !direct && (origin == .roomAudio || isPayment(goal))
 }
 public func confirmation(_ input: ConfirmInput, reprompted: Bool) -> ConfirmOutcome {
   switch input {
@@ -136,6 +164,23 @@ public let risks = [
   "remove", "trash", "erase", "empty", "pay", "buy", "purchase", "order", "checkout", "subscribe",
   "transfer", "sign in", "log in", "quit", "close", "discard", "don't save", "dont save",
 ]
+// Whole words and phrases, so "Recorder", "Border" and "Payload" stay ordinary labels.
+private let payments = [
+  "pay", "payment", "payments", "buy", "buying", "purchase", "purchases", "checkout", "check out",
+  "subscribe", "donate", "donation", "bid", "transfer", "preorder", "pre order", "order now",
+  "place order", "place your order", "place the order", "place my order", "place an order",
+  "complete order", "complete your order", "submit order", "confirm order", "order a", "order an",
+  "order me", "order us", "order some", "order another", "send money", "add funds", "top up",
+  "paypal", "venmo", "zelle", "cash app", "comprar", "pagar", "acheter", "payer", "kaufen",
+  "bezahlen", "bestellen",
+]
+public func isPayment(_ text: String) -> Bool {
+  // Identifiers such as "placeOrderButton" carry words too.
+  let spaced = text.replacingOccurrences(
+    of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+  let words = TextCleaner.normalize(spaced)
+  return words == "order" || payments.contains { " \(words) ".contains(" \($0) ") }
+}
 public func denied(_ id: String) -> Bool {
   let s = id.lowercased()
   return id.isEmpty || deniedApps.contains { $0.lowercased() == s }

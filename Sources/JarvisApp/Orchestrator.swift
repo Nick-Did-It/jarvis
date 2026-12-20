@@ -68,6 +68,8 @@ import JarvisT3
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
   private var vadActive = false
+  // Set with every routed transcript, from how that capture began.
+  private(set) var turnOrigin = TurnOrigin.roomAudio
   var pendingInput: ConfirmInput?, tail = [String](), lastReply: String?, partial = "",
     streamed = false, generating = false, firstTokenRecorded = false
   var lastReplyLocal = false
@@ -121,7 +123,7 @@ import JarvisT3
       broker.grant(p, mode: m.config.mode)
       configureControl?()
     }
-    m.confirm = { [weak self] in self?.answer($0) }
+    m.confirm = { [weak self] id, input in self?.answer(id, input) }
     audio.onBargeIn = { [weak self] in self?.interrupt() }
     audio.onFrames = { [weak self] frames, _ in self?.asr.append(frames) }
     audio.onEvent = { [weak self] event, time in self?.vad(event, time) }
@@ -445,8 +447,13 @@ import JarvisT3
         cancelRecognition()
         enqueueSpeech(text, localOnly: true)
       case .earcon(let sound): audio.play(sound)
-      case .route(let text, _): route(text)
-      case .resolvePending(let confirmed): resolved(confirmed)
+      case .route(let text, _, let origin):
+        turnOrigin = origin
+        route(text)
+      case .resolvePending(let confirmed):
+        // An answer belongs to the action it was asked about.
+        if case .confirming(let id, _) = old, id != m.pending?.id { break }
+        resolved(confirmed)
       case .engageKillSwitch:
         clock.record(.killEvent)
         kill.engage()
@@ -695,7 +702,11 @@ import JarvisT3
     if case .confirming = m.state {
       // Keep the HUD open for review. Voice can still cancel a long message.
       if m.pending?.requiresClick == true,
-        confirmation(.transcript(text), reprompted: false) != .cancelled { return }
+        confirmation(.transcript(text), reprompted: false) != .cancelled {
+        // Continuous sound may never start another VAD window, so keep listening for "cancel".
+        if vadActive { begin(0, .now) }
+        return
+      }
       pendingInput = .transcript(text)
       event(.transcriptFinal(text, audioStart: time))
       return
@@ -703,11 +714,7 @@ import JarvisT3
     guard case .capturing = m.state else { return }
     let wake = WakeMatcher().match(text)
     if wake != nil && wake?.remainder == nil {
-      m.countdown = 20
-      m.state = .followUp(deadline: Instant.now.advanced(by: .seconds(20)))
-      arm(true)
-      begin(0, .now)
-      windows.refresh()
+      event(.bareWake)
       return
     }
     let routed = wake != nil ? WakeMatcher.stripPrefix(text) : text
@@ -764,16 +771,18 @@ import JarvisT3
       enqueueSpeech(text, localOnly: localOnly)
     }
   }
-  func ask(_ kind: PendingAction.Kind) {
+  func ask(_ kind: PendingAction.Kind, goal: String = "") {
     if m.config.strictLocalOnly {
       switch kind {
       case .t3Start, .t3Send:
         say("Local-only mode is on. I can't send to an agent.", localOnly: true)
         return
-      case .ui: break
+      case .ui, .control: break
       }
     }
-    let p = PendingAction(kind, timeout: cfg.timeout, harnessKind: m.config.harnessKind)
+    let p = PendingAction(
+      kind, timeout: cfg.timeout, harnessKind: m.config.harnessKind, origin: turnOrigin,
+      voiceOnWake: m.config.voiceConfirmOnWake, goal: goal)
     stopSpeech()
     cancelRecognition()
     cfg.readbackEnd = nil
@@ -784,9 +793,10 @@ import JarvisT3
     event(.pendingCreated(p.id))
     enqueueSpeech(p.readback, localOnly: true)
   }
-  func answer(_ input: ConfirmInput) {
-    guard let p = m.pending else { return }
+  func answer(_ id: PendingAction.ID, _ input: ConfirmInput) {
+    guard let p = m.pending, p.id == id else { return }
     pendingInput = input
+    if case .click = input { tap.settleAfterClick() }
     stopSpeech()
     event(.pendingResolved)
     resolved(resolve(p, input, reprompted: true) == .confirmed)
@@ -833,7 +843,7 @@ import JarvisT3
             try Task.checkCancellation()
             conversation.activeThread = thread
           }
-        case .ui: break
+        case .ui, .control: break
         }
         try Task.checkCancellation()
         prefetch()

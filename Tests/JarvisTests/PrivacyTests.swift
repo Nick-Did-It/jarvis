@@ -399,3 +399,21 @@ struct DirectActionTests {
     for key in keys { #expect(key.runsDirectly(in: .drive) && !key.runsDirectly(in: .background)) }
   }
 }
+
+struct TakeoverMovementTests {
+  @Test func movingAwayFromConfirmIsNotATakeover() {
+    let t = Instant.now
+    var filter = MovementFilter()
+    func moved(_ x: Double, _ ms: Int) -> Bool {
+      filter.isTakeover(CGPoint(x: x, y: 0), from: .zero, at: t.advanced(by: .milliseconds(ms)))
+    }
+    #expect(!moved(4, 0))
+    #expect(moved(5, 1))
+    filter.settle(until: t.advanced(by: .seconds(2)))
+    #expect(!moved(400, 100))
+    #expect(!moved(800, 1999))
+    // Still from the settled position once the allowance ends, so a small twitch is not a takeover.
+    #expect(!moved(803, 2000))
+    #expect(moved(820, 2001))
+  }
+}

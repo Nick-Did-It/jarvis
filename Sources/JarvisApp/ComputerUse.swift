@@ -104,10 +104,23 @@ extension Orchestrator {
     }
     arm(false)
   }
+  private func confirmed(_ kind: PendingAction.Kind, goal: String) async -> Bool {
+    await withCheckedContinuation { continuation in
+      onConfirmed = { continuation.resume(returning: $0) }
+      ask(kind, goal: goal)
+    }
+  }
   func runComputer(_ goal: String, _ action: UIAction?) async {
     guard broker.authorizedForControl else {
       say("Grant Computer Use in Settings first.")
       return
+    }
+    if needsStartApproval(goal, direct: action != nil, origin: turnOrigin) {
+      guard await confirmed(.control(goal: goal), goal: goal) else {
+        if !Task.isCancelled { audio.play(.cancel) }
+        return
+      }
+      guard !Task.isCancelled else { return }
     }
     event(.actingStarted)
     do {
@@ -140,10 +153,7 @@ extension Orchestrator {
           return try await apple.plan(prompt)
         },
         confirm: { [self] pending in
-          let accepted = await withCheckedContinuation { continuation in
-            onConfirmed = { continuation.resume(returning: $0) }
-            ask(pending)
-          }
+          let accepted = await confirmed(pending, goal: goal)
           if !Task.isCancelled { event(.actingStarted) }
           return accepted
         })

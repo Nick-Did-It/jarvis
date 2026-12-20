@@ -127,7 +127,7 @@ public actor MultiHarnessRunner: AgentHarness {
       project = try self.project(for: t)
       message = plan.message
       target = t
-    case .ui: throw ErrorCode.denied
+    case .ui, .control: throw ErrorCode.denied
     }
     guard context.projects.contains(project), try ProjectRegistry.checked(project) == project
     else { throw ErrorCode.t3ProjectUnknown }

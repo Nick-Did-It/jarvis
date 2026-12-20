@@ -127,7 +127,7 @@ import SwiftUI
   }
   var toggleStudio: (() -> Void)?, mute: (() -> Void)?, talk: (() -> Void)?,
     testVoice: (() -> Void)?, settings: (() -> Void)?, save: (() -> Void)?,
-    grant: ((Permission) -> Void)?, confirm: ((ConfirmInput) -> Void)?
+    grant: ((Permission) -> Void)?, confirm: ((PendingAction.ID, ConfirmInput) -> Void)?
   var symbol: String {
     switch state {
     case .muted: return "mic.slash"
@@ -254,15 +254,15 @@ struct HUD: View {
           ScrollView { Text(pending.confirmationText).fixedSize(horizontal: false, vertical: true) }
         }.frame(maxHeight: 210)
         HStack {
-          Button("Cancel") { m.confirm?(.escape) }.keyboardShortcut(.defaultAction)
+          Button("Cancel") { m.confirm?(pending.id, .escape) }.keyboardShortcut(.defaultAction)
           Button("Confirm") {
             guard let event = NSApp.currentEvent, event.type == .leftMouseUp, let cg = event.cgEvent
             else {
-              m.confirm?(.escape)
+              m.confirm?(pending.id, .escape)
               return
             }
             m.confirm?(
-              .click(isSynthetic: cg.getIntegerValueField(.eventSourceUserData) == jarvisTag))
+              pending.id, .click(isSynthetic: cg.getIntegerValueField(.eventSourceUserData) == jarvisTag))
           }
         }
       }
@@ -355,6 +355,11 @@ struct SettingsView: View {
         Toggle("Echo cancellation", isOn: $m.config.voiceProcessing)
         Toggle("Mute while another app uses the mic", isOn: $m.config.muteWhenOtherAppUsesMic)
         Stepper("Confirmation timeout · \(m.config.timeout)s", value: $m.config.timeout, in: 8...20)
+        Toggle("Let a spoken yes approve wake-word requests", isOn: $m.config.voiceConfirmOnWake)
+        Text(
+          "Off is safer. Anyone in the room, or a video, can say the wake word, so those requests need a click. Push-to-talk accepts a spoken yes for short messages. Payments always need a click."
+        )
+        .font(.caption).fixedSize(horizontal: false, vertical: true)
         Picker("Push to talk", selection: $m.config.hotkeys[0]) {
           Text("⌃Space (Control+Space)").tag(Hotkey(49, 4096))
           Text("⌃J (Control+J)").tag(Hotkey(38, 4096))
@@ -574,7 +579,9 @@ private final class ConfirmationPanel: NSPanel {
       self.model.refreshKeys()
       self.settings.makeKeyAndOrderFront(nil)
     }
-    panel.cancel = { [weak m] in m?.confirm?(.escape) }
+    panel.cancel = { [weak m] in
+      if let m, let id = m.pending?.id { m.confirm?(id, .escape) }
+    }
     panel.isOpaque = false
     panel.backgroundColor = .clear
     panel.level = .floating

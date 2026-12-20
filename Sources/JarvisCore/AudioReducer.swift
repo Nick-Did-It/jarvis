@@ -59,8 +59,13 @@ public func reduce(_ s: AudioState, _ e: AudioEvent, now: Instant, config c: Aud
   case (.capturing(.pushToTalk(true), _), .vadEnd): break
   case (.capturing, .vadEnd): return (s, [.stopRecognition])
   case (.listening, .wakeMatched): return capture(.wake, [.earcon(.listen)])
-  case (.capturing(_, let t), .transcriptFinal(let text, _)):
-    return (.thinking(turn: t), [.route(text, turn: t)])
+  case (.capturing(let trigger, let t), .transcriptFinal(let text, _)):
+    return (.thinking(turn: t), [.route(text, turn: t, origin: trigger.origin)])
+  case (.capturing, .bareWake):
+    return (
+      .followUp(deadline: now.advanced(by: .seconds(20))),
+      [.armEscape, .startRecognition(preRollMs: 0)]
+    )
   case (_, .replyReady): return (.speaking(turn: c.turn, followUpAfter: true), [.armEscape])
   case (.speaking(_, true), .ttsFinished):
     return (

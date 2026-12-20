@@ -109,7 +109,7 @@ extension T3RunnerTests {
     let runner = T3Runner(launcher: launcher)
     let context = BrainContext([demo])
     let kind = PendingAction.Kind.t3Start(.init(demo, .hydrogen, "hello"))
-    let pending = PendingAction(kind)
+    let pending = PendingAction(kind, origin: .pushToTalk)
     let kill = KillSwitch()
     for input: ConfirmInput in [
       .escape, .timeout, .transcript("yes maybe"), .click(isSynthetic: true),

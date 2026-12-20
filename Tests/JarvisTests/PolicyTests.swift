@@ -66,7 +66,7 @@ struct ConfirmationGateTests {
       .ui(.typeText(payload), .terminal, app: "Test", target: nil),
       .t3Start(.init(demo, .neon, payload)),
     ] {
-      let p = PendingAction(kind)
+      let p = PendingAction(kind, origin: .pushToTalk)
       #expect(p.confirmationText.contains(payload))
       #expect(p.readback.contains("affirmative, affirmative and affirmative"))
       #expect(p.readback.hasSuffix("Confirm or cancel?"))
@@ -87,11 +87,13 @@ struct ConfirmationGateTests {
 
   @Test func responses() {
     let p = PendingAction(
-      .t3Start(.init(.init("demo", "/"), .opus, "yes " + String(repeating: "go ", count: 30))))
+      .t3Start(.init(.init("demo", "/"), .opus, "yes " + String(repeating: "go ", count: 30))),
+      origin: .pushToTalk)
     #expect(p.readback.contains("New Opus thread in demo"))
     #expect(!p.readback.contains("yes"))
     #expect(p.readback.contains("6 more"))
-    let u = PendingAction(.ui(.keyCombo(key: .w, modifiers: [.command]), .shortcut, app: "Editor", target: nil))
+    let u = PendingAction(.ui(.keyCombo(key: .w, modifiers: [.command]), .shortcut, app: "Editor", target: nil),
+      origin: .pushToTalk)
     #expect(u.readback.contains("command w"))
     for s in ["yes", "yes send it", "send it", "confirm"] {
       #expect(resolve(u, .transcript(s), reprompted: false) == .confirmed)
@@ -513,7 +515,8 @@ struct SafetyBaselineTests {
 
   @Test func shortActionsAcceptASpokenYesAndLongOnesNeedAClick() {
     func pending(_ words: Int) -> PendingAction {
-      .init(.t3Start(.init(demo, .opus, Array(repeating: "go", count: words).joined(separator: " "))))
+      .init(.t3Start(.init(demo, .opus, Array(repeating: "go", count: words).joined(separator: " "))),
+        origin: .pushToTalk)
     }
     for word in ["yes", "confirm", "send it"] {
       #expect(resolve(pending(25), .transcript(word), reprompted: false) == .confirmed)

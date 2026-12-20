@@ -19,7 +19,7 @@ struct HarnessTests {
   }
 
   private func start(_ kind: HarnessKind) -> PendingAction {
-    PendingAction(.t3Start(.init(demo, .astra, prompt)), harnessKind: kind)
+    PendingAction(.t3Start(.init(demo, .astra, prompt)), harnessKind: kind, origin: .pushToTalk)
   }
 
   @Test func oldConfig() throws {
@@ -63,7 +63,7 @@ struct HarnessTests {
       #expect(try await runner.question(thread) == ["Ready."])
       let ctx = await cache.context()
       #expect(Status.report(ctx.threads).listed == [thread])
-      let reply = PendingAction(.t3Send(.init(thread, "continue")), harnessKind: kind)
+      let reply = PendingAction(.t3Send(.init(thread, "continue")), harnessKind: kind, origin: .pushToTalk)
       await #expect(throws: ErrorCode.denied) {
         try await runner.dispatch(reply, input: .timeout, context: ctx, kill: KillSwitch())
       }
@@ -84,7 +84,7 @@ struct HarnessTests {
     try await runner.dispatch(start(.codex), input: yes, context: .init([demo]), kill: KillSwitch())
     let thread = try #require(try await runner.list(demo).first)
     try await runner.dispatch(
-      PendingAction(.t3Send(.init(thread, "go")), harnessKind: .codex),
+      PendingAction(.t3Send(.init(thread, "go")), harnessKind: .codex, origin: .pushToTalk),
       input: yes, context: .init([demo], [thread]), kill: KillSwitch())
     #expect(await fake.calls.last?.args == ["exec", "resume", "--last", "-"])
     #expect(await fake.calls.last?.cwd?.path == demo.path)
@@ -105,7 +105,7 @@ struct HarnessTests {
     #expect(result.title == "Build" && result.threadId == "a" && result.reply == "Started.")
     let thread = try #require(try await runner.list(demo).first)
     #expect(try await runner.question(thread) == ["Ready."])
-    let action = PendingAction(.t3Send(.init(thread, "continue")), harnessKind: .custom)
+    let action = PendingAction(.t3Send(.init(thread, "continue")), harnessKind: .custom, origin: .pushToTalk)
     let sent = try await runner.dispatch(
       action, input: yes, context: .init([demo], [thread]), kill: KillSwitch())
     #expect(sent.reply == "Done.")
@@ -135,7 +135,7 @@ struct HarnessTests {
       cfg.strictLocalOnly = true
       let blocked = MultiHarnessRunner(config: cfg, launcher: fake)
       let thread = try threads()[0]
-      for pending in [action, PendingAction(.t3Send(.init(thread, "go")), harnessKind: kind)] {
+      for pending in [action, PendingAction(.t3Send(.init(thread, "go")), harnessKind: kind, origin: .pushToTalk)] {
         await #expect(throws: ErrorCode.denied) {
           try await blocked.dispatch(
             pending, input: yes, context: .init([demo], [thread]), kill: kill)
@@ -203,7 +203,7 @@ struct HarnessTests {
           start(kind), input: yes, context: .init([demo]), kill: KillSwitch())
       }
       let bad = Project("bad", "/etc")
-      let invalid = PendingAction(.t3Start(.init(bad, .neon, "hello")), harnessKind: kind)
+      let invalid = PendingAction(.t3Start(.init(bad, .neon, "hello")), harnessKind: kind, origin: .pushToTalk)
       await #expect(throws: ErrorCode.t3ProjectUnknown) {
         try await runner.dispatch(invalid, input: yes, context: .init([bad]), kill: KillSwitch())
       }

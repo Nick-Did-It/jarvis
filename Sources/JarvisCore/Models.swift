@@ -168,12 +168,14 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
     case t3Start(T3StartPlan)
     case t3Send(T3SendPlan)
     case ui(UIAction, RiskReason, app: String, target: TargetFacts?)
+    case control(goal: String)  // start a planned Computer Use task
   }
   public let id: UUID
   public let kind: Kind
   public let harnessKind: HarnessKind
   public let readback: String
   public let requiresClick: Bool
+  let truncated: Bool
   public let createdAt: ContinuousClock.Instant
   public let timeout: Duration  // default 12 s, config 8–20 s
 }

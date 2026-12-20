@@ -1,12 +1,29 @@
 import AppKit
 import JarvisCore
 
+struct MovementFilter {
+  private var last: CGPoint?, quietUntil: Instant?
+  mutating func settle(until time: Instant) { quietUntil = time }
+  mutating func isTakeover(_ location: CGPoint, from start: CGPoint, at now: Instant) -> Bool {
+    if let quietUntil, now < quietUntil {
+      last = location
+      return false
+    }
+    let origin = last ?? start
+    last = origin
+    guard hypot(location.x - origin.x, location.y - origin.y) > 4 else { return false }
+    last = location
+    return true
+  }
+}
 public final class EventTapMonitor {
-  private var port: CFMachPort?, source: CFRunLoopSource?, last: CGPoint?
+  private var port: CFMachPort?, source: CFRunLoopSource?, movement = MovementFilter()
   private(set) var takeoverCount: UInt64 = 0
   public var onEscape: (() -> Void)?, onTakeover: (() -> Void)?, onLoss: (() -> Void)?
   public var running: Bool { port.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
   public init() {}
+  /// Moving off the Confirm button is not a takeover. Clicks, keys and scrolling still are.
+  public func settleAfterClick() { movement.settle(until: .now.advanced(by: .seconds(2))) }
   @MainActor public func start(_ broker: PermissionsBroker) -> Bool {
     stop()
     guard broker.authorizedForControl, CGPreflightListenEventAccess() else { return false }
@@ -50,14 +67,10 @@ public final class EventTapMonitor {
       return
     }
     if type == .mouseMoved {
-      let origin =
-        last
-        ?? CGPoint(
-          x: e.location.x - e.getDoubleValueField(.mouseEventDeltaX),
-          y: e.location.y - e.getDoubleValueField(.mouseEventDeltaY))
-      last = origin
-      guard hypot(e.location.x - origin.x, e.location.y - origin.y) > 4 else { return }
-      last = e.location
+      let start = CGPoint(
+        x: e.location.x - e.getDoubleValueField(.mouseEventDeltaX),
+        y: e.location.y - e.getDoubleValueField(.mouseEventDeltaY))
+      guard movement.isTakeover(e.location, from: start, at: .now) else { return }
     }
     takeoverCount &+= 1
     onTakeover?()
