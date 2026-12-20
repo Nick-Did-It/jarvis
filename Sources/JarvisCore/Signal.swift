@@ -143,17 +143,58 @@ public struct EnergyVAD {
     return nil
   }
 }
-public struct WakeBudget {
+public struct WakeBudget: Sendable {
   private var attempts = [Instant](), pause: Instant?
+  private var trackedStart: Instant?, lastPartial = "", lastPartialAt: Instant?
   public init() {}
   public static func quietUntil(after soundStart: Instant, end: Instant) -> Instant? {
     soundStart.duration(to: end) >= .seconds(4) ? end.advanced(by: .milliseconds(250)) : nil
   }
 
-  public enum Window: Equatable { case keep, restart, cancel }
-  public mutating func window(start: Instant, now: Instant, vadActive: Bool) -> Window {
-    guard start.duration(to: now) >= .milliseconds(3500) else { return .keep }
-    return vadActive && admit(now) ? .restart : .cancel
+  public enum Window: Equatable, Sendable {
+    case keep
+    case restart(preRollMs: Int)
+    case cancel
+  }
+
+  public static func isWakePrefix(_ text: String) -> Bool {
+    let words = TextCleaner.normalize(text).split(separator: " ")
+    switch words {
+    case ["hey"], ["hi"], ["ok"], ["okay"], ["yo"], ["alright"], ["wake"], ["wake", "up"]:
+      return true
+    default:
+      return false
+    }
+  }
+
+  public mutating func window(
+    start: Instant, now: Instant, vadActive: Bool, partial: String = ""
+  ) -> Window {
+    if trackedStart != start {
+      trackedStart = start
+      lastPartial = ""
+      lastPartialAt = nil
+    }
+    let normalized = TextCleaner.normalize(partial)
+    if normalized != lastPartial {
+      lastPartial = normalized
+      lastPartialAt = normalized.isEmpty ? nil : now
+    }
+    let elapsed = start.duration(to: now)
+    let rollPreRollMs: Int?
+    if normalized.isEmpty {
+      rollPreRollMs = elapsed >= .milliseconds(8000) ? 900 : nil
+    } else if Self.isWakePrefix(normalized) {
+      let quiet = lastPartialAt.map { $0.duration(to: now) >= .milliseconds(1500) } ?? true
+      rollPreRollMs =
+        (elapsed >= .milliseconds(3500) && (quiet || elapsed >= .milliseconds(10000))) ? 400 : nil
+    } else {
+      let quiet = lastPartialAt.map { $0.duration(to: now) >= .milliseconds(500) } ?? false
+      let due = elapsed >= .milliseconds(3500) || (elapsed >= .milliseconds(2000) && quiet)
+      rollPreRollMs = due ? 400 : nil
+    }
+    guard let preRollMs = rollPreRollMs else { return .keep }
+    return vadActive && admit(now) ? .restart(preRollMs: preRollMs) : .cancel
   }
 
   public mutating func admit(_ t: Instant) -> Bool {

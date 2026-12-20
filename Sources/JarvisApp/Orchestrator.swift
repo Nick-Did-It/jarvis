@@ -332,15 +332,17 @@ import JarvisT3
         endRecognition()
       }
     }
-    if m.state == .listening, vadActive, let quietUntil, now >= quietUntil {
-      // A new VAD start during cooldown won't fire again until the next silence.
+    if m.state == .listening, vadActive, started == nil, finalDeadline == nil, asr.available,
+      audio.engine.isRunning, quietUntil.map({ now >= $0 }) ?? true
+    {
+      // Resume wake listening after cooldown, ASR failure, or budget pause while sound continues.
       startWakeWindow(now)
     }
     if let start = started {
       if case .listening = m.state {
-        switch budget.window(start: start, now: now, vadActive: vadActive) {
+        switch budget.window(start: start, now: now, vadActive: vadActive, partial: partial) {
         case .keep: break
-        case .restart: begin(400, now)
+        case .restart(let preRollMs): begin(preRollMs, now)
         case .cancel: cancelRecognition()
         }
       } else if case .followUp = m.state {
