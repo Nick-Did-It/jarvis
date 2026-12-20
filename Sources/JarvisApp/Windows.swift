@@ -127,6 +127,9 @@ import SwiftUI
   var canEnableDrive: Bool { grants.isSuperset(of: [.accessibility, .inputMonitoring]) }
   let voices = EnglishVoices().voices()
   @Published private(set) var mics = [MicDevice]()
+  @Published var speechLocales = [SpeechLocaleOption]()
+  @Published var speechLocaleFallback = false
+  var onLocalesRefreshed: (() -> Void)?
   var refreshApps: (() -> Void)?
   func refreshDevices() {
     Task {
@@ -134,6 +137,15 @@ import SwiftUI
         MicCatalog.devices()
       }.value
       if mics != devices { mics = devices }
+    }
+  }
+  func refreshSpeechLocales() {
+    Task {
+      let locales = await Task.detached(priority: .userInitiated) {
+        SpeechRecognizerLoop.onDeviceEnglishLocales()
+      }.value
+      if speechLocales != locales { speechLocales = locales }
+      onLocalesRefreshed?()
     }
   }
   var toggleStudio: (() -> Void)?, mute: (() -> Void)?, talk: (() -> Void)?,
@@ -305,6 +317,35 @@ struct HUD: View {
       .regularMaterial, in: RoundedRectangle(cornerRadius: 20))
   }
 }
+struct SpeechLocalePicker: View {
+  @ObservedObject var m: AppModel
+  var body: some View {
+    let saved = m.config.speechLocale
+    let options = m.speechLocales
+    Picker("Speech language", selection: $m.config.speechLocale) {
+      if !options.contains(where: { $0.id == saved }) {
+        let label = SpeechLocale.displayName(saved)
+        Text(m.speechLocaleFallback || !options.isEmpty ? "\(label) (unavailable)" : label).tag(saved)
+      }
+      if options.isEmpty {
+        if saved != SpeechLocale.defaultID {
+          Text(SpeechLocale.displayName(SpeechLocale.defaultID)).tag(SpeechLocale.defaultID)
+        }
+      } else {
+        ForEach(options) { option in Text(option.name).tag(option.id) }
+      }
+    }
+    if m.speechLocaleFallback {
+      Text(
+        "\(SpeechLocale.displayName(saved)) is not available on-device right now. Using \(SpeechLocale.displayName(SpeechLocale.defaultID))."
+      )
+      .font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+    } else {
+      Text("On-device English only. Add more English accents in System Settings → Keyboard → Dictation.")
+        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+}
 struct MicPicker: View {
   @ObservedObject var m: AppModel
   var body: some View {
@@ -382,6 +423,7 @@ struct SettingsView: View {
       }
       Section("Speech") {
         MicPicker(m: m)
+        SpeechLocalePicker(m: m)
         Picker("Voice engine", selection: $m.config.voiceEngine) {
           Text("macOS System Voice (Local, Free)").tag(VoiceEngine.system)
           Text("Gemini Natural Voice (uses Gemini key)").tag(VoiceEngine.gemini)
@@ -651,6 +693,7 @@ private final class ConfirmationPanel: NSPanel {
       }
       NSApp.activate(ignoringOtherApps: true)
       self.model.refreshDevices()
+      self.model.refreshSpeechLocales()
       self.model.refreshApps?()
       self.model.refreshKeys()
       self.settings.makeKeyAndOrderFront(nil)
