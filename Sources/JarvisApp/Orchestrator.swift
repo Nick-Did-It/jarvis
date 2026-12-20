@@ -69,7 +69,9 @@ import JarvisT3
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
-  private var vadActive = false
+  private(set) var vadActive = false
+  var agents = AgentWatch(), announced: ThreadSummary?, notices = NoticeQueue(),
+    idleSince = Instant.now
   // Set with every routed transcript, from how that capture began.
   private(set) var turnOrigin = TurnOrigin.roomAudio
   var pendingInput: ConfirmInput?, tail = [String](), lastReply: String?, partial = "",
@@ -320,6 +322,7 @@ import JarvisT3
       cancelRecognition()
       startEngine()
     }
+    deliverNotices(now)
     if let start = sessionStart, start.duration(to: now) >= .seconds(300) { resetSession() }
     if let end = finalDeadline, end <= now { failedRecognition() }
     if let quiet = partialQuietDeadline, quiet <= now {
@@ -365,7 +368,16 @@ import JarvisT3
   func prefetch() {
     if case .muted = m.state { return }
     let projects = m.config.projects
-    Task { [cache, locks = m.config.lockFiles] in await cache.refresh(projects, lockFiles: locks) }
+    // A job lock pauses the general refresh. A thread someone asked about is still checked.
+    let asked = agents.projects
+    Task { [cache, locks = m.config.lockFiles] in
+      if !asked.isEmpty, HeavyLockReader.held(paths: locks) {
+        await cache.refresh(asked, background: false)
+      } else {
+        await cache.refresh(projects, lockFiles: locks)
+      }
+      await noteAgents(from: cache)
+    }
   }
   func showProblem(_ text: String) {
     m.caption = text
@@ -443,11 +455,7 @@ import JarvisT3
       audio.capturing = false
       audio.hang = new == .listening ? 750 : 1100
     }
-    if case .speaking = new {
-      audio.bargeInEnabled = m.config.bargeInEnabled
-    } else {
-      audio.bargeInEnabled = false
-    }
+    audio.bargeInEnabled = new.takesVoiceInterruption && m.config.bargeInEnabled
     for effect in effects {
       switch effect {
       case .startEngine: startEngine()
@@ -484,6 +492,7 @@ import JarvisT3
     }
     if old != new {
       if new == .listening {
+        idleSince = .now
         // Keep short-term conversation memory across turns until the 5-minute idle timeout or mute.
         m.caption = "Ready. Say \"Jarvis\" or use push-to-talk."
       } else if case .muted(.studioAuto(let cause)) = new {
@@ -503,6 +512,7 @@ import JarvisT3
     // Drop session bodies and handles together. An old refresh can only update its old cache.
     if clearCache || harnessConfig.harnessKind != .t3 {
       let old = cache
+      if harnessConfig.harnessKind != m.config.harnessKind { agents = AgentWatch() }
       harnessConfig = m.config
       runner = MultiHarnessRunner(config: m.config)
       cache = T3StatusCache(runner)
@@ -549,7 +559,7 @@ import JarvisT3
     event(.escape)
   }
   func interrupt() {
-    guard case .speaking = m.state, m.config.bargeInEnabled else { return }
+    guard m.state.takesVoiceInterruption, m.config.bargeInEnabled else { return }
     abortTurn()
     turn()
     clock.record(.vadStart)

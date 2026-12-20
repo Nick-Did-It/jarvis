@@ -13,6 +13,7 @@ import SwiftUI
   @Published var heard = ""
   @Published var reply = ""
   @Published var problem = ""
+  @Published var lastNotice = ""
   @Published var activePTT = ""
   @Published var activeMic = ""
   @Published var activeChannels = 1
@@ -184,6 +185,10 @@ struct StatusView: View {
           Text("Mic: " + m.activeMic).font(.caption).foregroundStyle(.secondary)
           MicMeterBar(meter: m.micMeter)
         }
+      }
+      if !m.lastNotice.isEmpty {
+        Text("Last alert: " + m.lastNotice).font(.caption).foregroundStyle(.secondary)
+          .lineLimit(3).fixedSize(horizontal: false, vertical: true)
       }
       if !m.warning.isEmpty {
         Text(m.warning).font(.caption).foregroundStyle(.orange)
@@ -485,6 +490,11 @@ struct SettingsView: View {
           Text("Leave blank to find the CLI automatically. Switching harnesses clears this override.")
             .font(.caption).fixedSize(horizontal: false, vertical: true)
         }
+        Toggle("Tell me when any agent finishes or needs an answer", isOn: $m.config.announceAgents)
+        Text(
+          "Says the thread title aloud in the Mac voice, so people nearby can hear it. Stays quiet while muted, in Studio mode or on a call. For one thread, say \"tell me when it's done\" instead."
+        )
+        .font(.caption).fixedSize(horizontal: false, vertical: true)
         Text("Projects").font(.headline)
         ForEach(m.config.projects.indices, id: \.self) { i in
           HStack {

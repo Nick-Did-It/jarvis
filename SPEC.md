@@ -183,7 +183,7 @@ public enum Command: Equatable, Sendable {
   case stop, mute, repeatLast, goQuiet, studio(on: Bool)
   case openApp(String), openFolder(String)
   case scroll(Direction, amount: Int), zoom(in: Bool), tab(TabOp), shortcut(String)
-  case t3Status(T3StatusQuery), readWaitingQuestion(index: Int?)
+  case t3Status(T3StatusQuery), readWaitingQuestion(index: Int?), followAgent(String?), unfollowAgents
   case confirm, cancel
   case computerUse(ComputerUseMode?)               // nil = off
 }
@@ -207,6 +207,7 @@ Grammar (case-insensitive, after `TextCleaner.normalize`: lowercase, strip punct
 | `close tab` · `close window` | `.tab(.close)` | Drive **and** hard confirm |
 | `t3 status` · `what's working` · `what's running` · `what's waiting (on me)` · `anything finished` | `.t3Status` | – |
 | “read the latest from Demo” or “what did Codex say in the Jarvis thread?” | `.t3Read` | Read the latest assistant message locally and offer to continue. |
+| `tell me when (it's / <title> is / anything is) done` · `stop agent alerts` | `.followAgent` · `.unfollowAgents` | – |
 | `read (the) question` · `read the (first/second) one` | `.readWaitingQuestion` | – |
 | `yes` · `send it` · `confirm` · `no` · `cancel` · `don't` | `.confirm` / `.cancel` | only when a pending action exists; otherwise pass through |
 | `computer use off` · `stop computer use` | `.computerUse(nil)` | – |

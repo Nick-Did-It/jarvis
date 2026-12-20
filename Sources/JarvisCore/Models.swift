@@ -60,6 +60,8 @@ public enum Command: Equatable, Sendable {
   case t3Open(String)
   case t3Status(T3StatusQuery)
   case readWaitingQuestion(index: Int?)
+  case followAgent(String?)  // nil = every agent working now
+  case unfollowAgents
   case confirm, cancel
   case computerUse(ComputerUseMode?)  // nil = off
 }

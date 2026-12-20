@@ -41,6 +41,8 @@ Jarvis launches absolute executables directly. It rejects shell and `env` target
 
 Install only trusted CLIs and adapters. They can use the network, write files, retain messages or spend money independently of Jarvis. Custom `list` and `read` run without confirmation even in local-only mode. The adapter must keep those operations read-only. Jarvis does not sandbox third-party executables. Keep sensitive data out of session titles, which may enter cloud routing.
 
+Agent alerts compare the thread list Jarvis already fetches. They use no network access of their own, add no message bodies and work in local-only mode. Jarvis says the thread title aloud in the Mac voice, so anyone nearby can hear it. An alert never opens the mic for a follow-up and cannot be interrupted into a request, so replying still takes the wake word or push-to-talk. Stop, Esc and push-to-talk cut it off. “Read it” after an alert reads that thread, while “tell it to” keeps the thread you were already using and still asks for confirmation. Jarvis keeps the IDs of followed threads in memory until they finish, you say “stop agent alerts” or you quit. The alert for every agent is a setting that starts off.
+
 ## Local tools
 
 Tools run without confirmation. Install only programs you trust to read local data, treat stdin as data and avoid writes, network calls and background jobs. They run with your account's permissions. Jarvis does not sandbox them or enforce their internal behavior.

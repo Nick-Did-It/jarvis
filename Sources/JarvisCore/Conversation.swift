@@ -6,8 +6,10 @@ public struct Conversation: Sendable {
   public struct Exchange: Sendable, Equatable {
     public let user, assistant: String
   }
-  public var lastThreads: [ThreadSummary] = []
-  public var activeThread: ThreadSummary?
+  public var lastThreads: [ThreadSummary] = [] { didSet { announcedThread = nil } }
+  public var activeThread: ThreadSummary? { didSet { announcedThread = nil } }
+  /// The thread Jarvis just spoke up about. Only reads use it, so "tell it to" keeps its target.
+  public var announcedThread: ThreadSummary?
   public var activeProject: Project?
   public var lastToolName: String?
 
@@ -81,14 +83,16 @@ public struct Conversation: Sendable {
     let name = TextCleaner.normalize(reference)
     if read, Self.recentReferences.contains(name) {
       let available = threads.filter { !$0.settled && $0.parentThreadId == nil }
+      let recent = announcedThread ?? activeThread
       return available.first {
-        $0.threadId == activeThread?.threadId && $0.projectId == activeThread?.projectId
+        $0.threadId == recent?.threadId && $0.projectId == recent?.projectId
       } ?? available.max { $0.updatedAt < $1.updatedAt }
     }
     let target: ThreadSummary?
     switch name {
     case "it", "that", "that session", "this session", "that thread", "that one", "this thread", "this one":
-      target = activeThread ?? (lastThreads.count == 1 ? lastThreads.first : nil)
+      target = (read ? announcedThread : nil) ?? activeThread
+        ?? (lastThreads.count == 1 ? lastThreads.first : nil)
     case "first", "first one", "the first one", "1": target = listed(0, fallback: threads)
     case "second", "second one", "the second one", "2": target = listed(1, fallback: threads)
     case "third", "third one", "the third one", "3": target = listed(2, fallback: threads)

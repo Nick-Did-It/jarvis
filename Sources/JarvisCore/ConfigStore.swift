@@ -29,6 +29,7 @@ public enum VoiceEngine: String, Codable, CaseIterable, Sendable {
 public struct Config: Codable, Equatable, Sendable {
   public var localFirstRouting = false
   public var voiceConfirmOnWake = false
+  public var announceAgents = false  // speak when any agent finishes or needs an answer
   public var setupVersion = 0
   public var controlChecked = false  // double-Esc was seen working during setup
   public var micChannel = 0  // 0 mixes the first two, otherwise one channel counted from 1
@@ -70,7 +71,7 @@ public struct Config: Codable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey {
     case checkUpdatesWeekly, lastUpdateCheck
     case harnessKind, harnessPath, customHarness
-    case localFirstRouting, voiceConfirmOnWake, micChannel, setupVersion, controlChecked, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
+    case localFirstRouting, voiceConfirmOnWake, announceAgents, micChannel, setupVersion, controlChecked, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
     case brainChoice, dailyBudgetUSD, voiceEngine, geminiVoice, voiceID, micUID, driveEnabled, mode,
       singleApp, timeout,
       voiceProcessing,
@@ -81,6 +82,7 @@ public struct Config: Codable, Equatable, Sendable {
     let def = Config()
     localFirstRouting = (try? c.decodeIfPresent(Bool.self, forKey: .localFirstRouting)) ?? false
     voiceConfirmOnWake = (try? c.decodeIfPresent(Bool.self, forKey: .voiceConfirmOnWake)) ?? false
+    announceAgents = (try? c.decodeIfPresent(Bool.self, forKey: .announceAgents)) ?? false
     // A damaged value must not switch cloud access back on. Only a missing key means off.
     strictLocalOnly = c.contains(.strictLocalOnly)
       ? (try? c.decode(Bool.self, forKey: .strictLocalOnly)) ?? true : false

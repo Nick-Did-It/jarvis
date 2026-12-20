@@ -442,6 +442,8 @@ extension Orchestrator {
         return
       }
       try await readThread(t)
+    case .followAgent(let ref): try await followAgent(ref)
+    case .unfollowAgents: unfollowAgents()
     case .t3Open(let ref): try await openThread(ref)
     case .t3Read(let ref):
       let (ctx, _) = try await cache.read(m.config.projects)

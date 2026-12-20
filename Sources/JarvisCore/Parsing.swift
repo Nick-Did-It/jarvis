@@ -387,7 +387,10 @@ public func parseTier0(
   case "computer use off", "stop computer use": return .command(.computerUse(nil))
   case "yes", "send it", "yes send it", "confirm": if context.pending { return .command(.confirm) }
   case "no", "cancel", "dont", "nope": if context.pending { return .command(.cancel) }
+  case "stop telling me", "stop agent alerts", "cancel agent alerts":
+    return .command(.unfollowAgents)
   default:
+    if let follow = followCommand(s) { return .command(follow) }
     // Keep explicit thread/session navigation local even when a cloud brain is selected.
     if let verb = ["open up ", "open ", "pull up ", "go to ", "switch to ", "focus "].first(where: s.hasPrefix),
       ![" and ", " then ", " click "].contains(where: s.contains)
@@ -459,6 +462,31 @@ public func parseTier0(
     }
   }
   return .passThrough(text)
+}
+/// "Tell me when it's done" and its variants. A request with a second part goes to the brain.
+private func followCommand(_ s: String) -> Command? {
+  let ask = #"^(?:tell me|let me know|notify me|alert me) (?:when|once|as soon as) "#
+  let end = "(?:all )?(?:done|finished|complete|completed|ready)"
+  for pattern in [
+    #"(it|that|they)(?:s|re) "# + end + "$", "(.+?) (?:is|are|has|have) " + end + "$",
+    "(.+?) (?:finish|finishes|completes)$",
+  ] {
+    guard let match = try? NSRegularExpression(pattern: ask + pattern).firstMatch(
+      in: s, range: NSRange(s.startIndex..., in: s)), let range = Range(match.range(at: 1), in: s)
+    else { continue }
+    var ref = String(s[range])
+    if ref.hasPrefix("the ") { ref.removeFirst(4) }
+    guard !["you", "i", "we"].contains(ref), !(" " + ref + " ").contains(" and "),
+      !ref.hasSuffix("timer") else { return nil }
+    if [
+      "they", "all", "all of them", "any of them", "anything", "everything", "any agent",
+      "every agent", "all agents", "agents", "all the agents",
+    ].contains(ref) { return .followAgent(nil) }
+    if !["that thread", "that session"].contains(ref),
+      let suffix = [" thread", " session"].first(where: ref.hasSuffix) { ref.removeLast(suffix.count) }
+    return .followAgent(ref)
+  }
+  return nil
 }
 public struct SentenceChunker {
   private var offset = 0, pending = "", fenced = false, first = true
