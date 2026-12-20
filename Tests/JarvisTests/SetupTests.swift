@@ -1,0 +1,117 @@
+import Foundation
+import Testing
+
+@testable import JarvisCore
+
+struct SetupPolicyTests {
+  private let voice: Set<Permission> = [.microphone, .speechRecognition]
+  private let everything: Set<Permission> = [
+    .microphone, .speechRecognition, .screenRecording, .accessibility, .inputMonitoring,
+  ]
+  private func config(_ mode: ComputerUseMode?, setup: Int = 0) -> Config {
+    var c = Config()
+    c.mode = mode
+    c.driveEnabled = mode == .drive
+    c.setupVersion = setup
+    return c
+  }
+
+  @Test func aNewInstallStartsWithOptionalFeaturesOff() {
+    let fresh = Config()
+    #expect(fresh.needsSetup && fresh.mode == nil && fresh.activeMode == nil)
+    #expect(!fresh.driveEnabled && !fresh.cloudVisionEnabled && !fresh.voiceConfirmOnWake)
+    #expect(SetupPolicy.steps(fresh) == [.permissions, .voice, .computerUse, .finish])
+  }
+
+  @Test func savedDriveWaitsForTheReviewAndKeepsItsSettings() throws {
+    let old = #"{"mode":"drive","driveEnabled":true,"cloudVisionEnabled":true,"brainChoice":"claudeHaiku"}"#
+    let saved = try JSONDecoder().decode(Config.self, from: Data(old.utf8))
+    #expect(saved.needsSetup && saved.mode == .drive && saved.driveEnabled && saved.cloudVisionEnabled)
+    #expect(saved.activeMode == nil)
+    #expect(config(.background).activeMode == nil)
+    // Modes that never click or type keep working.
+    for mode: ComputerUseMode in [.dryRun, .guide] { #expect(config(mode).activeMode == mode) }
+    for mode: ComputerUseMode in [.dryRun, .guide, .background, .drive] {
+      #expect(config(mode, setup: SetupPolicy.version).activeMode == mode)
+    }
+  }
+
+  @Test func eachStepWaitsForWhatItNeeds() {
+    var progress = SetupProgress()
+    var c = config(nil)
+    #expect(!SetupPolicy.canContinue(.permissions, c, progress))
+    progress.grants = [.microphone]
+    #expect(!SetupPolicy.canContinue(.permissions, c, progress))
+    progress.grants = voice
+    #expect(SetupPolicy.canContinue(.permissions, c, progress))
+    progress.onDeviceSpeech = false
+    #expect(!SetupPolicy.canContinue(.permissions, c, progress))
+    progress.onDeviceSpeech = true
+    // Sound checks help but never trap anyone.
+    #expect(SetupPolicy.canContinue(.voice, c, progress))
+    #expect(SetupPolicy.canContinue(.computerUse, c, progress))
+    c = config(.guide)
+    #expect(!SetupPolicy.canContinue(.computerUse, c, progress))
+    progress.grants = voice.union([.screenRecording])
+    #expect(SetupPolicy.canContinue(.computerUse, c, progress))
+    #expect(!SetupPolicy.steps(c).contains(.control))
+  }
+
+  @Test func controlNeedsAWorkingStop() {
+    for mode: ComputerUseMode in [.background, .drive] {
+      let c = config(mode)
+      #expect(SetupPolicy.steps(c) == [.permissions, .voice, .computerUse, .control, .finish])
+      var progress = SetupProgress()
+      progress.grants = everything
+      #expect(!SetupPolicy.canContinue(.control, c, progress))
+      progress.monitorActive = true
+      #expect(!SetupPolicy.canContinue(.control, c, progress))
+      progress.sawDoubleEsc = true
+      #expect(SetupPolicy.canContinue(.control, c, progress))
+      for missing in everything {
+        var partial = progress
+        partial.grants.remove(missing)
+        #expect(!SetupPolicy.controlReady(c, partial))
+      }
+    }
+  }
+
+  @Test func finishingSavesTheReviewAndOnlyKeepsAReadyDrive() {
+    var progress = SetupProgress()
+    progress.grants = everything
+    progress.monitorActive = true
+    progress.sawDoubleEsc = true
+    let done = SetupPolicy.finish(config(.drive), progress)
+    #expect(!done.needsSetup && done.activeMode == .drive && done.driveEnabled)
+    progress.sawDoubleEsc = false
+    for mode: ComputerUseMode in [.drive, .background] {
+      let held = SetupPolicy.finish(config(mode), progress)
+      #expect(!held.needsSetup && held.mode == .dryRun && !held.driveEnabled)
+    }
+    #expect(SetupPolicy.finish(config(nil), SetupProgress()).mode == nil)
+    #expect(SetupPolicy.finish(config(.guide), SetupProgress()).mode == .guide)
+  }
+
+  @Test func movingThroughStepsFollowsTheChosenMode() {
+    let c = config(.drive), off = config(nil)
+    #expect(SetupPolicy.next(after: .computerUse, c) == .control)
+    #expect(SetupPolicy.next(after: .computerUse, off) == .finish)
+    #expect(SetupPolicy.next(after: .finish, c) == nil)
+    #expect(SetupPolicy.previous(before: .finish, off) == .computerUse)
+    #expect(SetupPolicy.previous(before: .permissions, c) == nil)
+    // The mode can change while its own step is on screen.
+    #expect(SetupPolicy.next(after: .control, off) == .finish)
+    #expect(SetupPolicy.previous(before: .control, off) == .computerUse)
+  }
+
+  @Test func theReviewIsRememberedAndADamagedValueAsksAgain() throws {
+    func decode(_ json: String) throws -> Config {
+      try JSONDecoder().decode(Config.self, from: Data(json.utf8))
+    }
+    let done = config(.drive, setup: SetupPolicy.version)
+    #expect(try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(done)) == done)
+    for bad in ["\"1\"", "null", "true", "-4"] {
+      #expect(try decode(#"{"mode":"drive","driveEnabled":true,"setupVersion":"# + bad + "}").needsSetup)
+    }
+  }
+}

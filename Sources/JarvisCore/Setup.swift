@@ -1,0 +1,66 @@
+import Foundation
+
+public enum SetupStep: Int, CaseIterable, Sendable {
+  case permissions, voice, computerUse, control, finish
+}
+
+/// What the setup window has seen working on this Mac. Nothing here is saved.
+public struct SetupProgress: Equatable, Sendable {
+  public var grants = Set<Permission>()
+  public var onDeviceSpeech = true
+  public var heardWake = false, usedPushToTalk = false
+  public var monitorActive = false, sawDoubleEsc = false
+  public init() {}
+}
+
+public enum SetupPolicy {
+  /// Raise this only when people must review a new permission or approval rule.
+  public static let version = 1
+
+  public static func steps(_ config: Config) -> [SetupStep] {
+    SetupStep.allCases.filter { $0 != .control || config.mode?.postsInput == true }
+  }
+  public static func next(after step: SetupStep, _ config: Config) -> SetupStep? {
+    steps(config).first { $0.rawValue > step.rawValue }
+  }
+  public static func previous(before step: SetupStep, _ config: Config) -> SetupStep? {
+    steps(config).last { $0.rawValue < step.rawValue }
+  }
+  public static func canContinue(_ step: SetupStep, _ config: Config, _ progress: SetupProgress)
+    -> Bool
+  {
+    switch step {
+    case .permissions:
+      return progress.onDeviceSpeech && requiredPermissions(nil).isSubset(of: progress.grants)
+    case .voice, .finish: return true
+    case .computerUse:
+      // Background and Drive ask for the rest on their own step.
+      return config.mode == nil || progress.grants.contains(.screenRecording)
+    case .control: return controlReady(config, progress)
+    }
+  }
+  /// Jarvis may click or type only after the person has seen double-Esc stop it.
+  public static func controlReady(_ config: Config, _ progress: SetupProgress) -> Bool {
+    requiredPermissions(config.mode).isSubset(of: progress.grants)
+      && progress.monitorActive && progress.sawDoubleEsc
+  }
+  public static func finish(_ config: Config, _ progress: SetupProgress) -> Config {
+    var done = config
+    done.setupVersion = version
+    if config.mode?.postsInput == true, !controlReady(config, progress) {
+      done.mode = .dryRun
+      done.driveEnabled = false
+    }
+    return done
+  }
+}
+extension ComputerUseMode {
+  public var postsInput: Bool { self == .background || self == .drive }
+}
+extension Config {
+  public var needsSetup: Bool { setupVersion < SetupPolicy.version }
+  /// The mode Jarvis may use right now. A saved Background or Drive choice waits for setup.
+  public var activeMode: ComputerUseMode? {
+    needsSetup && mode?.postsInput == true ? nil : mode
+  }
+}
