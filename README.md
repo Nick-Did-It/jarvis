@@ -25,11 +25,13 @@ Paste this into Claude Code, Codex, Cursor, Gemini CLI or any agent that can run
 ```text
 Install Jarvis on this Mac from https://github.com/Nick-Did-It/jarvis
 
-1. If git or make is missing, run xcode-select --install and wait until I say it finished.
+1. If xcode-select -p fails, run xcode-select --install and wait until I say it
+   finished.
 2. Clone the repo to ~/jarvis. If it is already there, run git pull --ff-only in it.
 3. In ~/jarvis, run make doctor. Explain any [FIX] line in plain words, help me
    fix it and run it again. [WARN] lines are optional.
-4. Run make install. If Jarvis is open, ask me to quit it first.
+4. If Jarvis is running, ask me to quit it. Tell me if make doctor said it will
+   create a local signing identity. Then run make install.
 5. Run open /Applications/Jarvis.app and stop. I will finish setup and allow
    permissions myself.
 
