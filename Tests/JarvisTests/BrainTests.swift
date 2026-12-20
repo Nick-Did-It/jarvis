@@ -1309,5 +1309,28 @@ extension ProjectClarificationTests {
     await #expect(throws: ErrorCode.dictationMismatch) {
       try await router.route("tell them go ahead", context: ctx)
     }
+
+    // In local-first mode, every Apple recovery candidate must still fall through to cloud.
+    let key = "local-first-no-recover"
+    let client = CloudBrainClient(spend: SpendTracker(), stub: CloudStub.self) { _ in key }
+    let hybrid = BrainRouter(apple, FakeServer(), cloud: client)
+    let fallbackDecisions: [RouterDecisionSnapshot] = [
+      .init("openApp", nil, nil, nil, nil, nil, "   "),
+      .init("t3Read", nil, "demo", nil, ""),
+      .init("t3Open", nil, nil, nil, " ... ", nil, "demo"),
+      .init("t3Start", nil, "demo", "neon", nil, ""),
+      .init("t3Reply", nil, nil, nil, list[0].title, "  "),
+      .init("runTool", nil, nil, nil, nil, "latest", "notes", ""),
+      .init("runTool", nil, nil, nil, nil, "latest", nil, "Notes"),
+      .init("open_app", nil, nil, nil, nil, nil, "Chrome"),
+    ]
+    for decision in fallbackDecisions {
+      apple.snapshot = decision
+      #expect(
+        try await hybrid.route(
+          "What is the capital of France?", context: ctx, choice: .claudeHaiku, localFirst: true)
+          == .reply("Because the render is running."))
+    }
+    #expect(CloudStub.requests.withLock { $0[key]?.count } == fallbackDecisions.count)
   }
 }

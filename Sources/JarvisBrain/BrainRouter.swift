@@ -200,7 +200,7 @@ public actor BrainRouter {
       final = item
     }
     guard let final else { return nil }
-    let route = try validate(final, text, context)
+    let route = try validate(final, text, context, recover: false)
     switch route {
     case .pending, .chooseProject, .computer: return nil
     case .reply(let reply):
@@ -346,10 +346,12 @@ public actor BrainRouter {
     }
   }
 
-  private func validate(_ d: RouterDecisionSnapshot, _ text: String, _ context: BrainContext) throws
-    -> Route
-  {
-    let kind = Self.canonicalKind(d.kind)
+  private func validate(
+    _ d: RouterDecisionSnapshot, _ text: String, _ context: BrainContext, recover: Bool = true
+  ) throws -> Route {
+    let kind = recover
+      ? Self.canonicalKind(d.kind)
+      : (d.kind ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     switch kind {
     case "reply":
       guard let reply = d.spokenReply, !TextCleaner.clean(reply).isEmpty else {
@@ -357,16 +359,22 @@ public actor BrainRouter {
       }
       return .reply(reply)
     case "runTool":
-      let rawTool = (d.tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-      let candidate = rawTool.isEmpty
-        ? (d.target ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        : rawTool
+      let candidate: String
+      if recover {
+        let rawTool = (d.tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        candidate = rawTool.isEmpty
+          ? (d.target ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+          : rawTool
+      } else {
+        candidate = d.tool ?? ""
+      }
       guard let tool = context.tools.first(where: { $0.name == candidate }) else {
         throw ErrorCode.unknownTool
       }
       return .tool(name: tool.name, query: d.message ?? "")
     case "t3Read", "t3Open":
-      let ref = [d.threadRef, d.project, d.target]
+      let candidates = recover ? [d.threadRef, d.project, d.target] : [d.threadRef]
+      let ref = candidates
         .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
         .first { !TextCleaner.normalize($0).isEmpty }
       guard let ref else { throw ErrorCode.missingThreadRef }
@@ -375,7 +383,10 @@ public actor BrainRouter {
     case "t3Start", "t3Reply":
       guard !matches(text, ["api reviews"]) else { throw ErrorCode.dictationMismatch }
       let msg = (d.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      if msg.isEmpty { return .reply("What should I send?") }
+      if msg.isEmpty {
+        guard recover else { throw ErrorCode.dictationMismatch }
+        return .reply("What should I send?")
+      }
       guard msg.count <= 2000, Self.matchesDictation(msg, text), !matches(msg, ["api reviews"])
       else { throw ErrorCode.dictationMismatch }
       if kind == "t3Start" {
@@ -432,9 +443,12 @@ public actor BrainRouter {
       return .pending(.t3Send(.init(t, msg)))
     case "openApp":
       let app = (d.target ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      guard !app.isEmpty else { return .reply("Which app?") }
+      guard !app.isEmpty else {
+        guard recover else { throw ErrorCode.appNotFound }
+        return .reply("Which app?")
+      }
       return .open(app)
-    case "computerTask": return .computer(text)
+    case "computerTask", "needsVision": return .computer(text)
     default:
       if let spoken = d.spokenReply?.trimmingCharacters(in: .whitespacesAndNewlines),
         !TextCleaner.clean(spoken).isEmpty
