@@ -190,7 +190,11 @@ struct AXInspector {
 }
 enum AXActuator {
   static func perform(_ a: UIAction, node: Node?, kill: KillSwitch) throws {
-    guard let el = node?.element, !kill.isEngaged else { throw ErrorCode.denied }
+    var owner = pid_t()
+    // Confirm accepts an assistive press, so Jarvis may never press his own controls.
+    guard let el = node?.element, !kill.isEngaged, AXUIElementGetPid(el, &owner) == .success,
+      owner != getpid()
+    else { throw ErrorCode.denied }
     let result: AXError
     switch a {
     case .axPress: result = AXUIElementPerformAction(el, kAXPressAction as CFString)

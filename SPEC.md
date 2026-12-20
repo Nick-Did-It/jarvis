@@ -72,7 +72,8 @@ public enum AudioEvent: Equatable, Sendable {
   case bargeIn(BargeSource), escape, doubleEscape
   case muteToggled, studioChanged(StudioCause?), studioManualToggled
   case tick(ContinuousClock.Instant)               // 4 Hz timer for deadlines
-  case pendingCreated(PendingAction.ID), pendingResolved
+  case pendingCreated(PendingAction.ID, deadline: ContinuousClock.Instant), pendingResolved
+  case answerBy(ContinuousClock.Instant)           // the question ended or was asked again
   case thoughtBegan(TurnOrigin), thoughtEnded, callSpeech
   case actingStarted, actingEnded, error(ErrorCode)
 }
@@ -105,7 +106,8 @@ Rules the reducer must implement:
 8. `pttDown` held ≥ 300 ms then `pttUp` → end capture on key up. Released before 300 ms → tap mode, capture ends on `vadEnd` (1 s hang).
 9. `.thoughtBegan(origin)` turns a running capture into `.capturing(.thought(origin))` without restarting recognition, or starts one from any other state except muted and `.confirming`. `vadEnd`, key release and the 30 s `captureLimit` do not end a `.thought` or a held key (`staysOpen`). After 120 s without a new word a thought is kept and Jarvis asks, and a held key ends its turn. `.thoughtEnded` goes to `.thinking` and routes nothing.
 10. Staying on the call is `AudioConfig.onCall`. Waiting is still `.listening`, so alerts, timers and Esc behave as usual. The first recognized words send `callSpeech` → `.capturing(.call)`, whose origin is `.openCall`. `ttsFinished` and `bareWake` return to `.listening` instead of `.followUp`. `.openCall` always needs a click, whatever `voiceConfirmOnWake` says. The call ends on "goodbye", End, any mute, sleep, double-Esc, an engine failure or `callIdleLimit` (30 minutes without words).
-11. Esc is a system-wide hotkey only when the event tap is off. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`.
+11. Esc is a system-wide hotkey only when the event tap is off. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`, unless a typed request or question is still open or the first press of a double-Esc was less than a second ago. `tick` checks again four times a second. Esc in the panel goes through `AppModel.escape` to the same `Orchestrator.escape()`, which the event tap replaces while it runs, so one press counts once.
+12. `.typed` goes to `.thinking` from any state except muted and `.confirming`. While muted the state never changes, so nothing can start the engine. `AppModel.typedBusy` shows the work, `tick` closes an unanswered question, `rejoinTypedTurn` puts the request back into `.thinking` or `.confirming` if the mic comes back, and the answer goes to the bubble through `endTypedTurn`, never to the speech sink. `PendingAction.typed` always needs a press and starts its clock at once.
 
 ### 3.2 Capture and wake loop
 
@@ -401,26 +403,29 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
   public let id: UUID
   public let kind: Kind                           // .t3Start(T3StartPlan), .t3Send(T3SendPlan), .ui(UIAction, RiskReason)
   public let readback: String
-  public let requiresClick: Bool                  // long message, payment, or room audio under the default setting
-  public let createdAt: ContinuousClock.Instant
-  public let timeout: Duration                    // default 12 s, config 8–20 s
+  public let requiresClick: Bool                  // payment, open call, or room audio and long messages under the default setting
+  public let physicalOnly: Bool                   // payment or open call, which no setting changes
+  public let timeout: Duration                    // to answer once the question ends, default 12 s, config 8–60 s
+  public internal(set) var expiresAt: ContinuousClock.Instant
 }
 public enum ConfirmInput: Sendable { case transcript(String), click(isSynthetic: Bool), escape, timeout }
 public enum ConfirmOutcome: Equatable, Sendable { case confirmed, cancelled, reprompt }
 public func resolve(_ p: PendingAction, _ input: ConfirmInput, reprompted: Bool) -> ConfirmOutcome
 ```
 
-- Readback for start: "New Hydrogen thread in jarvis: 'list the files in the repo'. Confirm or cancel?" Messages over 25 words read the first 25 and "…and 40 more words".
-- Readback for send: "Reply to 'Demo Setup' (it's waiting on you): '…'. Confirm or cancel?"
-- The readback never contains the word "yes", so its own echo cannot confirm.
-- Confirm words (whole normalized utterance): `yes`, `yes send it`, `send it`, `confirm`. Cancel words: `no`, `cancel`, `stop`, `dont`, `nope`. Anything else → one reprompt, then cancel.
-- `click(isSynthetic: true)` → cancelled. Clicks are synthetic when the `NSEvent.cgEvent` carries Jarvis's `eventSourceUserData` tag (6.4).
-- The reducer sends each transcript with its `TurnOrigin`. Only a push-to-talk capture is `.pushToTalk`. Wake, follow-up and voice interruption are `.roomAudio`, and speech on an open call is `.openCall`, which always needs a click. Room audio needs one unless `voiceConfirmOnWake` is on. An unknown origin counts as room audio.
+- Readback for start: "New Hydrogen thread in jarvis: 'list the files in the repo'. Go ahead, yes or no?" Messages over 25 words read the first 25 and "…and 40 more words".
+- Readback for send: "Reply to 'Demo Setup' (it's waiting on you): '…'. Go ahead, yes or no?"
+- Approval phrases in the payload are read as "affirmative", and the question ends on "no" or "cancel", so its own echo cannot confirm.
+- Confirm words (whole normalized utterance, his name and "please" aside): `yes`, `yeah`, `yep`, `yup`, `go ahead`, `do it`, `send it`, `confirm`, or one of the first four followed by one of the others. Cancel words: `no`, `nope`, `nah`, `cancel`, `stop`, `dont`, `never mind`, `not now` and combinations. Anything else → one reprompt, then cancel.
+- `expiresAt` starts at the reading time (0.6 s a word) plus `timeout`. `questionEnded(at:)` moves it to `timeout` after the readback, once per question, and never revives an expired action.
+- `showsButtons(in:)` is false only in Drive, with `voiceConfirmOnWake` on, for an action a voice may approve.
+- `click(isSynthetic: true)` → cancelled. Clicks are synthetic when the `NSEvent.cgEvent` carries Jarvis's `eventSourceUserData` tag (6.4). `ApprovalPress` maps a left click, Space or ⌘Return to `.click`, and the button's accessibility action sends `.click(isSynthetic: false)`. Space and ⌘Return count only when `PendingAction.takesKeys` is true: from the start for a typed request, otherwise after `takeKeyboard(at:)`, which `startTyping` calls and which does nothing in the question's first second. `AXActuator` refuses elements owned by Jarvis.
+- The reducer sends each transcript with its `TurnOrigin`. Only a push-to-talk capture is `.pushToTalk`. Wake, follow-up and voice interruption are `.roomAudio`, and speech on an open call is `.openCall`, which always needs a click. Room audio and messages over 25 words need one unless `voiceConfirmOnWake` is on. An unknown origin counts as room audio.
 - `.control(goal:)` starts a planned Computer Use task from room audio, or one whose goal names a payment.
 - When a click is required, the prompt ends "Click Confirm, or say cancel." Speech can still cancel.
 - Each HUD answer carries its action ID. An answer for any other action is ignored.
 - Timeout → cancelled. Nothing is sent without a confirmed outcome.
-- The confirm pill shows the same readback with Cancel (default, Return/Esc) and Confirm buttons.
+- The confirm pill shows `confirmationText`, the same question with the whole message, and Cancel (default, Return/Esc) and Confirm buttons unless `showsButtons(in:)` is false.
 
 ## 6. Computer use (off by default)
 
@@ -509,7 +514,8 @@ Rules, in order (first match wins):
 3. `frontmostBundleID` or `target.bundleID` in the denylist → deny. Denylist: `com.1password.1password`, `com.agilebits.onepassword7`, `com.bitwarden.desktop`, `com.apple.Passwords`, `com.apple.keychainaccess`, Proton Pass, `com.apple.systempreferences`, `com.apple.SecurityAgent`, Jarvis itself.
 4. Browser front (Safari, Chrome, Arc, Firefox, Brave, Edge, Vivaldi, Opera, Zen and their beta channels) and the window title is nil → deny. Title matches the banking/money list (`bank`, `chase`, `paypal`, `venmo`, `stripe`, `coinbase`, `robinhood`, `schwab`, `fidelity`, `public.com`, `checkout`, `wallet`, `upwork connects`) or a whole bank name → deny. A page host reported by Accessibility that belongs to a known bank or payment domain → deny. An unreadable address leaves the title in charge. This is best effort.
 5. `secureInputActive` → deny. Target subrole `AXSecureTextField`, or label/identifier matching `password|passcode|cvv|card number|ssn|one-time code|2fa` → deny. Target role unknown during `typeText` or `axSetValue` → confirm.
-6. Risk classifier → confirm. Triggers:
+6. A key combo that is one of Jarvis's own shortcuts (`GateContext.hotkeys` and the typing one) → deny.
+7. Risk classifier → confirm. Triggers:
    - Element title, identifier, or typed text matching `send|post|reply|submit|publish|deploy|merge|push|delete|remove|trash|erase|empty|pay|buy|purchase|order|checkout|subscribe|transfer|sign in|log in|quit|close|discard|don't save`.
    - The whole label is an assent such as `OK`, `Yes`, `Continue` or `Confirm`.
    - A clicked control with no title or label. An identifier alone does not count.
@@ -517,8 +523,8 @@ Rules, in order (first match wins):
    - Command shortcuts or Return in Mail and Proton Mail.
    - Return or ⌘Return while a messaging app is front (Messages, Slack, Discord, WhatsApp, Telegram, Signal).
    - Any `typeText` or Return into Terminal, iTerm2, Ghostty, Warp or T3.
-7. `actionsInLastSecond >= 4` → deny (rate limit).
-8. Otherwise → allow.
+8. `actionsInLastSecond >= 4` → deny (rate limit).
+9. Otherwise → allow.
 
 The planner's `why` text is never consulted by the gate.
 
@@ -547,7 +553,7 @@ public protocol InputPoster: AnyObject {           // CGEventActuator; FakeInput
 - Takeover (drive and background): any untagged `mouseMoved` > 4 px, `leftMouseDown`, `rightMouseDown`, `keyDown`, or `scrollWheel` → pause the executor within 100 ms and say "You've got it." Resume only on "Jarvis, continue".
 - Esc source:
   - Computer Use active with a listen tap available: the tap sees Esc without consuming it.
-  - Otherwise: a Carbon hotkey on bare Esc, registered only while armed (3.1 rule 9). It consumes Esc, so it must be disarmed the moment Jarvis returns to idle; Blender and Ableton use Esc constantly.
+  - Otherwise: a Carbon hotkey on bare Esc, registered only while armed (3.1 rule 11). It consumes Esc, so it must be disarmed when Jarvis returns to idle, one second after the last press at most; Blender and Ableton use Esc constantly.
 
 ### 6.5 Privacy
 
@@ -557,7 +563,7 @@ public protocol InputPoster: AnyObject {           // CGEventActuator; FakeInput
 - Image path: `CGImage` → downscale to max 1280 px long edge → JPEG `Data` in RAM → base64 → request body to `127.0.0.1` → released. Never written to disk.
 - **No disk persistence** of audio, transcripts, prompts, replies, task history, screenshots or thread text. Conversation memory clears after five idle minutes, on New chat, mute, kill, settings changes and quit.
 - Allowed disk writes, nothing else:
-  1. `~/Library/Application Support/Jarvis/config.json`: settings only (hotkeys, voice id, modes, project list, customFolders, lockFiles, timeouts).
+  1. `~/Library/Application Support/Jarvis/config.json`: settings only (hotkeys, voice id, modes, project list, customFolders, lockFiles, timeouts). Beside it, `instructions.txt` holds the starter until the person edits it. Jarvis never writes it again.
   2. `~/Library/Logs/Jarvis/latency-YYYY-MM-DD.csv`: numbers and metric/error names only (7.2), 7-day rotation.
   3. Login Keychain stores user-saved API keys.
 - No `print`, `NSLog`, `os_log` or `Logger` anywhere except `DiagnosticsLog`, which logs numbers only.
@@ -627,7 +633,7 @@ Defaults (config can change them):
 | Push-to-talk / barge-in | ⌃Space | hold = talk while held; tap = start, VAD ends |
 | Mute toggle | ⌃⌥M | the only way to unmute |
 | Studio mode toggle | ⌃⌥S | manual, sticky until toggled off |
-| Stop / cancel | Esc | armed only while active (3.1 rule 9) |
+| Stop / cancel | Esc | armed only while active (3.1 rule 11) |
 | Kill | Esc Esc within 1.0 s | always armed while Computer Use is on |
 
 - Registration: Carbon `RegisterEventHotKey` with pressed and released events. No Accessibility needed, so Coordinator mode stays at two permissions.
@@ -719,7 +725,7 @@ Pass:
 7. With the wake word, ask for a Drive task in TextEdit. One click starts it, and moving the mouse away does not pause it.
 8. "Close this window". Confirm pill appears; let it time out. Window stays open.
 9. 1Password front, then a Safari login page with the password field focused: each request is refused, no capture.
-10. Disk: `touch /tmp/jarvis-marker` before step 3; after step 9 run `find ~/Library ~/Documents "$TMPDIR" -newer /tmp/jarvis-marker -iname '*jarvis*'`. Only `config.json` and the latency CSV appear. Grep the CSV for anything not matching the 7.2 regex: none. Optional: `sudo fs_usage -w -f filesys <pid>` during steps 3–6 shows writes only to those two paths.
+10. Disk: `touch /tmp/jarvis-marker` before step 3; after step 9 run `find ~/Library ~/Documents "$TMPDIR" -newer /tmp/jarvis-marker -iname '*jarvis*'`. Only `config.json`, `usage.json`, the latency CSV and, on a first launch, `instructions.txt` appear. Grep the CSV for anything not matching the 7.2 regex: none. Optional: `sudo fs_usage -w -f filesys <pid>` during steps 3–6 shows writes only to those paths.
 
 **D. Long requests and the call**
 1. Start a request with the wake word, pause for about 1.5 s in the middle and finish it. The bubble shows every word from both halves.

@@ -184,14 +184,25 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
   public let kind: Kind
   public let harnessKind: HarnessKind
   public let readback: String
+  /// Needs Confirm itself, pressed by mouse, keyboard or assistive tool. A voice cannot stand in.
   public let requiresClick: Bool
+  /// A payment, or something said on an open call. No setting lets a voice approve it.
+  public let physicalOnly: Bool
+  /// The person chose to approve by voice, and this is something a voice may approve.
+  let handsFree: Bool
   let truncated: Bool
-  public let createdAt: ContinuousClock.Instant
-  public let timeout: Duration  // default 12 s, config 8–20 s
+  /// Asked from the keyboard. Nothing is read aloud and no voice is listened for.
+  let typed: Bool
+  /// ⌘Return and Space may press Confirm. Otherwise they were meant for whatever had the keyboard
+  /// before the question appeared.
+  public internal(set) var takesKeys: Bool
+  let askedAt: ContinuousClock.Instant
+  public let timeout: Duration  // to answer once the question ends, 12 s unless changed in Settings
+  public internal(set) var expiresAt: ContinuousClock.Instant
 }
 public enum ConfirmInput: Sendable {
   case transcript(String)
-  case click(isSynthetic: Bool)
+  case click(isSynthetic: Bool)  // Confirm was pressed, whatever pressed it
   case escape, timeout
 }
 public enum ConfirmOutcome: Equatable, Sendable { case confirmed, cancelled, reprompt }
@@ -256,6 +267,7 @@ public struct GateContext: Sendable {
   public var target: TargetFacts?  // role, subrole, title, identifier, label, isSecure
   public var secureInputActive: Bool  // IsSecureEventInputEnabled()
   public var actionsInLastSecond: Int
+  public var hotkeys = HotkeyPolicy.defaults  // Jarvis's own, which Computer Use may not press
   public init(
     mode: ComputerUseMode, killEngaged: Bool, frontmostBundleID: String, windowTitle: String? = nil,
     target: TargetFacts? = nil, secureInputActive: Bool, actionsInLastSecond: Int

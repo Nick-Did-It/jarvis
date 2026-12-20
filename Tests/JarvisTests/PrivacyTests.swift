@@ -349,11 +349,11 @@ extension ComputerStepTests {
       #expect(!AXInspector.attributeErrorAllowed(index: 1, role: inputRole, error: .failure))
     }
     for key in KeyName.allCases {
-      #expect(CGEventActuator.keyCode(for: key) != nil)
+      #expect(KeyName.allCases.filter { $0.code == key.code } == [key])
     }
-    #expect(CGEventActuator.keyCode(for: .l) == 37)
-    #expect(CGEventActuator.keyCode(for: .r) == 15)
-    #expect(CGEventActuator.keyCode(for: .f) == 3)
+    #expect(KeyName.l.code == 37)
+    #expect(KeyName.r.code == 15)
+    #expect(KeyName.f.code == 3)
   }
 
   @Test func localSidebarGateAllowsCodingThreadTitles() {

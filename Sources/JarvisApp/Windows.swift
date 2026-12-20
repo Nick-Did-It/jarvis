@@ -14,6 +14,15 @@ import SwiftUI
   /// Words from thinking out loud that have not gone anywhere yet. Memory only.
   @Published var thought = ""
   @Published var onCall = false
+  /// The typing box. Its words stay in memory until they are sent or the session is cleared.
+  @Published var typing = false
+  @Published var draft = ""
+  @Published var typedBusy = false  // a typed request is being answered
+  @Published var typingKey = ""
+  var typedText: String { draft.trimmingCharacters(in: .whitespacesAndNewlines) }
+  var startTyping: (() -> Void)?, stopTyping: (() -> Void)?, submitTyped: (() -> Void)?
+  /// Esc in the panel. False when the event tap has already counted the same press.
+  var escape: (() -> Bool)?
   @Published var problem = ""
   @Published var lastNotice = ""
   @Published var timerNotice = ""
@@ -27,14 +36,31 @@ import SwiftUI
   @Published var countdown = 0
   @Published var confirmingQuit = false
   @Published var pending: PendingAction?
+  @Published var approvalHint = ""
   @Published var loginItemState = LoginItemState.notFound
   @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
   let installedVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.9")!
+    as? String).flatMap(AppVersion.init) ?? AppVersion("0.3.0")!
   @Published var checkingUpdates = false
   @Published var updateStatus: UpdateStatus?
   var checkUpdates: (() -> Void)?
+
+  @Published var instructionsStatus = ""
+  func refreshInstructions() {
+    let written = ConfigStore.instructions()
+    let used = "\(written.text.count.formatted()) of \(PersonalInstructions.limit.formatted()) characters"
+    instructionsStatus = written.isCut ? "Too long. Jarvis uses only the first \(used)."
+      : written.text.isEmpty ? "Nothing in use." : used + " in use."
+  }
+  func editInstructions() {
+    guard let file = try? ConfigStore.prepareInstructions() else {
+      instructionsStatus = "Couldn’t create the file."
+      return
+    }
+    NSWorkspace.shared.open([file], withApplicationAt: URL(filePath: "/System/Applications/TextEdit.app"),
+      configuration: NSWorkspace.OpenConfiguration())
+  }
 
   func openReleases() {
     guard !config.strictLocalOnly, case .available = updateStatus else { return }
@@ -56,11 +82,11 @@ import SwiftUI
   var endCall: (() -> Void)?
   var closeBubble: (() -> Void)?
   var stayOnCall: (() -> Void)?, thinkAloud: (() -> Void)?, doneThinking: (() -> Void)?
-  var canEnd: Bool { state.hasActiveTurn || onCall }
+  var canEnd: Bool { state.hasActiveTurn || onCall || typedBusy }
   var canStop: Bool {
     switch state {
     case .thinking, .speaking, .acting: true
-    default: false
+    default: typedBusy
     }
   }
   var newChat: (() -> Void)?, restart: (() -> Void)?
@@ -175,7 +201,7 @@ import SwiftUI
     case .thinking: return "Thinking"
     case .acting: return "Computer Use"
     case .speaking: return "Speaking"
-    case .confirming: return "Confirm · \(countdown)s"
+    case .confirming: return countdown > 0 ? "Confirm · \(countdown)s" : "Confirm"
     }
   }
 }
@@ -239,6 +265,7 @@ struct StatusView: View {
         .buttonStyle(.borderedProminent)
         .disabled(m.state == .muted(.permissionMissing))
       Button("Talk now") { m.talk?() }.disabled(m.state.isMuted || m.pending != nil)
+      Button("Type to Jarvis" + (m.typingKey.isEmpty ? "" : " (\(m.typingKey))")) { m.startTyping?() }
       Button(m.state.isThinkingAloud ? "Done thinking" : "Think out loud") {
         if m.state.isThinkingAloud { m.doneThinking?() } else { m.thinkAloud?() }
       }.disabled(m.state.isMuted || m.pending != nil)
@@ -264,12 +291,48 @@ struct StatusView: View {
     }.padding().frame(width: 290)
   }
 }
+struct TypingBox: View {
+  @ObservedObject var m: AppModel
+  @FocusState private var focused: Bool
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .bottom) {
+        TextField("Type to Jarvis", text: $m.draft, axis: .vertical)
+          .lineLimit(1...6).textFieldStyle(.roundedBorder).focused($focused)
+          .onSubmit { m.submitTyped?() }
+          .onExitCommand { if m.escape?() != true { m.stopTyping?() } }
+        Button("Send") { m.submitTyped?() }
+          .disabled(m.typedText.isEmpty || m.typedText.count > AgentMessage.limit)
+        Button("Close") { m.stopTyping?() }
+      }.controlSize(.small)
+      if m.typedText.count > AgentMessage.limit {
+        Text("Over the \(AgentMessage.limit.formatted()) character limit.").foregroundStyle(.orange)
+      } else {
+        Text("Return sends, Esc closes. Answers stay on screen without a sound.").foregroundStyle(.secondary)
+      }
+    }.font(.caption).onAppear { focused = true }
+  }
+}
 struct HUD: View {
   @ObservedObject var m: AppModel
+  /// Muting clears what was said, so words on screen while muted were typed and need their answer.
+  private var showsWords: Bool {
+    m.pending == nil && (!m.state.isMuted || m.typing || m.typedBusy || !m.bubble.isEmpty)
+  }
   private var callHint: String {
     if m.state.isThinkingAloud { return "Still on the call." }  // "Goodbye" ends the thought first.
     let reach = m.config.effectiveBrain.provider.map { " What Jarvis hears can go to \($0)." } ?? ""
     return "On the call, no wake word needed. Say “goodbye” to end." + reach
+  }
+  /// Asks the question as it is now. The button can hold a copy from before it took the keyboard.
+  private func press(_ id: PendingAction.ID) {
+    guard let asked = m.pending, asked.id == id else { return }
+    if let input = ApprovalPress.input(NSApp.currentEvent, keys: asked.takesKeys) {
+      m.confirm?(id, input)
+    } else {
+      m.approvalHint = "Click Confirm"
+        + (m.typingKey.isEmpty ? "." : ", or press \(m.typingKey) and then ⌘Return.")
+    }
   }
   private var thoughtHint: some View {
     if m.thought.count > AgentMessage.limit {
@@ -285,7 +348,8 @@ struct HUD: View {
   private var conversation: some View {
     var bubble = m.bubble, waiting = false
     switch m.state {
-    case .listening where !m.thought.isEmpty && bubble.heard != m.thought:
+    case .listening where !m.thought.isEmpty && bubble.heard != m.thought
+      && !(m.typing && !bubble.reply.isEmpty):
       bubble = Bubble()
       bubble.hear(m.thought, turn: 0, exact: true)
     case .capturing(_, let turn): if !bubble.belongs(to: turn) { bubble = Bubble() }
@@ -331,34 +395,39 @@ struct HUD: View {
           Button("Discard") { m.closeBubble?() }
             .buttonStyle(.bordered)
             .controlSize(.small)
-        } else if m.pending == nil && m.state.hasActiveTurn {
+        } else if m.pending == nil && (m.state.hasActiveTurn || m.typedBusy) {
           if m.canStop {
             Button("Stop") { m.stop?() }
               .buttonStyle(.borderedProminent)
               .tint(.red)
               .controlSize(.small)
           }
-          // On a call this button is in the row below, where it stays put.
-          if !m.onCall {
+          // On a call this button is in the row below, where it stays put. End also discards a
+          // waiting thought, which is out of sight while muted.
+          if !m.onCall && !m.state.isMuted {
             Button("End") { m.endCall?() }
               .buttonStyle(.bordered)
               .controlSize(.small)
           }
-        } else if m.pending == nil && !m.state.isMuted && !m.bubble.isEmpty {
+        } else if m.pending == nil && !m.bubble.isEmpty && !m.typing {
           Button("Close") { m.closeBubble?() }
             .buttonStyle(.bordered)
             .controlSize(.small)
         }
       }
       TimerBanner(m: m)
-      if m.pending == nil && !m.state.isMuted {
+      if showsWords {
         if m.state == .listening && !m.problem.isEmpty {
           Text(m.problem).font(.callout).lineLimit(3).frame(minHeight: 54)
-        } else if m.state.hasActiveTurn || !m.bubble.isEmpty || !m.thought.isEmpty {
+        } else if m.state.hasActiveTurn || !m.bubble.isEmpty || (!m.state.isMuted && !m.thought.isEmpty) {
           ViewThatFits(in: .vertical) {
             conversation
             ScrollView { conversation }.defaultScrollAnchor(.bottom)
           }.frame(minHeight: m.state.hasActiveTurn ? 54 : nil, maxHeight: 210)
+        }
+        if m.typedBusy && m.state.isMuted {
+          Text("Thinking…").font(.caption).foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         if m.state.isThinkingAloud || (m.state == .listening && !m.thought.isEmpty) {
           thoughtHint.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
@@ -371,22 +440,25 @@ struct HUD: View {
             Button("End call") { m.endCall?() }.buttonStyle(.bordered).controlSize(.small)
           }
         }
+        if m.typing { TypingBox(m: m) }
       }
       if let pending = m.pending {
         ViewThatFits(in: .vertical) {
           Text(pending.confirmationText).fixedSize(horizontal: false, vertical: true)
           ScrollView { Text(pending.confirmationText).fixedSize(horizontal: false, vertical: true) }
-        }.frame(maxHeight: 210)
-        HStack {
-          Button("Cancel") { m.confirm?(pending.id, .escape) }.keyboardShortcut(.defaultAction)
-          Button("Confirm") {
-            guard let event = NSApp.currentEvent, event.type == .leftMouseUp, let cg = event.cgEvent
-            else {
-              m.confirm?(pending.id, .escape)
-              return
-            }
-            m.confirm?(
-              pending.id, .click(isSynthetic: cg.getIntegerValueField(.eventSourceUserData) == jarvisTag))
+        }.frame(maxHeight: 420)
+        if pending.showsButtons(in: m.config.activeMode) {
+          HStack {
+            Button("Cancel") { m.confirm?(pending.id, .escape) }.keyboardShortcut(.defaultAction)
+            Button("Confirm") { press(pending.id) }
+              .keyboardShortcut(.return, modifiers: .command)
+              // VoiceOver, Switch Control and Voice Control press through Accessibility, with no
+              // event to check. Computer Use is refused on Jarvis's own windows, so it cannot.
+              .accessibilityAction { m.confirm?(pending.id, .click(isSynthetic: false)) }
+          }
+          if !m.approvalHint.isEmpty {
+            Text(m.approvalHint).font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
           }
         }
       }
@@ -498,6 +570,16 @@ struct SettingsView: View {
         )
         .font(.caption).fixedSize(horizontal: false, vertical: true)
       }
+      Section("Your instructions") {
+        Text("Tell Jarvis how to talk and what to know about you, in plain sentences. It works with every brain, and changes count from your next request.")
+          .fixedSize(horizontal: false, vertical: true)
+        HStack {
+          Button("Edit instructions…") { m.editInstructions() }
+          Text(m.instructionsStatus).font(.caption).foregroundStyle(.secondary)
+        }
+        Text("They can’t change what needs your approval, what Jarvis may control, or where your words go. With a cloud brain, they go to that provider with each request.")
+          .font(.caption).fixedSize(horizontal: false, vertical: true)
+      }
       Section("Speech") {
         MicPicker(m: m)
         SpeechLocalePicker(m: m)
@@ -531,10 +613,11 @@ struct SettingsView: View {
         Toggle("Interrupt Jarvis by speaking", isOn: $m.config.bargeInEnabled)
         Toggle("Echo cancellation", isOn: $m.config.voiceProcessing)
         Toggle("Mute while another app uses the mic", isOn: $m.config.muteWhenOtherAppUsesMic)
-        Stepper("Confirmation timeout · \(m.config.timeout)s", value: $m.config.timeout, in: 8...20)
-        Toggle("Let a spoken yes approve wake-word requests", isOn: $m.config.voiceConfirmOnWake)
+        Stepper("Time to answer after the question · \(m.config.timeout)s", value: $m.config.timeout,
+          in: 8...PendingAction.longestTimeout)
+        Toggle("Let a spoken yes approve requests", isOn: $m.config.voiceConfirmOnWake)
         Text(
-          "Off is safer. Anyone in the room, or a video, can say the wake word, so those requests need a click. Push-to-talk accepts a spoken yes for short messages. Payments always need a click."
+          "Off is safer. Anyone in the room, or a video, can say the wake word and then yes. When this is on, “yes”, “yeah”, “go ahead” or “do it” approves wake-word requests and long messages, and Drive mode shows the question without buttons. When it is off, they need the Confirm button, and push-to-talk still accepts a spoken yes for short messages. Payments and anything said on an open call always need the button."
         )
         .font(.caption).fixedSize(horizontal: false, vertical: true)
         Picker("Push to talk", selection: $m.config.hotkeys[0]) {
@@ -543,6 +626,7 @@ struct SettingsView: View {
           Text("⌥J (Option/Alt+J)").tag(Hotkey(38, 2048))
         }
         Text(m.activePTT).font(.callout)
+        if !m.typingKey.isEmpty { Text("Type instead \(m.typingKey)").font(.callout) }
         Text("Mute ⌥M     Studio ⌥S     Stop Esc     Kill Esc Esc")
         if !m.warning.isEmpty { Text(m.warning).foregroundStyle(.orange) }
       }
@@ -562,7 +646,7 @@ struct SettingsView: View {
             Button("Finish setup…") { m.openSetup?() }
           }
           LabeledContent("Wake-word approvals",
-            value: m.config.voiceConfirmOnWake ? "Click or spoken yes" : "Click only")
+            value: m.config.voiceConfirmOnWake ? "Spoken yes or button" : "Button only")
           LabeledContent("Esc and takeover monitor",
             value: m.inputMonitorActive ? "Active" : "Not running")
           Toggle("Allow Drive to use the keyboard and mouse", isOn: $m.config.driveEnabled)
@@ -718,17 +802,26 @@ final class SettingsWindow: NSWindow {
   }
   var onClose: (() -> Void)?
 }
-private final class ConfirmationPanel: NSPanel {
-  var confirming = false
-  override var canBecomeKey: Bool { confirming }
+final class ConfirmationPanel: NSPanel {
+  /// Only a question or the typing box may hold the keyboard.
+  var takesKeys = false
+  override var canBecomeKey: Bool { takesKeys }
+  /// What Computer Use types and clicks is meant for another app, wherever the keyboard is.
+  override func sendEvent(_ event: NSEvent) {
+    if !event.isFromJarvis { super.sendEvent(event) }
+  }
+  /// ⌘ keys come through here first.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    event.isFromJarvis || super.performKeyEquivalent(with: event)
+  }
   override func keyDown(with event: NSEvent) {
     if event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 53 {
-      cancel?()
+      if !event.isARepeat { cancel?(event.keyCode == 53) }
       return
     }
     super.keyDown(with: event)
   }
-  var cancel: (() -> Void)?
+  var cancel: ((_ escape: Bool) -> Void)?
 }
 @MainActor final class Windows: NSObject, NSPopoverDelegate {
   let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength),
@@ -773,6 +866,7 @@ private final class ConfirmationPanel: NSPanel {
       self.model.refreshSpeechLocales()
       self.model.refreshApps?()
       self.model.refreshKeys()
+      self.model.refreshInstructions()
       self.settings.makeKeyAndOrderFront(nil)
     }
     m.settings = { [weak m] in
@@ -785,8 +879,10 @@ private final class ConfirmationPanel: NSPanel {
       showWindow()
     }
     m.closeSettings = { [weak self] in self?.settings.close() }
-    panel.cancel = { [weak m] in
-      if let m, let id = m.pending?.id { m.confirm?(id, .escape) }
+    panel.cancel = { [weak m] escape in
+      guard let m else { return }
+      if escape, m.escape?() == true { return }
+      if let id = m.pending?.id { m.confirm?(id, .escape) } else if m.typing { m.stopTyping?() }
     }
     panel.isOpaque = false
     panel.backgroundColor = .clear
@@ -807,20 +903,39 @@ private final class ConfirmationPanel: NSPanel {
   private var fitted = Bubble()
   /// The bubble grows with the text, checked on the 4 Hz tick instead of on every word.
   func fit() {
-    if panel.isVisible, fitted != model.bubble { refresh() }
+    guard panel.isVisible else { return }
+    if fitted != model.bubble || (panel.takesKeys && panel.contentView?.fittingSize != panel.frame.size) {
+      refresh()
+    }
+  }
+  var hasKeyboard: Bool { panel.isKeyWindow }
+  func takeKeyboard() {
+    let fromMenu = popover.isShown
+    if !fromMenu { panel.makeKey() }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+      guard let self, panel.takesKeys else { return }
+      // A closing menu hands the keyboard back to the app in front.
+      if fromMenu { panel.makeKey() }
+      // Words kept from last time arrive selected, where the next key would replace them.
+      if let text = panel.firstResponder as? NSTextView, text.selectedRange().length == text.string.utf16.count {
+        text.moveToEndOfDocument(nil)
+      }
+    }
   }
   func refresh() {
     fitted = model.bubble
-    panel.confirming = model.pending != nil
+    panel.takesKeys = model.pending != nil || model.typing
     item.button?.image = NSImage(
       systemSymbolName: model.symbol, accessibilityDescription: model.label)
     switch model.state {
-    case .listening where !panel.confirming && model.problem.isEmpty && model.timerNotice.isEmpty
+    case .listening where !panel.takesKeys && model.problem.isEmpty && model.timerNotice.isEmpty
       && model.bubble.isEmpty && model.thought.isEmpty && !model.onCall,
-      .muted where !panel.confirming && model.timerNotice.isEmpty:
+      .muted where !panel.takesKeys && !model.typedBusy && model.bubble.isEmpty && model.timerNotice.isEmpty:
       panel.orderOut(nil)
     default:
       guard let screen = NSScreen.main else { return }
+      // Hiding for a moment gives the keyboard back to the app in front.
+      if panel.isKeyWindow, !panel.takesKeys { panel.orderOut(nil) }
       let size = panel.contentView?.fittingSize ?? .zero
       // Keep the HUD out of bottom chat composers and top-center browser bars during Computer Use.
       let frame: CGRect

@@ -48,6 +48,11 @@ public final class HotkeyCenter {
     for (i, key) in keys.enumerated() { if !register(key, UInt32(i)) { ok = false } }
     return ok
   }
+  public func configureTyping(_ key: Hotkey?) -> Bool {
+    if let key { return register(key, 4) }
+    if let ref = refs.removeValue(forKey: 4) { UnregisterEventHotKey(ref) }
+    return false
+  }
   public func arm(_ armed: Bool) {
     if armed {
       if refs[3] == nil { _ = register(.init(53, 0), 3) }

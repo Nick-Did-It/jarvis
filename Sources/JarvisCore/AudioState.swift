@@ -78,9 +78,12 @@ extension AudioState {
     return false
   }
 
-  /// Esc is a system-wide hotkey, so claim it only while there is something to cancel.
-  public func needsEscapeHotkey(tapActive: Bool, overlayVisible: Bool) -> Bool {
-    !tapActive && (hasActiveTurn || overlayVisible)
+  /// Esc is a system-wide hotkey, so claim it only while there is something to cancel, or for the
+  /// second press of a double-Esc. A typed request made while muted has no state of its own.
+  public func needsEscapeHotkey(
+    tapActive: Bool, overlayVisible: Bool, typedWork: Bool = false, secondPress: Bool = false
+  ) -> Bool {
+    !tapActive && (hasActiveTurn || overlayVisible || typedWork || secondPress)
   }
 
   /// A notice starts without anyone asking, so sound in the room must not turn it into a request.
@@ -117,6 +120,7 @@ public enum AudioEvent: Equatable, Sendable {
   case wakeMatched(remainder: String?)
   case bareWake  // the final transcript held only the wake word
   case pttDown, pttUp, vadStart, vadEnd
+  case typed  // a request from the keyboard, which leaves a paused mic paused
   case thoughtBegan(TurnOrigin), thoughtEnded
   case callSpeech  // words on an open call
   case transcriptFinal(String, audioStart: ContinuousClock.Instant)
@@ -128,7 +132,8 @@ public enum AudioEvent: Equatable, Sendable {
   case studioChanged(StudioCause?)
   case studioManualToggled
   case tick(ContinuousClock.Instant)  // 4 Hz timer for deadlines
-  case pendingCreated(PendingAction.ID)
+  case pendingCreated(PendingAction.ID, deadline: ContinuousClock.Instant)
+  case answerBy(ContinuousClock.Instant)  // the question ended or was asked again
   case pendingResolved
   case actingStarted, actingEnded
   case error(ErrorCode)

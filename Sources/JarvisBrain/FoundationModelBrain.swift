@@ -3,7 +3,7 @@ import FoundationModels
 import JarvisCore
 
 protocol QuickLanguageBrain: LanguageBrain {
-  func quickDecision(_ text: String) async throws -> RouterDecisionSnapshot
+  func quickDecision(_ text: String, personal: String) async throws -> RouterDecisionSnapshot
 }
 
 // The standalone CLT distribution lacks the FoundationModelsMacros plug-in.
@@ -18,9 +18,10 @@ public final class FoundationModelBrain: QuickLanguageBrain {
     Leave unused fields empty.
     """
   public func resetSession() {}
-  func quickDecision(_ text: String) async throws -> RouterDecisionSnapshot {
+  func quickDecision(_ text: String, personal: String) async throws -> RouterDecisionSnapshot {
     try Task.checkCancellation()
-    let session = LanguageModelSession(instructions: Self.quickInstructions)
+    let session = LanguageModelSession(
+      instructions: Self.quickInstructions + RoutingPrompt.personal(personal))
     let root = DynamicGenerationSchema(name: "QuickDecision", properties: [
       .init(name: "kind", schema: .init(name: "Kind", anyOf: ["reply", "openApp", "unsure"])),
       .init(name: "spokenReply", schema: .init(type: String.self)),

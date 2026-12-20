@@ -37,7 +37,7 @@ extension Orchestrator {
       answer = Agenda.reminders(found.due, undated: found.undated, now: now)
     case .add(let entry):
       guard await confirmed(.agenda(entry), goal: "") else {
-        if !Task.isCancelled { audio.play(.cancel) }
+        if !Task.isCancelled { playCancel() }
         return
       }
       guard !Task.isCancelled, !kill.isEngaged else { return }

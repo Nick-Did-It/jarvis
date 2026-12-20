@@ -203,7 +203,7 @@ struct LongMessageTests {
     }
     #expect(throws: ErrorCode.dictationMismatch) { try AgentMessage.check("use API reviews for this") }
     for origin: TurnOrigin in [.pushToTalk, .roomAudio] {
-      let pending = PendingAction(.t3Start(.init(demo, .neon, long)), origin: origin, voiceOnWake: true)
+      let pending = PendingAction(.t3Start(.init(demo, .neon, long)), origin: origin)
       #expect(pending.requiresClick)
       #expect(pending.confirmationText.contains(long))
       #expect(resolve(pending, .transcript("yes"), reprompted: true) == .cancelled)

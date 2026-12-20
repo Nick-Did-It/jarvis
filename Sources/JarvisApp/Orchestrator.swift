@@ -14,7 +14,10 @@ import JarvisT3
     coordinator.start()
   }
   func applicationDidBecomeActive(_ notification: Notification) {
-    if coordinator?.windows.settings.isVisible == true { model.refreshLoginItem() }
+    if coordinator?.windows.settings.isVisible == true {
+      model.refreshLoginItem()
+      model.refreshInstructions()
+    }
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     sender.activate(ignoringOtherApps: true)
@@ -77,6 +80,8 @@ import JarvisT3
   private var captureNeedsWake = false
   var agents = AgentWatch(), announced: ThreadSummary?, notices = NoticeQueue(),
     idleSince = Instant.now
+  /// The request came from the keyboard, so the answer is shown and not spoken.
+  var typedTurn = false
   // Set with every routed transcript, from how that capture began.
   var turnOrigin = TurnOrigin.roomAudio
   var pendingInput: ConfirmInput?, tail = [String](), lastReply: String?, partial = "",
@@ -112,6 +117,7 @@ import JarvisT3
   func start() {
     wireControl()
     if !m.config.driveEnabled && m.config.mode == .drive { m.config.mode = .dryRun }
+    _ = try? ConfigStore.prepareInstructions()
     m.refreshApps = { [weak self] in
       self?.index = Task.detached(priority: .utility) { AppIndex() }
     }
@@ -128,10 +134,14 @@ import JarvisT3
     m.stop = { [weak self] in self?.endTurn(clearSession: false) }
     m.closeBubble = { [weak self] in
       guard let self else { return }
-      // "Which project?" may still hold a copy of the discarded words.
-      if !m.thought.isEmpty { _ = conversation.takeDraft("cancel", projects: []) }
-      m.thought = ""
+      // A thought waits out of sight while muted, so closing a typed answer must not discard it.
+      if !m.state.isMuted {
+        // "Which project?" may still hold a copy of the discarded words.
+        if !m.thought.isEmpty { _ = conversation.takeDraft("cancel", projects: []) }
+        m.thought = ""
+      }
       m.bubble = Bubble()
+      m.typing = false
       if m.state.hasActiveTurn {
         abortTurn()
         event(.escape)
@@ -159,6 +169,18 @@ import JarvisT3
       prefetch()
       startCall()
     }
+    m.startTyping = { [weak self] in self?.startTyping() }
+    m.stopTyping = { [weak self] in
+      guard let self else { return }
+      if m.typedBusy { endTurn(clearSession: false) }
+      stopTyping()
+    }
+    m.escape = { [weak self] in
+      guard let self, !tapActive else { return false }
+      escape()
+      return true
+    }
+    m.submitTyped = { [weak self] in self?.submitTyped() }
     m.doneThinking = { [weak self] in self?.doneThinking() }
     m.endCall = { [weak self] in self?.endTurn(clearSession: true) }
     m.newChat = { [weak self] in self?.event(.doubleEscape) }
@@ -260,6 +282,7 @@ import JarvisT3
     }
     m.state = .listening
     if let cause = studio.cause { event(.studioChanged(cause)) } else { startEngine() }
+    rejoinTypedTurn()
     windows.refresh()
   }
   func startEngine() {
@@ -300,14 +323,15 @@ import JarvisT3
     sink.voiceEngine = m.config.effectiveVoice
     sink.geminiVoice = m.config.geminiVoice
     let ok = keys.configure(m.config.hotkeys)
+    let typing = keys.configureTyping(HotkeyPolicy.typing(m.config.hotkeys))
     let selected = m.config.hotkeys[0]
-    let label: String
-    switch selected {
-    case Hotkey(49, 4096): label = "⌃Space"
-    case Hotkey(38, 4096): label = "⌃J"
-    case Hotkey(38, 2048): label = "⌥J"
-    default: label = "custom shortcut"
+    let (label, withShift) = switch selected {
+    case Hotkey(49, 4096): ("⌃Space", "⌃⇧Space")
+    case Hotkey(38, 4096): ("⌃J", "⌃⇧J")
+    case Hotkey(38, 2048): ("⌥J", "⌥⇧J")
+    default: ("custom shortcut", "Shift with your shortcut")
     }
+    m.typingKey = typing ? withShift : ""
     m.activePTT =
       keys.pushToTalkRegistered
       ? "Push to talk is active on " + label + ". Tap once or hold to talk."
@@ -447,7 +471,8 @@ import JarvisT3
       sessionStart = now
       conversation.touch(at: now)
     }
-    if m.state == .listening, idleSince.duration(to: now) >= .seconds(300),
+    let typedSession = m.state.isMuted && sessionStart != nil && !m.typedBusy && m.pending == nil
+    if m.state == .listening || typedSession, idleSince.duration(to: now) >= .seconds(300),
       sessionStart.map({ $0.duration(to: now) >= .seconds(300) }) ?? (!m.bubble.isEmpty || thoughtAnswered)
     {
       if thoughtAnswered { m.thought = "" }
@@ -486,23 +511,31 @@ import JarvisT3
         if RecognitionPolicy.expired(trigger, start: start, lastWords: wordsAt, now: now) {
           if m.state.isThinkingAloud { finishThought(quiet: true) } else { endRecognition() }
         }
-      } else if case .confirming = m.state,
-        RecognitionPolicy.renewConfirmation(start: start, now: now, partial: partial, vadActive: vadActive)
-      {
-        begin(0, now)
+      } else if case .confirming = m.state {
+        if RecognitionPolicy.renewConfirmation(
+          start: start, sound: soundStart ?? start, now: now, partial: partial, vadActive: vadActive)
+        {
+          begin(400, now)
+        }
       } else if start.duration(to: now) >= .seconds(12) {
         endRecognition()
       }
     }
+    if case .confirming = m.state {} else if let p = m.pending, now >= p.expiresAt {
+      // Typed while the mic is paused, where the state machine keeps no clock.
+      answer(p.id, .timeout)
+    }
     switch m.state {
+    case .confirming where cfg.readbackEnd == nil && !typedTurn: m.countdown = 0
     case .followUp(let d), .confirming(_, let d):
       m.countdown = max(0, Int(now.duration(to: d).components.seconds) + 1)
     default: break
     }
     event(.tick(now))
+    updateEscape()
   }
-  func prefetch() {
-    if case .muted = m.state { return }
+  func prefetch(whileMuted: Bool = false) {
+    if m.state.isMuted, !whileMuted { return }
     let projects = m.config.projects
     // A job lock pauses the general refresh. A thread someone asked about is still checked.
     let asked = agents.projects
@@ -530,6 +563,8 @@ import JarvisT3
     clock = TurnClock(cfg.turn)
     streamed = false
     firstTokenRecorded = false
+    typedTurn = false
+    m.typedBusy = false
     revealTask?.cancel()
     revealTask = nil
     unrevealed = []
@@ -563,11 +598,14 @@ import JarvisT3
       case 1: event(.muteToggled)
       case 2: event(.studioManualToggled)
       case 3: escape()
+      case 4:
+        if m.typing, m.pending == nil, windows.hasKeyboard { stopTyping() } else { startTyping() }
       default: break
       }
     }
   }
   func escape() {
+    defer { updateEscape() }
     if esc.press(at: .now) {
       // Only the event tap can stop Drive, so a press seen any other way proves nothing.
       if tapActive { m.setup.sawDoubleEsc = true }
@@ -575,20 +613,29 @@ import JarvisT3
     } else {
       if tapActive, !m.setup.sawEsc { m.setup.sawEsc = true }
       if m.state.isThinkingAloud { return parkThought() }
+      stopTyping()
+      // Typed while the mic is paused, where the state machine holds no question to cancel.
+      if m.state.isMuted, let p = m.pending { return answer(p.id, .escape) }
       // With the monitor running, Esc arrives from every app. Only a live turn takes it.
-      if m.state.hasActiveTurn { m.bubble = Bubble() }
+      if m.state.hasActiveTurn || m.typedBusy { m.bubble = Bubble() }
       abortTurn()
       event(.escape)
+      if m.state.isMuted { windows.refresh() }
     }
   }
   func updateEscape() {
-    keys.arm(m.state.needsEscapeHotkey(tapActive: tapActive, overlayVisible: executor.visible))
+    keys.arm(
+      m.state.needsEscapeHotkey(
+        tapActive: tapActive, overlayVisible: executor.visible,
+        typedWork: m.typedBusy || m.pending != nil, secondPress: esc.awaitsSecond(at: .now)))
   }
   func event(_ e: AudioEvent) {
     let old = m.state
     if case .followUp = old, e == .vadStart { kill.reset() }
     switch e {
-    case .doubleEscape, .muteToggled, .studioManualToggled: m.thought = ""
+    case .doubleEscape, .muteToggled, .studioManualToggled:
+      m.thought = ""
+      m.draft = ""
     default: break  // Studio mode can also start by itself, which must not lose a thought.
     }
     if e == .doubleEscape { hangUp() }
@@ -633,6 +680,8 @@ import JarvisT3
         cfg.reprompted = true
         cfg.readbackEnd = nil
         cancelRecognition()
+        m.pending?.questionRepeats(at: .now)
+        if let p = m.pending { event(.answerBy(p.expiresAt)) }
         enqueueSpeech(text, localOnly: true)
       case .earcon(let sound): audio.play(sound)
       case .route(let text, _, let origin):
@@ -670,6 +719,7 @@ import JarvisT3
     } else if e == .doubleEscape {
       windows.refresh()
     }
+    if old.isMuted { rejoinTypedTurn() }
   }
   func resetSession(clearCache: Bool = false) {
     sessionStart = nil
@@ -732,6 +782,8 @@ import JarvisT3
   func endTurn(clearSession: Bool) {
     guard m.canEnd else { return }
     abortTurn()
+    // While muted the state machine holds no question to cancel.
+    if m.state.isMuted, let p = m.pending { answer(p.id, .escape) }
     if clearSession {
       // Hanging up leaves an unsent thought on screen, as saying goodbye does.
       if !cfg.onCall { m.thought = "" }
@@ -754,6 +806,7 @@ import JarvisT3
     job?.cancel()
     job = nil
     cancelControl?()
+    m.typedBusy = false
     generating = false
     cancelRecognition()
     Task { await brain.stop() }
@@ -855,7 +908,7 @@ import JarvisT3
           let elapsedMs =
             Int(elapsed.seconds) * 1000
             + Int(elapsed.attoseconds / 1_000_000_000_000_000)
-          begin(min(100, (elapsedMs - 150).clamped), t)
+          begin(min(400, (elapsedMs - 150).clamped), t)
         }
       default: break
       }
@@ -951,9 +1004,15 @@ import JarvisT3
     cancelRecognition()
     clock.record(.asrFinal)
     if case .confirming = m.state {
-      // Keep the HUD open for review. Voice can still cancel a long message.
-      if m.pending?.requiresClick == true,
-        confirmation(.transcript(text), reprompted: false) != .cancelled {
+      // Keep the HUD open for review. Voice can still cancel it.
+      if let p = m.pending, p.requiresClick,
+        case let said = confirmation(.transcript(text), reprompted: false), said != .cancelled {
+        if said == .confirmed, m.approvalHint.isEmpty {
+          m.approvalHint = p.physicalOnly || cfg.onCall || m.config.voiceConfirmOnWake
+            ? "I heard you, but this one needs the button."
+            : "I heard you, but spoken approval is off. Click Confirm, or turn it on in Settings → Speech."
+          windows.refresh()
+        }
         // Continuous sound may never start another VAD window, so keep listening for "cancel".
         if vadActive { begin(0, .now) }
         return
@@ -989,6 +1048,8 @@ import JarvisT3
     if case .confirming = m.state {
       let end = Instant.now
       cfg.readbackEnd = end
+      m.pending?.questionEnded(at: end)
+      if let p = m.pending { event(.answerBy(p.expiresAt)) }
       // Continuous sound may never produce another VAD start. Don't restart an
       // earlier voice-triggered window or listen through a later reprompt.
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(RecognitionPolicy.confirmationDelayMs)) {
@@ -1016,12 +1077,17 @@ import JarvisT3
   func say(_ raw: String, localOnly: Bool = false) {
     let text = TextCleaner.clean(raw)
     guard !text.isEmpty else {
+      m.typedBusy = false
       event(.escape)
       return
     }
     lastReply = text
     lastReplyLocal = localOnly
     m.bubble.restartReply()
+    if typedTurn {
+      m.bubble.say(text, turn: cfg.turn)
+      return endTypedTurn(text)
+    }
     event(.replyReady)
     clock.record(.ttsFirstChunkQueued)
     if m.config.effectiveVoice == .gemini && !localOnly {
@@ -1044,16 +1110,24 @@ import JarvisT3
     let p = PendingAction(
       kind, timeout: cfg.timeout, harnessKind: m.config.harnessKind,
       origin: carriesThought(kind) ? max(thoughtOrigin, turnOrigin) : turnOrigin,
-      voiceOnWake: m.config.voiceConfirmOnWake, goal: goal)
+      // On a call anyone in the room can be heard, so the setting adds nothing there.
+      voiceOnWake: m.config.voiceConfirmOnWake && !cfg.onCall, typed: typedTurn, goal: goal)
     stopSpeech()
     cancelRecognition()
     cfg.readbackEnd = nil
     cfg.reprompted = false
     pendingInput = nil
     m.pending = p
-    m.countdown = cfg.timeout
-    event(.pendingCreated(p.id))
-    enqueueSpeech(p.readback, localOnly: true)
+    m.approvalHint = ""
+    m.countdown = 0
+    event(.pendingCreated(p.id, deadline: p.expiresAt))
+    if typedTurn {
+      // The panel still has the keyboard, unless the person has moved on to another app. Taking it
+      // back there could turn a ⌘Return meant for that app into an approval.
+      windows.refresh()
+    } else {
+      enqueueSpeech(p.readback, localOnly: true)
+    }
   }
   private func carriesThought(_ kind: PendingAction.Kind) -> Bool {
     switch kind {
@@ -1064,7 +1138,12 @@ import JarvisT3
   }
   /// Stay in this turn after an approval, so new sound cannot start another one.
   func resumeTurn() {
-    m.state = .thinking(turn: cfg.turn)
+    if typedTurn {
+      m.typedBusy = true
+      windows.refresh()
+    }
+    // A typed request never turns a paused mic back on.
+    if !m.state.isMuted { m.state = .thinking(turn: cfg.turn) }
     updateEscape()
   }
   func answer(_ id: PendingAction.ID, _ input: ConfirmInput) {
@@ -1088,11 +1167,10 @@ import JarvisT3
       return
     }
     guard allowed, !m.config.strictLocalOnly, p.harnessKind == m.config.harnessKind else {
-      audio.play(.cancel)
+      playCancel()
       return
     }
-    m.state = .thinking(turn: cfg.turn)
-    updateEscape()
+    resumeTurn()
     job = Task {
       do {
         clock.record(.t3CliStart)

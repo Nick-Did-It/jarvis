@@ -135,6 +135,11 @@ extension Orchestrator {
     let id = cfg.turn
     job = Task {
       defer {
+        // The job ends here while a question is open. Approving it starts the next one.
+        if !Task.isCancelled, id == cfg.turn, m.typedBusy {
+          m.typedBusy = false
+          windows.refresh()
+        }
         if Task.isCancelled {
           m.updateSpend()
         } else if id == cfg.turn {
@@ -196,6 +201,7 @@ extension Orchestrator {
             && choice != .ollamaQwen
           ctx.projects = checkedProjects
           ctx.harnessKind = m.config.harnessKind
+          ctx.personal = ConfigStore.instructions().text
           ctx.apps = await index.value.names
           ctx.tools = m.config.effectiveTools
           ctx.threadLines = Status.promptLines(ctx.threads)
@@ -238,7 +244,10 @@ extension Orchestrator {
           case .openThread(let ref): try await openThread(ref)
           case .read(let ref): try await command(.t3Read(ref))
           case .reply(let reply), .unavailable(let reply):
-            if about == .answer, case .reply = result { thoughtAnswered = true }
+            // "Which thread?" is not an answer, so the words stay.
+            if about == .answer, case .reply = result, !BrainRouter.asksWhichThread(reply) {
+              thoughtAnswered = true
+            }
             if ctx.placesHeldMessage, BrainRouter.asksWhichThread(reply) {
               thoughtAskedUntil = .now + .seconds(60)
             }
@@ -317,7 +326,7 @@ extension Orchestrator {
       .ui(.openApp(label), .launch, app: label, target: nil), goal: request)
     try Task.checkCancellation()
     guard allowed else {
-      audio.play(.cancel)
+      playCancel()
       return false
     }
     resumeTurn()
@@ -326,6 +335,11 @@ extension Orchestrator {
 
   private func stream(_ part: String, turn: UInt32) {
     guard turn == cfg.turn, generating, !Task.isCancelled else { return }
+    if typedTurn {
+      streamed = true
+      m.bubble.say(part, turn: turn)
+      return
+    }
     if !streamed {
       event(.replyReady)
       clock.record(.ttsFirstChunkQueued)
@@ -338,6 +352,7 @@ extension Orchestrator {
     if streamed {
       lastReply = reply
       lastReplyLocal = false
+      if typedTurn { return endTypedTurn(reply) }
       if !sink.isSpeaking { finished(turn) }
     } else {
       say(reply, localOnly: m.config.useLocalFirst && routeUsed == .local)
@@ -419,15 +434,22 @@ extension Orchestrator {
     case .stop, .goQuiet:
       m.bubble = Bubble()
       event(.escape)
-    case .stayOnCall: startCall()
+    case .stayOnCall, .mute, .studio(on: true):
+      // Only a typed request gets here with the mic paused.
+      if m.state.isMuted { return say("Listening is already paused. Resume it from the menu.", localOnly: true) }
+      switch cmd {
+      case .stayOnCall: startCall()
+      case .mute: event(.muteToggled)
+      default: event(.studioManualToggled)
+      }
     case .hangUp:
       m.bubble = Bubble()
       if cfg.onCall { audio.play(.done) }
       hangUp()
       event(.escape)
-    case .mute: event(.muteToggled)
-    case .studio(let on):
-      if on { event(.studioManualToggled) } else { say("Studio mode is already off.") }
+    case .studio(on: false):
+      say(m.state == .muted(.studioManual) ? "Studio mode is on. Press ⌥S to turn it off."
+        : "Studio mode is already off.")
     case .repeatLast: say(lastReply ?? "Nothing to repeat.", localOnly: lastReplyLocal)
     case .computerUse:
       m.config.mode = nil
@@ -493,11 +515,11 @@ extension Orchestrator {
     case .agenda(let request): try await agenda(request)
     case .timer(let request): timerCommand(request)
     case .volume(let request):
-      guard !m.state.isMuted else { return }
-      say(request.perform(origin: turnOrigin, state: m.state, kill: kill), localOnly: true)
+      guard !m.state.isMuted || typedTurn else { return }
+      say(request.perform(origin: turnOrigin, state: soundState, kill: kill), localOnly: true)
     case .music(let key):
-      guard !m.state.isMuted else { return }
-      say(key.send(allowed: broker.accessibilityGranted, state: m.state, kill: kill), localOnly: true)
+      guard !m.state.isMuted || typedTurn else { return }
+      say(key.send(allowed: broker.accessibilityGranted, state: soundState, kill: kill), localOnly: true)
     case .t3Open(let ref): try await openThread(ref)
     case .t3Read(let ref):
       let (ctx, _) = try await cache.read(m.config.projects)
@@ -518,6 +540,8 @@ extension Orchestrator {
     default: event(.escape)
     }
   }
+  /// A paused mic blocks sound commands from the room, not from the keyboard.
+  private var soundState: AudioState { typedTurn ? .thinking(turn: cfg.turn) : m.state }
   func readThread(_ t: ThreadSummary) async throws {
     do {
       try Task.checkCancellation()

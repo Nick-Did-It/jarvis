@@ -233,7 +233,7 @@ public actor BrainRouter {
     // Keep speculative speech off the HUD and audio queue until the final answer is usable.
     var final: RouterDecisionSnapshot?
     if let quick {
-      let decision = try await quick.quickDecision(text)
+      let decision = try await quick.quickDecision(text, personal: context.personal)
       try Task.checkCancellation()
       switch decision.kind {
       case "reply":

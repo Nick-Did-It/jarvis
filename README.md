@@ -34,12 +34,18 @@ open /Applications/Jarvis.app
 
 | You started with | Approve by | Why |
 |---|---|---|
-| Push-to-talk or **Talk now** | Saying “confirm”, or a click | A key or click shows you are at the Mac. |
-| Anything said while he stays on the call | Always a click | Nobody has to say his name, so anyone in the room can be heard. |
-| “Hey Jarvis”, a follow-up or an interruption | A click | A video or someone else in the room could say it. |
-| Anything that looks like a payment, or a message over 25 words | A click | Read it on screen first. |
+| Push-to-talk or **Talk now** | Saying “yes”, or the **Confirm** button | A key or click shows you are at the Mac. |
+| Typing | ⌘Return, or the **Confirm** button | Your hands are already on the keyboard, and nothing is read aloud. |
+| “Hey Jarvis”, a follow-up or an interruption | **Confirm**, or “yes” with the setting below | A video or someone else in the room could say it. |
+| A message over 25 words | **Confirm**, or “yes” with the setting below | Read it on screen first. |
+| Anything said while he stays on the call | Always **Confirm** | Nobody has to say his name, so anyone in the room can be heard. |
+| Anything that looks like a payment | Always **Confirm** | Money keeps a physical step. |
 
-Saying “cancel” or pressing Esc works every time. To let a spoken yes approve wake-word requests, turn on **Let a spoken yes approve wake-word requests** in Settings → Speech. Questions, status, reading threads or your calendar, opening apps you name, scrolling, tabs and zoom need no approval. Adding a reminder or event does.
+**Approve by voice.** Turn on **Let a spoken yes approve requests** in Settings → Speech. It starts off. Jarvis asks “Go ahead, yes or no?” and then “yes”, “yeah”, “go ahead”, “do it”, “send it” or “confirm” approves. It has to be your whole answer, so “yes, but change the title” only makes him ask once more. In Drive mode the question then shows as words with no buttons. Guide, Dry-run and Background keep them. Anyone in the room can say yes too, so leave it off if that worries you.
+
+**Without a mouse or a voice.** VoiceOver, Switch Control and Voice Control can press **Confirm** and **Cancel**. To answer with the keyboard, press push-to-talk with Shift while the question is open, then ⌘Return. Without that step ⌘Return does nothing, so keys meant for something else cannot approve a question that just appeared. A request you typed needs only ⌘Return. Computer Use cannot press any of these. The time to answer starts when the question ends. It is 12 seconds unless you change it in Settings → Speech, up to 60, and at least 30 for a message over 25 words or a request you typed.
+
+Saying “cancel” or pressing Esc works every time, from any app. Questions, status, reading threads or your calendar, opening apps you name, scrolling, tabs and zoom need no approval. Adding a reminder or event does.
 
 ## What you can say
 
@@ -56,7 +62,7 @@ Saying “cancel” or pressing Esc works every time. To let a spoken yes approv
 | Control music | "Pause the music", "Play music", "Next song", "Previous song" | Needs Accessibility. Jarvis sends Pause only if it detects audio from a supported player or browser. It skips Play if Music or Spotify already has audio running. |
 | Reminders & calendar | "Remind me to call Sam tomorrow at 3 pm", "What's on my calendar?", "Add lunch to my calendar Friday at noon" | Handled on this Mac with no model; adding anything needs your approval |
 | Switch sessions | "Open the Demo thread", "Pull up the session we just started" | Local T3 sidebar click (needs Computer Use in Background or Drive); other harnesses read the latest reply aloud |
-| Control the screen | "Start recording a new voice memo", "Scroll down", "Click the next page link" | Opt-in Computer Use; a wake-word task starts after one click, single-step actions finish quietly, double-Esc stops immediately |
+| Control the screen | "Start recording a new voice memo", "Scroll down", "Click the next page link" | Opt-in Computer Use; a wake-word task starts after one approval, single-step actions finish quietly, double-Esc stops immediately |
 | Studio & local tools | "Studio mode on", "Git status", "What's my spend?" | Local mic/DAW gating and spend summary; Git status after [local tool setup](#local-tools) |
 
 **First run.** Setup opens on first launch. It explains Microphone and Speech Recognition before macOS asks, then checks your mic, the wake word and push-to-talk. Computer Use, Drive and Cloud Vision stay off unless you choose them. Choose **Finish setup…** in the menu bar to come back later, or **Run setup again…** in Settings → General. If you update from an earlier version with Background or Drive turned on, that mode pauses until you finish setup once. Your saved settings stay. Say **"Hey Jarvis"** and tell him what you want to start working on — or ask what time it is for an instant local test. The orange microphone indicator stays on while Jarvis listens.
@@ -68,11 +74,13 @@ Saying “cancel” or pressing Esc works every time. To let a spoken yes approv
 - **Hold Control–Space** for as long as you talk. Pauses and long requests are fine until you let go.
 - Say **“Let me think out loud”** or choose **Think out loud** in the menu. Pause as often as you like. Finish with “that's it”, “that's all” or “goodbye”, click **Done**, or press Control–Space. Jarvis then asks where it goes. Say “send it to Demo”, “a new Codex thread in Demo”, “the header thread”, “answer it” or “keep going”. After two quiet minutes he stops listening, keeps your words and asks.
 
-**Stay on the call.** Say “stay on the call” or choose it in the menu to leave Jarvis open while you work, with no wake word between requests. The bubble and a phone icon in the menu bar show that he is listening. End it with “goodbye”, “that's it”, “that's all” or **End call**. Muting, Studio mode, sleep, a settings change and 30 minutes without a word end it too. Esc only stops the current reply. Jarvis answers anyone he hears, including a TV, and with a cloud brain selected those words go to that provider and count toward the daily cap. Sending, saving and paying need a click on a call, even if you let a spoken yes approve wake-word requests. Inside a call, “let me think out loud” works the same way, and its “that's it” ends only the thought.
+**Type instead of talking.** Press push-to-talk with Shift (Control–Shift–Space unless you changed it) or choose **Type to Jarvis** in the menu. Return sends and Esc closes the box. It takes the same requests as your voice, including “send it to Demo”. Jarvis answers on screen without a sound, and VoiceOver reads the answer. It works while the mic is paused, in Studio mode, during a recording and without microphone permission, and answering never turns a paused mic back on. Computer Use still needs its usual permissions, and opening the box stops a computer task that is running. When Jarvis asks for approval, press ⌘Return to confirm or Esc to cancel. Pressing the same shortcut during any question gives its buttons the keyboard.
+
+**Stay on the call.** Say “stay on the call” or choose it in the menu to leave Jarvis open while you work, with no wake word between requests. The bubble and a phone icon in the menu bar show that he is listening. End it with “goodbye”, “that's it”, “that's all” or **End call**. Muting, Studio mode, sleep, a settings change and 30 minutes without a word end it too. Esc only stops the current reply. Jarvis answers anyone he hears, including a TV, and with a cloud brain selected those words go to that provider and count toward the daily cap. Sending, saving and paying need the Confirm button on a call, even if you let a spoken yes approve requests. Inside a call, “let me think out loud” works the same way, and its “that's it” ends only the thought.
 
 Nothing goes to an agent until you approve it. Your words stay in the bubble until you send or discard them. Once Jarvis has answered them, your next request clears them, unless it says where to send them. A message to an agent can hold 10,000 characters, about twelve minutes of talking. Esc stops listening and keeps the words.
 
-**Shortcuts & DAWs.** Hold Control–Space to talk or tap it and pause when done. If macOS switches input sources, pick Control–J or Option–J in Jarvis Settings. Option–M pauses or resumes listening. Pausing stops the mic and keeps the menu bar icon visible. Option–S toggles Studio mode while recording or tracking. You can keep using voice commands with a DAW in front (Ableton Live, Logic Pro, GarageBand, Pro Tools, FL Studio, REAPER, Cubase, Studio One, Bitwig Studio or Reason). Jarvis auto-mutes for a DAW only while that DAW actively uses audio input and **Mute while another app uses the mic** is on, and keeps heavy local Qwen loads paused while a DAW, Blender, Unreal Editor or DaVinci Resolve is open. You do not need the full edition or version number to launch an app (“Open up Ableton”, “Open Logic”, “Open FL Studio”, “Open Pro Tools”, “Open GarageBand”). Esc cancels a turn.
+**Shortcuts & DAWs.** Hold Control–Space to talk or tap it and pause when done. If macOS switches input sources, pick Control–J or Option–J in Jarvis Settings. Option–M pauses or resumes listening. Pausing stops the mic and keeps the menu bar icon visible. Option–S toggles Studio mode while recording or tracking. Adding Shift to push-to-talk opens the [typing box](#what-you-can-say). You can keep using voice commands with a DAW in front (Ableton Live, Logic Pro, GarageBand, Pro Tools, FL Studio, REAPER, Cubase, Studio One, Bitwig Studio or Reason). Jarvis auto-mutes for a DAW only while that DAW actively uses audio input and **Mute while another app uses the mic** is on, and keeps heavy local Qwen loads paused while a DAW, Blender, Unreal Editor or DaVinci Resolve is open. You do not need the full edition or version number to launch an app (“Open up Ableton”, “Open Logic”, “Open FL Studio”, “Open Pro Tools”, “Open GarageBand”). Esc cancels a turn.
 
 **On screen.** The bubble shows everything Jarvis heard, with his answer under it. Scroll if it is long. It stays after he finishes so you can check for missed words, until you click **Close**, start another request, or leave Jarvis idle for five minutes. Stop cancels the current reply or computer task and keeps the conversation. End clears the conversation and follow-up timer. End, New chat, muting and Esc during a turn also clear the bubble. The HUD stays visible for finished timers. The menu bar has the same End call control. Jarvis stays open and listens for its wake word. Reopen Jarvis from Applications or Spotlight to see the current turn or confirmation. When idle, Jarvis opens Settings instead.
 
@@ -113,6 +121,18 @@ My change: also recognize "Atlas" and "Hey Atlas" as wake phrases.
 
 You can also ask for an app nickname, a different shortcut or a CLI bridge. Use a [coding agent](#coding-agents) for tasks and a local tool for simple read-only queries. You handle macOS permission prompts and enter optional keys directly in Settings.
 
+## Tell Jarvis how to talk and who you are
+
+Open **Settings → Your instructions → Edit instructions…**. A short text file opens in TextEdit. Write plain sentences, one idea per line, such as “Call me Sam” or “When I say the site, I mean my Demo project.” Save it and your next request uses it, with every brain.
+
+- Everyone starts with two lines about short, honest answers. Change or delete them. Lines that start with `#` are notes for you, and Jarvis skips them.
+- Jarvis uses the first 2,000 characters, up to the last whole line that fits. Settings shows how much is in use.
+- The file can change tone, names and what Jarvis knows about you. It cannot change what needs your approval, what he may open or control, or where your words go. Those rules are in the code.
+- It stays on this Mac unless you pick a cloud brain. Then it goes to that provider with each request, so leave out passwords and private details.
+- Computer Use steps and local tool answers do not use it. An empty file turns it off. If you delete the file, Jarvis writes the starter again the next time he opens.
+
+The file is `~/Library/Application Support/Jarvis/instructions.txt`.
+
 ## Connect only what you need
 
 - **Better local macOS voice (recommended)**. Default compact macOS voices sound robotic. For a natural, instant, free local voice (and cleaner confirmations and fallback speech), download **Lee (Premium)** or **Zoe (Premium)** on macOS 26+: open **System Settings → Accessibility → Read & Speak** (Voice), click the **ⓘ** button next to the voice styles, search **Premium** (or **Lee** / **Zoe**), and download it. Then restart Jarvis and pick it under **Settings → Speech**.
@@ -122,6 +142,15 @@ You can also ask for an app nickname, a different shortcut or a CLI bridge. Use 
 - **Cloud replies**. In Settings → Brain, save a provider key and select a model. Test checks the model list. The selected provider receives the request text, recent dialogue and coding session titles and status. Enabling Gemini Natural Voice also sends reply text to Google, even with a local brain. The estimated $1 daily cap covers replies, speech and vision and survives a restart and resets at local midnight. Check provider billing for actual charges.
 - **Computer Use**. Off by default; once enabled in Settings it persists across restarts until you turn it off. Dry-run and Guide use Screen Recording. Background and Drive also need Accessibility and Input Monitoring. Grant both under **Settings → Permissions**. macOS may ask you to quit and reopen Jarvis. Drive requires a separate toggle and posts real mouse and keyboard events. Test in a scratch document first. “Open Chrome” launches the app directly. “Open Launchpad and click Atlas” asks Computer Use to plan steps. Drive asks before opening an app you did not name, right-clicking, double-clicking or taking other risky steps. Use the app name or a configured alias. The prompt identifies the active app, the live control when available and the reason for confirmation. See [Approving requests](#approving-requests).
 - **Cloud Vision** is off by default. Select Claude or Gemini, enable Computer Use, grant Screen Recording and Accessibility, then turn on **Allow cloud vision**. Each visual step sends a JPEG of the controlled app, control labels and your goal to that provider. Jarvis blacks out detected password fields and blocks uploads if Accessibility inspection fails or reaches its traversal limit before finishing. Other visible text, images and account details may be included. Close sensitive windows first. With Cloud Vision off, screenshot planning requires you to select Qwen or explicitly ask for it. Jarvis can still use Apple for text-only Accessibility steps.
+
+### Your accounts and their terms
+
+Jarvis starts the coding tools you installed and signed in to yourself. He never sees, stores or reuses those sign-ins. A provider key you paste in Settings is different: it stays in your Keychain and goes only to that provider. Each provider's terms apply to what you do through Jarvis. This is our reading of their pages on December 20, 2026, not legal advice.
+
+- **Gemini API key.** Google offers it to adults for professional or business use. On the free tier Google may use what you send to improve its products, and people may read it. Use a paid key for anything private. [Gemini API terms](https://aistudio.google.com/docs/terms)
+- **Antigravity.** Jarvis runs the unmodified `agy` tool you installed, and Google's terms allow another program to call it. They do not allow using the Antigravity sign-in inside another program, or sharing one plan between people. [Antigravity terms](https://antigravity.google/terms)
+- **Codex.** `codex exec` is OpenAI's own way to run Codex from a script, and it uses the sign-in you already have. OpenAI recommends an API key for automation. [Codex sign-in](https://learn.chatgpt.com/docs/auth)
+- **Claude Code.** You sign in to the unmodified Claude Code yourself. An app may not offer that sign-in or pass on your plan. [Claude Code terms](https://code.claude.com/docs/en/legal-and-compliance)
 
 ### Choose how Jarvis routes a turn
 
@@ -147,7 +176,7 @@ For `claude`, `codex` and `agy`, Jarvis checks `~/.local/bin`, `/opt/homebrew/bi
 
 Say “Start a task in Demo to check the build.” If you omit the project, Jarvis checks the active project, then the most recently updated unsettled top-level thread that matches a configured project, then the only configured project. If it still needs a name, Jarvis asks and keeps your task for one retry. Say “most recent” to use the latest matching project or the first configured project if none matches. Naming an agent by voice leaves the picker unchanged. T3 also accepts “Spin up a new T3 thread in Demo with Codex to check the build.” T3 maps Codex to Astra, Claude to Opus and Gemini to Neon, the default. You can also name Sonnet, Fable, Haiku, Hydrogen, Helium or Carbon.
 
-Check the target and full message on the HUD, then click Confirm to dispatch once. If you used push-to-talk, you can say “confirm” instead. If the message exceeds 25 words, Jarvis reads only the first 25 and requires a click. Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
+Check the target and full message on the HUD, then click Confirm to dispatch once. If you used push-to-talk, you can say “yes” instead. If the message exceeds 25 words, Jarvis reads only the first 25 aloud and the rest stays on screen. See [Approving requests](#approving-requests). Cancel or let the request expire to send nothing. Local-only mode blocks every start and reply.
 
 Say “Open T3 Code” to bring T3 Code forward. With **T3 Code** (open source) in Background or Drive, say “Open the Demo thread” or “Pull up the thread we just started” to select a visible sidebar entry locally with Accessibility (no screenshot). With **Claude Code**, **Codex CLI**, **Antigravity** or a **Custom JSON CLI** (such as Cursor, Hermes or OpenCode), saying “Pull up the session we just started” or “Open the Demo session” reads that session's latest reply aloud locally (and brings Antigravity forward when installed). Jarvis matches titles or configured project aliases only inside projects you added under **Settings → Coding agents**.
 

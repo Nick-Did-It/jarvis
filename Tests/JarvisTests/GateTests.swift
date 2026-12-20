@@ -57,6 +57,28 @@ struct ShortcutGateTests {
     #expect(evaluate(open, gate("com.apple.Notes")) == .allow)
   }
 
+  @Test func jarvisNeverPressesHisOwnShortcuts() {
+    // Push-to-talk would let a web page open the mic as if a person had pressed the key.
+    for mods: Set<Modifier> in [[.control], [.control, .shift]] {
+      for role in ["AXTextField", "AXGroup", "AXButton"] {
+        #expect(evaluate(.keyCombo(key: .space, modifiers: mods), gate("app", .init(role: role))) == .deny(.blocked))
+      }
+    }
+  }
+
+  @Test func theShortcutsItMayNotPressFollowSettings() {
+    var custom = gate("app", .init(role: "AXTextField"))
+    custom.hotkeys = [Hotkey(37, 2048), Hotkey(46, 2048), Hotkey(1, 2048)]
+    for mods: Set<Modifier> in [[.option], [.option, .shift]] {
+      #expect(evaluate(.keyCombo(key: .l, modifiers: mods), custom) == .deny(.blocked))
+    }
+    #expect(evaluate(.keyCombo(key: .space, modifiers: [.control]), custom) == .allow)
+    // The same key with other modifiers is somebody else's shortcut.
+    for mods: Set<Modifier> in [[], [.shift], [.option, .command]] {
+      #expect(evaluate(.keyCombo(key: .l, modifiers: mods), custom) == .allow)
+    }
+  }
+
   @Test func spaceAsksWhereItPressesSomething() {
     let space = UIAction.keyCombo(key: .space, modifiers: [])
     for role in ["AXButton", "AXCheckBox", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXWebArea"] {

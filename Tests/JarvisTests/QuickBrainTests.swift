@@ -9,7 +9,7 @@ private final class QuickFake: QuickLanguageBrain, @unchecked Sendable {
   var quick = RouterDecisionSnapshot("reply", "Paris.")
   var failure: Error?
   var quickCalls = 0, fullCalls = 0
-  func quickDecision(_ text: String) async throws -> RouterDecisionSnapshot {
+  func quickDecision(_ text: String, personal: String) async throws -> RouterDecisionSnapshot {
     quickCalls += 1
     if let failure { throw failure }
     return quick
