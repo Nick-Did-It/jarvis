@@ -109,8 +109,6 @@ extension Orchestrator {
   func route(_ spoken: String) {
     let parsed = parseTier0(
       spoken, customFolders: m.config.customFolders, tools: m.config.effectiveTools)
-    if m.thought.isEmpty, ThoughtAnswer.parse(spoken, asked: false) != nil { m.thought = answeredThought }
-    answeredThought = ""
     var about = m.thought.isEmpty ? nil : ThoughtAnswer.parse(spoken, asked: false)
     if about == nil, !m.thought.isEmpty, case .passThrough = parsed,
       thoughtAskedUntil.map({ Instant.now < $0 }) == true
@@ -118,6 +116,8 @@ extension Orchestrator {
       about = ThoughtAnswer.parse(spoken, asked: true)
     }
     thoughtAskedUntil = nil
+    if about == nil, thoughtAnswered { m.thought = "" }
+    thoughtAnswered = false
     // "Answer it" hands the thought to the brain as the request.
     let text = about == .answer ? m.thought : spoken
     if about == .answer {
@@ -182,7 +182,7 @@ extension Orchestrator {
             return
           }
           if RecognitionPolicy.isTimeQuestion(text) {
-            if about == .answer { setAnsweredThoughtAside() }
+            thoughtAnswered = about == .answer
             say("It's " + Date().formatted(date: .omitted, time: .shortened) + ".")
             return
           }
@@ -237,7 +237,8 @@ extension Orchestrator {
             try await command(.runTool(name: name, query: query), request: text)
           case .openThread(let ref): try await openThread(ref)
           case .read(let ref): try await command(.t3Read(ref))
-          case .reply(let reply):
+          case .reply(let reply), .unavailable(let reply):
+            if about == .answer, case .reply = result { thoughtAnswered = true }
             if ctx.placesHeldMessage, BrainRouter.asksWhichThread(reply) {
               thoughtAskedUntil = .now + .seconds(60)
             }
@@ -258,7 +259,6 @@ extension Orchestrator {
           case .status: try await command(.t3Status(.all), request: override ? nil : text)
           case .computer(let goal): await control(goal)
           }
-          if about == .answer, !Task.isCancelled { setAnsweredThoughtAside() }
         }
       } catch {
         guard !Task.isCancelled else { return }

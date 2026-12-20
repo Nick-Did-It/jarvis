@@ -22,7 +22,7 @@ struct BrainRouterTests {
     brain.available = false
     #expect(
       try await router(brain).route("hi", context: .init())
-        == .reply(
+        == .unavailable(
           "Apple on-device model is unavailable right now. Say ask Qwen to use Ollama explicitly."))
     // Explicit "ask Qwen ..." invokes Ollama and obeys the resource gate.
     #expect(
@@ -30,12 +30,12 @@ struct BrainRouterTests {
         == .reply("fallback"))
     #expect(
       try await router(brain, deny: true).route("ask qwen summarize this", context: .init())
-        == .reply("Local model is blocked because a render is running."))
+        == .unavailable("Local model is blocked because a render is running."))
     brain.available = true
     brain.errors = [.guardrail]
     #expect(
       try await router(brain).route("hi", context: .init())
-        == .reply("I can't do that one locally."))
+        == .unavailable("I can't do that one locally."))
     #expect(await server.unloads == 1)
     brain.errors = [.overflow]
     #expect(try await router(brain).route("hi", context: .init()) == .reply("local"))
@@ -205,7 +205,7 @@ struct BrainSettingsTests {
     }
     #expect(
       try await blocked.route("hello", context: .init(), choice: .ollamaQwen)
-        == .reply("Local model is blocked because a render is running."))
+        == .unavailable("Local model is blocked because a render is running."))
     #expect(await server.unloads == 1)
   }
 }
@@ -512,18 +512,18 @@ struct CloudBrainTests {
     for choice: BrainChoice in [.claudeHaiku, .geminiFlash] {
       #expect(
         try await router.route("why", context: .init(), choice: choice)
-          == .reply("Add your \(choice.provider!) API key in Settings, or switch brain."))
+          == .unavailable("Add your \(choice.provider!) API key in Settings, or switch brain."))
     }
     let rejected = CloudBrainClient(spend: spend, stub: CloudStub.self) { _ in "reject-me" }
     let paid = BrainRouter(FakeBrain(), FakeServer(), cloud: rejected)
     #expect(
       try await paid.route("why", context: .init(), choice: .claudeHaiku)
-        == .reply(CloudError.http(401).spoken))
+        == .unavailable(CloudError.http(401).spoken))
     #expect(await spend.today() == 0)
     _ = await spend.reserve(1, cap: 1)
     #expect(
       try await paid.route("why", context: .init(), choice: .geminiFlash)
-        == .reply("Daily cloud cap reached. Switch brain or raise the cap in Settings."))
+        == .unavailable("Daily cloud cap reached. Switch brain or raise the cap in Settings."))
   }
 }
 

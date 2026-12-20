@@ -83,8 +83,8 @@ import JarvisT3
     streamed = false, generating = false, firstTokenRecorded = false
   private var unrevealed = [String]()
   var lastReplyLocal = false
-  /// A thought the brain has answered. Only the request right after it can still send it somewhere.
-  var answeredThought = ""
+  /// The brain answered the thought, so a request about something else may let it go.
+  var thoughtAnswered = false
   /// Words from before recognition last started, and how long a bare name still answers the
   /// question about them.
   var thoughtPrefix = "", thoughtOrigin = TurnOrigin.roomAudio, thoughtAskedUntil: Instant?,
@@ -131,7 +131,6 @@ import JarvisT3
       // "Which project?" may still hold a copy of the discarded words.
       if !m.thought.isEmpty { _ = conversation.takeDraft("cancel", projects: []) }
       m.thought = ""
-      answeredThought = ""
       m.bubble = Bubble()
       if m.state.hasActiveTurn {
         abortTurn()
@@ -449,8 +448,10 @@ import JarvisT3
       conversation.touch(at: now)
     }
     if m.state == .listening, idleSince.duration(to: now) >= .seconds(300),
-      sessionStart.map({ $0.duration(to: now) >= .seconds(300) }) ?? !m.bubble.isEmpty
+      sessionStart.map({ $0.duration(to: now) >= .seconds(300) }) ?? (!m.bubble.isEmpty || thoughtAnswered)
     {
+      if thoughtAnswered { m.thought = "" }
+      thoughtAnswered = false
       resetSession()
       windows.refresh()
     }
@@ -672,7 +673,6 @@ import JarvisT3
   }
   func resetSession(clearCache: Bool = false) {
     sessionStart = nil
-    answeredThought = ""
     apple.resetSession()
     conversation.clear()
     // Drop session bodies and handles together. An old refresh can only update its old cache.
@@ -967,7 +967,7 @@ import JarvisT3
     case .bareWake:
       event(.bareWake)
     case .route(let routed) where ThoughtPhrase.rest(routed) != nil:
-      beginThought(trigger.origin, keeping: m.thought)
+      beginThought(trigger.origin, keeping: unansweredThought)
       recognitionEndedWhileThinking(routed, words: closedWords)
     case .route(let routed):
       m.bubble.hear(routed, turn: cfg.turn, exact: true)

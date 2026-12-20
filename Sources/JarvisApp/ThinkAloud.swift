@@ -9,7 +9,7 @@ extension Orchestrator {
     if case .capturing = m.state {} else { turn() }
     // Words from the room stay room audio, whoever adds to them later.
     thoughtOrigin = earlier.isEmpty ? origin : max(thoughtOrigin, origin)
-    answeredThought = ""
+    thoughtAnswered = false
     // "Which project?" was about the shorter version.
     if !earlier.isEmpty { _ = conversation.takeDraft("cancel", projects: []) }
     thoughtPrefix = earlier
@@ -24,10 +24,13 @@ extension Orchestrator {
     event(.thoughtBegan(origin))
   }
 
+  /// A new thought adds to the words still waiting, not to ones that already have an answer.
+  var unansweredThought: String { thoughtAnswered ? "" : m.thought }
+
   /// Switches a running capture over when the request opens with the phrase.
   func opensThought(_ text: String, _ origin: TurnOrigin) -> Bool {
     guard ThoughtPhrase.rest(text) != nil else { return false }
-    beginThought(origin, keeping: m.thought)
+    beginThought(origin, keeping: unansweredThought)
     hearThought(text, words: asr.closedWords)
     return true
   }
@@ -99,15 +102,6 @@ extension Orchestrator {
       thoughtRestartedAt = .now
       begin(0, .now)
     }
-  }
-
-  /// An answered thought is an ordinary request from here on. It is set aside instead of dropped,
-  /// because "the cloud is unreachable" is an answer too.
-  func setAnsweredThoughtAside() {
-    guard m.pending == nil, !conversation.hasDraft else { return }
-    answeredThought = m.thought
-    m.thought = ""
-    windows.refresh()
   }
 
   private func askAboutThought(_ question: String) {

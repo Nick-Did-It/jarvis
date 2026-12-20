@@ -3,6 +3,7 @@ import JarvisCore
 
 public enum Route: Sendable, Equatable {
   case reply(String)
+  case unavailable(String)  // no brain could answer, and why
   case pending(PendingAction.Kind)
   case chooseProject(Preset, String)
   case tool(name: String, query: String)
@@ -295,7 +296,7 @@ public actor BrainRouter {
         let decision = try JSONDecoder().decode(RouterDecisionSnapshot.self, from: Data(raw.utf8))
         return try validate(decision, input, context)
       } catch let e as ResourceDenied {
-        return .reply("Local model is blocked because " + e.reason.message + ".")
+        return .unavailable("Local model is blocked because " + e.reason.message + ".")
       }
     }
     let simple = context.heldMessage == nil && context.exchanges.isEmpty
@@ -349,15 +350,15 @@ public actor BrainRouter {
           case .missing, .cap: await badge(.local)
           default: break
           }
-          return .reply(error.spoken)
+          return .unavailable(error.spoken)
         }
         throw error
       }
     }
     await badge(.local)
     if !(await brain.isAvailable) {
-      if strictLocalOnly { return .reply("Apple on-device model is unavailable right now.") }
-      return .reply(
+      if strictLocalOnly { return .unavailable("Apple on-device model is unavailable right now.") }
+      return .unavailable(
         "Apple on-device model is unavailable right now. Say ask Qwen to use Ollama explicitly.")
     }
     for attempt in 0...1 {
@@ -380,7 +381,7 @@ public actor BrainRouter {
         return result
       } catch ErrorCode.overflow where attempt == 0 { brain.resetSession() } catch ErrorCode
         .guardrail
-      { return .reply("I can't do that one locally.") }
+      { return .unavailable("I can't do that one locally.") }
     }
     throw ErrorCode.overflow
   }
