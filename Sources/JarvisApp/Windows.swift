@@ -10,8 +10,7 @@ import SwiftUI
 @MainActor final class AppModel: ObservableObject {
   @Published var state = AudioState.muted(.permissionMissing)
   @Published var caption = "Starting"
-  @Published var heard = ""
-  @Published var reply = ""
+  @Published var bubble = Bubble()
   @Published var problem = ""
   @Published var lastNotice = ""
   @Published var timerNotice = ""
@@ -52,6 +51,7 @@ import SwiftUI
   var dismissTimers: (() -> Void)?
   var stop: (() -> Void)?
   var endCall: (() -> Void)?
+  var closeBubble: (() -> Void)?
   var canEnd: Bool { state.hasActiveTurn }
   var canStop: Bool {
     switch state {
@@ -256,6 +256,25 @@ struct StatusView: View {
 }
 struct HUD: View {
   @ObservedObject var m: AppModel
+  /// Every word of the latest request, with the answer under it.
+  private var conversation: some View {
+    var bubble = m.bubble, waiting = false
+    switch m.state {
+    case .capturing(_, let turn): if !bubble.belongs(to: turn) { bubble = Bubble() }
+    case .speaking(_, followUpAfter: false):
+      bubble = Bubble()
+      bubble.say(m.lastNotice, turn: 0)
+    case .speaking: waiting = bubble.reply.isEmpty
+    default: break
+    }
+    return VStack(alignment: .leading, spacing: 8) {
+      if !bubble.heard.isEmpty { Text(bubble.heard).foregroundStyle(.secondary) }
+      if waiting { Text("Preparing voice…") }
+      if !bubble.reply.isEmpty { Text(bubble.reply) }
+    }
+    .font(.callout).fixedSize(horizontal: false, vertical: true)
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
   var body: some View {
     VStack(spacing: 10) {
       HStack(spacing: 8) {
@@ -276,24 +295,22 @@ struct HUD: View {
           Button("End") { m.endCall?() }
             .buttonStyle(.bordered)
             .controlSize(.small)
+        } else if m.pending == nil && !m.bubble.isEmpty {
+          Button("Close") { m.closeBubble?() }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
         }
       }
       TimerBanner(m: m)
-      if m.pending == nil && !m.state.isMuted && (m.state.hasActiveTurn || !m.problem.isEmpty) {
-        Group {
-          if m.state == .listening && !m.problem.isEmpty {
-            Text(m.problem).lineLimit(3)
-          } else if case .speaking = m.state {
-            Text(m.reply.isEmpty ? "Preparing voice…" : m.reply)
-              .lineLimit(4).truncationMode(.head)
-          } else if m.canStop {
-            Text(m.reply.isEmpty ? m.heard : m.reply)
-              .foregroundStyle(m.reply.isEmpty ? .secondary : .primary)
-              .lineLimit(4).truncationMode(.head)
-          } else {
-            Text(m.heard).foregroundStyle(.secondary).lineLimit(2).truncationMode(.head)
-          }
-        }.font(.callout).multilineTextAlignment(.center).frame(minHeight: 54, maxHeight: 76)
+      if m.pending == nil && !m.state.isMuted {
+        if m.state == .listening && !m.problem.isEmpty {
+          Text(m.problem).font(.callout).lineLimit(3).frame(minHeight: 54)
+        } else if m.state.hasActiveTurn || !m.bubble.isEmpty {
+          ViewThatFits(in: .vertical) {
+            conversation
+            ScrollView { conversation }.defaultScrollAnchor(.bottom)
+          }.frame(minHeight: m.state.hasActiveTurn ? 54 : nil, maxHeight: 210)
+        }
       }
       if let pending = m.pending {
         ViewThatFits(in: .vertical) {
@@ -727,12 +744,19 @@ private final class ConfirmationPanel: NSPanel {
     model.updateSpend()
     if let b = item.button { popover.show(relativeTo: b.bounds, of: b, preferredEdge: .minY) }
   }
+  private var fitted = Bubble()
+  /// The bubble grows with the text, checked on the 4 Hz tick instead of on every word.
+  func fit() {
+    if panel.isVisible, fitted != model.bubble { refresh() }
+  }
   func refresh() {
+    fitted = model.bubble
     panel.confirming = model.pending != nil
     item.button?.image = NSImage(
       systemSymbolName: model.symbol, accessibilityDescription: model.label)
     switch model.state {
-    case .listening where !panel.confirming && model.problem.isEmpty && model.timerNotice.isEmpty,
+    case .listening where !panel.confirming && model.problem.isEmpty && model.timerNotice.isEmpty
+      && model.bubble.isEmpty,
       .muted where !panel.confirming && model.timerNotice.isEmpty:
       panel.orderOut(nil)
     default:

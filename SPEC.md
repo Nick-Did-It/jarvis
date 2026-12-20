@@ -138,7 +138,8 @@ Pipeline:
 `SpeechRecognizerLoop` (SFSpeechRecognizer, saved English locale, default `en-US`):
 - `request.requiresOnDeviceRecognition = true` always for every locale. Only English locales with `supportsOnDeviceRecognition == true` on this Mac are offered; if a saved locale stops being available, Jarvis falls back to `en-US` without overwriting the saved choice. If on-device recognition is unavailable, wake and voice input are disabled (`ErrorCode.asrOnDeviceUnavailable`), PTT shows "on-device speech unavailable". Never fall back to server recognition.
 - `shouldReportPartialResults = true`, `addsPunctuation = false`, `taskHint = .dictation`.
-- One `SFSpeechRecognitionTask` per segment. Finish with `endAudio()`, cancel with `task.cancel()`.
+- One `SFSpeechRecognitionTask` per capture. Finish with `endAudio()`, cancel with `task.cancel()`.
+- The recognizer closes a segment after about 1.5 s of quiet, attaches `speechRecognitionMetadata` with real word times, then restarts its text from nothing. `SegmentJoiner` joins the segments of a capture. The final result delivers the last closed segment again, so a segment that overlaps it replaces it. While `.listening`, segments are not joined, so room talk before the wake word is dropped.
 
 Mic indicator: while `.listening`, the engine runs and macOS shows the orange dot. That is expected. Mute and Studio mode stop the engine so the dot goes off.
 

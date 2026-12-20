@@ -380,7 +380,9 @@ extension Orchestrator {
       let usage = await m.spend.usage()
       try Task.checkCancellation()
       say(usage.summary, localOnly: true)
-    case .stop, .goQuiet: event(.escape)
+    case .stop, .goQuiet:
+      m.bubble = Bubble()
+      event(.escape)
     case .mute: event(.muteToggled)
     case .studio(let on):
       if on { event(.studioManualToggled) } else { say("Studio mode is already off.") }

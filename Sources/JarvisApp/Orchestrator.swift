@@ -81,6 +81,7 @@ import JarvisT3
   private(set) var turnOrigin = TurnOrigin.roomAudio
   var pendingInput: ConfirmInput?, tail = [String](), lastReply: String?, partial = "",
     streamed = false, generating = false, firstTokenRecorded = false
+  private var unrevealed = [String]()
   var lastReplyLocal = false
   var lastRefresh = Instant.now, lastPoll = Instant.now, sessionStart: Instant?
   var routeUsed = RouteBadge.local {
@@ -119,6 +120,10 @@ import JarvisT3
       windows.refresh()
     }
     m.stop = { [weak self] in self?.endTurn(clearSession: false) }
+    m.closeBubble = { [weak self] in
+      self?.m.bubble = Bubble()
+      self?.windows.refresh()
+    }
     m.endCall = { [weak self] in self?.endTurn(clearSession: true) }
     m.newChat = { [weak self] in self?.event(.doubleEscape) }
     m.mute = { [weak self] in self?.event(.muteToggled) }
@@ -387,7 +392,11 @@ import JarvisT3
       startEngine()
     }
     deliverNotices(now)
-    if let start = sessionStart, start.duration(to: now) >= .seconds(300) { resetSession() }
+    if let start = sessionStart, start.duration(to: now) >= .seconds(300), !m.state.hasActiveTurn {
+      resetSession()
+      windows.refresh()
+    }
+    windows.fit()
     if let end = finalDeadline, end <= now { failedRecognition() }
     if let quiet = partialQuietDeadline, quiet <= now {
       partialQuietDeadline = nil
@@ -462,7 +471,6 @@ import JarvisT3
     firstTokenRecorded = false
     revealTask?.cancel()
     revealTask = nil
-    m.reply = ""
     generating = false
     // A noise burst alone must never re-arm control.
   }
@@ -474,6 +482,7 @@ import JarvisT3
         if !m.setup.usedPushToTalk { m.setup.usedPushToTalk = true }
         abortTurn()
         turn()
+        m.bubble = Bubble()
         kill.reset()
         cfg.pttStart = .now
         clock.record(.pttDown)
@@ -499,6 +508,8 @@ import JarvisT3
       event(.doubleEscape)
     } else {
       if tapActive, !m.setup.sawEsc { m.setup.sawEsc = true }
+      // With the monitor running, Esc arrives from every app. Only a live turn takes it.
+      if m.state.hasActiveTurn { m.bubble = Bubble() }
       abortTurn()
       event(.escape)
     }
@@ -515,6 +526,7 @@ import JarvisT3
       m.problem = ""
       m.state = new
     }
+    asr.joinsSegments = new != .listening
     if case .capturing = new {
       audio.capturing = true
       if old != new { audio.hang = RecognitionPolicy.captureHangMs(partial, state: new) }
@@ -588,13 +600,17 @@ import JarvisT3
       cache = T3StatusCache(runner)
       Task { await old.clear() }
     }
-    m.reply = ""
+    m.bubble = Bubble()
     lastReply = nil
     tail = []
   }
   func revealSpokenChunk(_ chunk: String, duration: Double) {
     revealTask?.cancel()
+    // An alert is not an answer, so it must not replace the last request.
+    guard m.state.takesVoiceInterruption else { return }
+    if !unrevealed.isEmpty { m.bubble.say(unrevealed.joined(separator: " "), turn: cfg.turn) }
     let words = chunk.split(whereSeparator: \.isWhitespace).map(String.init)
+    unrevealed = words
     guard !words.isEmpty else { return }
     let speed = m.config.effectiveVoice == .gemini ? max(0.85, m.config.speechRate) : 1.0
     let total = max(0.25, (duration / speed) * 0.92)
@@ -602,8 +618,8 @@ import JarvisT3
     revealTask = Task { @MainActor [weak self] in
       for (idx, word) in words.enumerated() {
         guard let self, !Task.isCancelled else { return }
-        let next = self.m.reply.isEmpty ? word : self.m.reply + " " + word
-        self.m.reply = String(next.suffix(240))
+        self.unrevealed.removeFirst()
+        self.m.bubble.say(word, turn: self.cfg.turn)
         if idx + 1 < words.count {
           try? await Task.sleep(for: .milliseconds(stepMs))
         }
@@ -613,6 +629,7 @@ import JarvisT3
   func stopSpeech() {
     revealTask?.cancel()
     revealTask = nil
+    unrevealed = []
     audio.speechEnded()
     if sink.isSpeaking {
       clock.record(.bargeInEvent)
@@ -625,7 +642,6 @@ import JarvisT3
     abortTurn()
     if clearSession { resetSession() }
     m.countdown = 0
-    m.reply = ""
     event(.escape)
   }
   func interrupt() {
@@ -689,7 +705,6 @@ import JarvisT3
     partialQuietDeadline = nil
     asr.cancel()
     partial = ""
-    m.heard = ""
   }
   func endRecognition() {
     guard started != nil else { return }
@@ -766,13 +781,13 @@ import JarvisT3
       started = .now
       turn()
       clock.record(.vadStart)
-      m.heard = trimmed
       event(.vadStart)
+      m.bubble.hear(trimmed, turn: cfg.turn)
       partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout())
       return
     }
     if case .capturing = m.state {
-      m.heard = trimmed
+      m.bubble.hear(trimmed, turn: cfg.turn)
       if changed {
         audio.hang = RecognitionPolicy.captureHangMs(trimmed, state: m.state)
         partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout())
@@ -789,7 +804,8 @@ import JarvisT3
       clock.record(.wakeMatched)
       if !m.setup.heardWake { m.setup.heardWake = true }
       prefetch()
-      m.heard = wake.remainder ?? ""
+      m.bubble = Bubble()
+      m.bubble.hear(trimmed, turn: cfg.turn)
       event(.wakeMatched(remainder: wake.remainder))
       partialQuietDeadline = Instant.now.advanced(
         by: RecognitionPolicy.partialTimeout(bareWake: wake.remainder == nil))
@@ -827,6 +843,7 @@ import JarvisT3
     case .bareWake:
       event(.bareWake)
     case .route(let routed):
+      m.bubble.hear(routed, turn: cfg.turn)
       event(.transcriptFinal(routed, audioStart: time))
     case .ignore:
       event(.escape)
@@ -872,7 +889,7 @@ import JarvisT3
     }
     lastReply = text
     lastReplyLocal = localOnly
-    m.reply = ""
+    m.bubble.restartReply()
     event(.replyReady)
     clock.record(.ttsFirstChunkQueued)
     if m.config.effectiveVoice == .gemini && !localOnly {
