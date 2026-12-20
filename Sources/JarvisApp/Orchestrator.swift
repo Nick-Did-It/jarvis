@@ -65,12 +65,15 @@ import JarvisT3
   private var harnessConfig: Config
   private var updateTask: Task<Void, Never>?
   private var lastUpdateAttempt: Date?
-  var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget()
+  var cfg = AudioConfig(), clock = TurnClock(1), esc = DoubleEscDetector(), budget = WakeBudget(),
+    engineRecovery = EngineRecovery()
+  private var workspaceObservers = [NSObjectProtocol]()
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
   private(set) var vadActive = false
   var timers = VoiceTimers()
+  private var captureNeedsWake = false
   var agents = AgentWatch(), announced: ThreadSummary?, notices = NoticeQueue(),
     idleSince = Instant.now
   // Set with every routed transcript, from how that capture began.
@@ -132,6 +135,15 @@ import JarvisT3
     }
     m.confirm = { [weak self] id, input in self?.answer(id, input) }
     audio.onBargeIn = { [weak self] in self?.interrupt() }
+    let nc = NSWorkspace.shared.notificationCenter
+    workspaceObservers = [
+      nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) {
+        [weak self] _ in MainActor.assumeIsolated { self?.engineRecovery.noteWillSleep() }
+      },
+      nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) {
+        [weak self] _ in MainActor.assumeIsolated { self?.engineRecovery.noteDidWake(at: .now) }
+      },
+    ]
     audio.onFrames = { [weak self] frames, _ in self?.asr.append(frames) }
     audio.onEvent = { [weak self] event, time in self?.vad(event, time) }
     audio.onLevel = { [weak self] peak in
@@ -205,10 +217,13 @@ import JarvisT3
       cfg.voiceProcessing = audio.usingVoiceProcessing
       m.activeMic = audio.activeMicName
       m.activeChannels = audio.activeChannels
-      m.caption = "Ready. Say \"Jarvis\" or use push-to-talk."
+      if m.state == .listening { m.caption = "Ready. Say \"Jarvis\" or use push-to-talk." }
     } catch {
       m.state = .muted(.permissionMissing)
-      m.caption = "Microphone unavailable."
+      m.caption =
+        audio.selectedMicMissing
+        ? "Selected microphone disconnected. Reconnect it or choose another in Settings."
+        : "Microphone unavailable."
       DiagnosticsLog.error(cfg.turn, .audio)
     }
   }
@@ -287,10 +302,8 @@ import JarvisT3
       (audio.voiceProcessing != m.config.voiceProcessing || audio.micUID != m.config.micUID
         || audio.micChannel != m.config.micChannel)
       && audio.engine.isRunning
-    let keepCache = harnessConfig.harnessKind == .t3 && m.config.harnessKind == .t3
-      && harnessConfig.projects == m.config.projects && harnessConfig.t3Path == m.config.t3Path
-      && harnessConfig.strictLocalOnly == m.config.strictLocalOnly
-    event(.doubleEscape, preserveCache: keepCache)
+    let keepCache = HarnessKind.canReuseT3Cache(from: harnessConfig, to: m.config)
+    event(.doubleEscape)
     if restart { audio.stop() }
     configure()
     studio.update()
@@ -319,8 +332,15 @@ import JarvisT3
       m.updateSpend()
       prefetch()
     }
-    if m.state == .listening && !audio.engine.isRunning {
+    if engineRecovery.shouldRestart(
+      state: m.state, engineRunning: audio.engine.isRunning, studioBlocked: studio.cause != nil,
+      lastFrame: audio.lastFrameAt, startedAt: audio.startedAt, now: now)
+    {
       cancelRecognition()
+      if case .speaking = m.state { stopSpeech(); event(.escape) }
+      else if case .capturing = m.state { event(.escape) }
+      else if case .followUp = m.state { event(.escape) }
+      audio.stop()
       startEngine()
     }
     deliverNotices(now)
@@ -336,15 +356,17 @@ import JarvisT3
         endRecognition()
       }
     }
-    if m.state == .listening, vadActive, let quietUntil, now >= quietUntil {
-      // A new VAD start during cooldown won't fire again until the next silence.
+    if m.state == .listening, vadActive, started == nil, finalDeadline == nil, asr.available,
+      audio.engine.isRunning, quietUntil.map({ now >= $0 }) ?? true
+    {
+      // Resume wake listening after cooldown, ASR failure, or budget pause while sound continues.
       startWakeWindow(now)
     }
     if let start = started {
       if case .listening = m.state {
-        switch budget.window(start: start, now: now, vadActive: vadActive) {
+        switch budget.window(start: start, now: now, vadActive: vadActive, partial: partial) {
         case .keep: break
-        case .restart: begin(400, now)
+        case .restart(let preRollMs): begin(preRollMs, now)
         case .cancel: cancelRecognition()
         }
       } else if case .followUp = m.state {
@@ -441,7 +463,7 @@ import JarvisT3
   func updateEscape() {
     keys.arm(m.state.needsEscapeHotkey(tapActive: tapActive, overlayVisible: executor.visible))
   }
-  func event(_ e: AudioEvent, preserveCache: Bool = false) {
+  func event(_ e: AudioEvent) {
     let old = m.state
     if case .followUp = old, e == .vadStart { kill.reset() }
     let (new, effects) = reduce(old, e, now: .now, config: cfg)
@@ -452,6 +474,7 @@ import JarvisT3
     }
     if case .capturing = new {
       audio.capturing = true
+      if old != new { audio.hang = RecognitionPolicy.captureHangMs(partial, state: new) }
     } else {
       audio.capturing = false
       audio.hang = new == .listening ? 750 : 1100
@@ -486,7 +509,7 @@ import JarvisT3
         kill.engage()
         release?()
         stopSpeech()
-        purge(preserveCache: preserveCache)
+        purge()
         clock.record(.killDone)
       case .mark(let mark, _): clock.record(mark)
       }
@@ -511,7 +534,7 @@ import JarvisT3
     apple.resetSession()
     conversation.clear()
     // Drop session bodies and handles together. An old refresh can only update its old cache.
-    if clearCache || harnessConfig.harnessKind != .t3 {
+    if clearCache || !HarnessKind.canReuseT3Cache(from: harnessConfig, to: m.config) {
       let old = cache
       if harnessConfig.harnessKind != m.config.harnessKind {
         agents = AgentWatch()
@@ -578,13 +601,15 @@ import JarvisT3
     cancelRecognition()
     Task { await brain.stop() }
   }
-  func purge(preserveCache: Bool = false) {
+  func purge(clearCache: Bool = false) {
     abortTurn()
     onConfirmed?(false)
     onConfirmed = nil
     m.pending = nil
     pendingInput = nil
-    resetSession(clearCache: !preserveCache)
+    let previous = cache
+    resetSession(clearCache: clearCache)
+    if previous === cache { Task { await previous.cancelRefresh() } }
     audio.clear()
     vadActive = false
     quietUntil = nil
@@ -592,14 +617,18 @@ import JarvisT3
     partial = ""
   }
   func shutdown() {
+    for obs in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(obs) }
+    workspaceObservers = []
     updateTask?.cancel()
     kill.engage()
     release?()
-    purge()
+    purge(clearCache: true)
     audio.stop()
   }
   func begin(_ ms: Int, _ t: Instant) {
     cancelRecognition()
+    if case .capturing(.pushToTalk, _) = m.state { audio.openEchoGate() }
+    captureNeedsWake = m.state == .listening
     started = t
     // Rolling a wake window must preserve the start of the ambient sound.
     if m.state != .listening { soundStart = t }
@@ -611,6 +640,7 @@ import JarvisT3
     } catch { failedRecognition() }
   }
   func cancelRecognition() {
+    captureNeedsWake = false
     started = nil
     finalDeadline = nil
     partialQuietDeadline = nil
@@ -700,7 +730,10 @@ import JarvisT3
     }
     if case .capturing = m.state {
       m.heard = trimmed
-      if changed { partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout()) }
+      if changed {
+        audio.hang = RecognitionPolicy.captureHangMs(trimmed, state: m.state)
+        partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout())
+      }
       return
     }
     if case .confirming = m.state {
@@ -730,6 +763,8 @@ import JarvisT3
     default: break
     }
     let time = started ?? soundStart ?? .now
+    let needsWake = captureNeedsWake
+    let lastPartial = partial
     cancelRecognition()
     clock.record(.asrFinal)
     if case .confirming = m.state {
@@ -745,13 +780,14 @@ import JarvisT3
       return
     }
     guard case .capturing = m.state else { return }
-    let wake = WakeMatcher().match(text)
-    if wake != nil && wake?.remainder == nil {
+    switch WakeBudget.finalAction(for: text, partial: lastPartial, requiresWake: needsWake) {
+    case .bareWake:
       event(.bareWake)
-      return
+    case .route(let routed):
+      event(.transcriptFinal(routed, audioStart: time))
+    case .ignore:
+      event(.escape)
     }
-    let routed = wake != nil ? WakeMatcher.stripPrefix(text) : text
-    event(.transcriptFinal(routed, audioStart: time))
   }
   func finished(_ t: UInt32) {
     guard t == cfg.turn else { return }
@@ -866,7 +902,7 @@ import JarvisT3
         let receipt = try await runner.dispatch(p, input: input, context: context, kill: kill)
         clock.record(.t3CliEnd)
         try Task.checkCancellation()
-        let acknowledgement = conversation.recordDelivery(p)
+        let acknowledgement = conversation.recordDelivery(p, startedThreadID: receipt.threadId)
         switch p.kind {
         case .t3Send(let plan):
           if m.config.harnessKind != .t3, let project = await cache.project(for: plan.thread),
@@ -875,6 +911,15 @@ import JarvisT3
           } else {
             try await remember(plan.thread)
           }
+        case .t3Start(let plan) where p.harnessKind == .t3:
+          // The receipt verifies delivery. The slower list is only for follow-up references.
+          say(acknowledgement, localOnly: true)
+          if let id = receipt.threadId, let thread = await cache.startedThread(id, in: plan.project) {
+            try Task.checkCancellation()
+            conversation.attachStartedThread(thread)
+          }
+          if !Task.isCancelled { prefetch() }
+          return
         case .t3Start(let plan):
           if let threadID = receipt.threadId {
             let thread = await cache.startedThread(threadID, in: plan.project)

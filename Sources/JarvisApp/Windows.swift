@@ -29,7 +29,7 @@ import SwiftUI
   @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
   let installedVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.7")!
+    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.8")!
   @Published var checkingUpdates = false
   @Published var updateStatus: UpdateStatus?
   var checkUpdates: (() -> Void)?

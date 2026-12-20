@@ -22,6 +22,54 @@ struct HarnessTests {
     PendingAction(.t3Start(.init(demo, .astra, prompt)), harnessKind: kind, origin: .pushToTalk)
   }
 
+  @Test func preserveT3SummariesOnlyForAnUnchangedHarness() throws {
+    let original = try config(.t3)
+    #expect(HarnessKind.canReuseT3Cache(from: original, to: original))
+    var next = original
+    next.speechRate = 1.1
+    #expect(HarnessKind.canReuseT3Cache(from: original, to: next))
+    next = original
+    next.strictLocalOnly.toggle()
+    #expect(!HarnessKind.canReuseT3Cache(from: original, to: next))
+    #expect(!HarnessKind.canReuseT3Cache(from: next, to: original))
+    next = original
+    next.t3Path += "-other"
+    #expect(!HarnessKind.canReuseT3Cache(from: original, to: next))
+    next = original
+    next.projects = []
+    #expect(!HarnessKind.canReuseT3Cache(from: original, to: next))
+    for kind in HarnessKind.allCases where kind != .t3 {
+      let other = try config(kind)
+      #expect(!HarnessKind.canReuseT3Cache(from: original, to: other))
+      #expect(!HarnessKind.canReuseT3Cache(from: other, to: original))
+      #expect(!HarnessKind.canReuseT3Cache(from: other, to: other))
+    }
+  }
+
+  @Test func startReceiptCanBeAcknowledgedBeforeTheThreadArrives() throws {
+    let list = try threads()
+    let action = start(.t3)
+    var chat = Conversation()
+    let acknowledgement = chat.recordDelivery(action, startedThreadID: list[0].threadId)
+    #expect(acknowledgement == "Started in demo.")
+    #expect(chat.activeThread == nil && chat.activeProject == demo)
+    var cleared = chat, followUp = chat, replaced = chat, selected = chat
+    cleared.clear()
+    followUp.touch()
+    _ = replaced.recordDelivery(action, startedThreadID: list[1].threadId)
+    selected.activeThread = list[1]
+    cleared.attachStartedThread(list[0])
+    followUp.attachStartedThread(list[0])
+    replaced.attachStartedThread(list[0])
+    selected.attachStartedThread(list[0])
+    #expect(cleared.activeThread == nil && cleared.activeProject == nil)
+    #expect(followUp.activeThread == list[0] && replaced.activeThread == nil)
+    #expect(selected.activeThread == list[1])
+    chat.attachStartedThread(list[0])
+    replaced.attachStartedThread(list[1])
+    #expect(chat.activeThread == list[0] && replaced.activeThread == list[1])
+  }
+
   @Test func oldConfig() throws {
     let old = #"{"t3Path":"/opt/t3","projects":[{"name":"app","path":"/work","aliases":["demo"]}]}"#
     let saved = try JSONDecoder().decode(Config.self, from: Data(old.utf8))
