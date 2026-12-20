@@ -278,8 +278,14 @@ extension Orchestrator {
     let allowed = await confirmed(
       .ui(.openApp(label), .launch, app: label, target: nil), goal: request)
     try Task.checkCancellation()
-    if !allowed { audio.play(.cancel) }
-    return allowed
+    guard allowed else {
+      audio.play(.cancel)
+      return false
+    }
+    // Stay in this turn while the app opens, so new sound cannot start another one.
+    m.state = .thinking(turn: cfg.turn)
+    updateEscape()
+    return true
   }
 
   private func stream(_ part: String, turn: UInt32) {
