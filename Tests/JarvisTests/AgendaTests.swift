@@ -72,6 +72,30 @@ struct AgendaParserTests {
     }
   }
 
+  // Apple's detector skips these words and would pick the morning.
+  @Test func morningAndEveningWordsSetTheTime() {
+    let evening = day(0, 17, 30) > now ? day(0, 17, 30) : day(1, 17, 30)
+    #expect(parse("remind me to call Sam at 5:30 in the evening") == reminder("call Sam", evening))
+    for (text, expected): (String, AgendaRequest) in [
+      ("remind me to call Sam tomorrow at 5:30 in the evening", reminder("call Sam", day(1, 17, 30))),
+      ("remind me tomorrow at seven in the evening to call Sam", reminder("call Sam", day(1, 19))),
+      ("remind me to call Sam tomorrow at 2 in the afternoon", reminder("call Sam", day(1, 14))),
+      ("remind me to call Sam tomorrow at 12:30 in the afternoon", reminder("call Sam", day(1, 12, 30))),
+      ("remind me to call Sam tomorrow at 7 in the morning", reminder("call Sam", day(1, 7))),
+      ("remind me to call Sam tomorrow at 8 o'clock at night", reminder("call Sam", day(1, 20))),
+      ("remind me to call Sam tomorrow night at 8", reminder("call Sam", day(1, 20))),
+      ("remind me to call Sam at 8 tomorrow night", reminder("call Sam", day(1, 20))),
+      ("remind me to call Sam tomorrow at 3:15 a.m.", reminder("call Sam", day(1, 3, 15))),
+      ("remind me to take 2 in the morning", reminder("take 2 in the morning", nil)),
+    ] { #expect(parse(text) == expected, "\(text)") }
+    for text in ["remind me to call Sam tomorrow at 12 at night", "remind me to call Sam at 1 tonight",
+      "remind me to call Sam tonight at 2", "remind me to call Sam at 3:15 tomorrow night",
+      "remind me to call Sam tomorrow at 11 in the afternoon",
+      "remind me to call Sam tomorrow at 2 in the evening"] {
+      #expect(parse(text) == .unclear(.time), "\(text)")
+    }
+  }
+
   @Test func clearTimesStillWork() {
     for (text, expected): (String, AgendaRequest) in [
       ("remind me to call Sam tomorrow morning at 9", reminder("call Sam", day(1, 9))),
