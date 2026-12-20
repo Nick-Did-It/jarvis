@@ -562,7 +562,7 @@ public protocol InputPoster: AnyObject {           // CGEventActuator; FakeInput
 - Image path: `CGImage` → downscale to max 1280 px long edge → JPEG `Data` in RAM → base64 → request body to `127.0.0.1` → released. Never written to disk.
 - **No disk persistence** of audio, transcripts, prompts, replies, task history, screenshots or thread text. Conversation memory clears after five idle minutes, on New chat, mute, kill, settings changes and quit.
 - Allowed disk writes, nothing else:
-  1. `~/Library/Application Support/Jarvis/config.json`: settings only (hotkeys, voice id, modes, project list, customFolders, lockFiles, timeouts).
+  1. `~/Library/Application Support/Jarvis/config.json`: settings only (hotkeys, voice id, modes, project list, customFolders, lockFiles, timeouts). Beside it, `instructions.txt` holds the starter until the person edits it. Jarvis never writes it again.
   2. `~/Library/Logs/Jarvis/latency-YYYY-MM-DD.csv`: numbers and metric/error names only (7.2), 7-day rotation.
   3. Login Keychain stores user-saved API keys.
 - No `print`, `NSLog`, `os_log` or `Logger` anywhere except `DiagnosticsLog`, which logs numbers only.
@@ -724,7 +724,7 @@ Pass:
 7. With the wake word, ask for a Drive task in TextEdit. One click starts it, and moving the mouse away does not pause it.
 8. "Close this window". Confirm pill appears; let it time out. Window stays open.
 9. 1Password front, then a Safari login page with the password field focused: each request is refused, no capture.
-10. Disk: `touch /tmp/jarvis-marker` before step 3; after step 9 run `find ~/Library ~/Documents "$TMPDIR" -newer /tmp/jarvis-marker -iname '*jarvis*'`. Only `config.json` and the latency CSV appear. Grep the CSV for anything not matching the 7.2 regex: none. Optional: `sudo fs_usage -w -f filesys <pid>` during steps 3–6 shows writes only to those two paths.
+10. Disk: `touch /tmp/jarvis-marker` before step 3; after step 9 run `find ~/Library ~/Documents "$TMPDIR" -newer /tmp/jarvis-marker -iname '*jarvis*'`. Only `config.json`, `usage.json`, the latency CSV and, on a first launch, `instructions.txt` appear. Grep the CSV for anything not matching the 7.2 regex: none. Optional: `sudo fs_usage -w -f filesys <pid>` during steps 3–6 shows writes only to those paths.
 
 **D. Long requests and the call**
 1. Start a request with the wake word, pause for about 1.5 s in the middle and finish it. The bubble shows every word from both halves.

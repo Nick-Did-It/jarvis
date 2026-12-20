@@ -202,6 +202,30 @@ public enum ConfigStore {
   private static let file = URL(
     filePath: NSHomeDirectory() + "/Library/Application Support/Jarvis/config.json")
   public static let usageFile = file.deletingLastPathComponent().appending(path: "usage.json")
+  private static let instructionsFile = file.deletingLastPathComponent().appending(path: "instructions.txt")
+  static func instructions(from url: URL) -> PersonalInstructions {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return .init() }
+    defer { try? handle.close() }
+    return .init(String(decoding: (try? handle.read(upToCount: 65_536)) ?? Data(), as: UTF8.self))
+  }
+  /// Read for every request, so an edit counts right away.
+  public static func instructions() -> PersonalInstructions { instructions(from: instructionsFile) }
+  /// Writes the starter if there is no file. One that exists, even an empty one, is left alone.
+  @discardableResult static func prepareInstructions(at url: URL) throws -> URL {
+    try privateDirectory(url.deletingLastPathComponent())
+    let fd = open(url.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+    guard fd >= 0 else {
+      guard errno == EEXIST else { throw ErrorCode.unavailable }
+      return url
+    }
+    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    try handle.write(contentsOf: Data(PersonalInstructions.starter.utf8))
+    try handle.close()
+    return url
+  }
+  @discardableResult public static func prepareInstructions() throws -> URL {
+    try prepareInstructions(at: instructionsFile)
+  }
   static func loadUsage(from url: URL) -> DailyUsage? {
     guard let data = try? Data(contentsOf: url),
       let usage = try? JSONDecoder().decode(DailyUsage.self, from: data),

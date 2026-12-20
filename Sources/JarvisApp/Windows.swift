@@ -44,6 +44,22 @@ import SwiftUI
   @Published var updateStatus: UpdateStatus?
   var checkUpdates: (() -> Void)?
 
+  @Published var instructionsStatus = ""
+  func refreshInstructions() {
+    let written = ConfigStore.instructions()
+    let used = "\(written.text.count.formatted()) of \(PersonalInstructions.limit.formatted()) characters"
+    instructionsStatus = written.isCut ? "Too long. Jarvis uses only the first \(used)."
+      : written.text.isEmpty ? "Nothing in use." : used + " in use."
+  }
+  func editInstructions() {
+    guard let file = try? ConfigStore.prepareInstructions() else {
+      instructionsStatus = "Couldn’t create the file."
+      return
+    }
+    NSWorkspace.shared.open([file], withApplicationAt: URL(filePath: "/System/Applications/TextEdit.app"),
+      configuration: NSWorkspace.OpenConfiguration())
+  }
+
   func openReleases() {
     guard !config.strictLocalOnly, case .available = updateStatus else { return }
     NSWorkspace.shared.open(CloudBrainClient.releasesPageURL)
@@ -542,6 +558,16 @@ struct SettingsView: View {
         )
         .font(.caption).fixedSize(horizontal: false, vertical: true)
       }
+      Section("Your instructions") {
+        Text("Tell Jarvis how to talk and what to know about you, in plain sentences. It works with every brain, and changes count from your next request.")
+          .fixedSize(horizontal: false, vertical: true)
+        HStack {
+          Button("Edit instructions…") { m.editInstructions() }
+          Text(m.instructionsStatus).font(.caption).foregroundStyle(.secondary)
+        }
+        Text("They can’t change what needs your approval, what Jarvis may control, or where your words go. With a cloud brain, they go to that provider with each request.")
+          .font(.caption).fixedSize(horizontal: false, vertical: true)
+      }
       Section("Speech") {
         MicPicker(m: m)
         SpeechLocalePicker(m: m)
@@ -824,6 +850,7 @@ final class ConfirmationPanel: NSPanel {
       self.model.refreshSpeechLocales()
       self.model.refreshApps?()
       self.model.refreshKeys()
+      self.model.refreshInstructions()
       self.settings.makeKeyAndOrderFront(nil)
     }
     m.settings = { [weak m] in

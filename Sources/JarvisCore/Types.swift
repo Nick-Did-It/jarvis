@@ -72,6 +72,8 @@ public struct Msg: Encodable, Sendable {
 }
 public struct BrainContext: Sendable {
   public var harnessKind = HarnessKind.t3
+  /// What the person wrote in their instructions file.
+  public var personal = ""
   /// The exact words for an agent, already spoken. They replace the model's copy and never enter a prompt.
   public var heldMessage: String?
   /// This request only says where the held message goes.

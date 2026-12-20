@@ -14,7 +14,10 @@ import JarvisT3
     coordinator.start()
   }
   func applicationDidBecomeActive(_ notification: Notification) {
-    if coordinator?.windows.settings.isVisible == true { model.refreshLoginItem() }
+    if coordinator?.windows.settings.isVisible == true {
+      model.refreshLoginItem()
+      model.refreshInstructions()
+    }
   }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
     sender.activate(ignoringOtherApps: true)
@@ -114,6 +117,7 @@ import JarvisT3
   func start() {
     wireControl()
     if !m.config.driveEnabled && m.config.mode == .drive { m.config.mode = .dryRun }
+    _ = try? ConfigStore.prepareInstructions()
     m.refreshApps = { [weak self] in
       self?.index = Task.detached(priority: .utility) { AppIndex() }
     }

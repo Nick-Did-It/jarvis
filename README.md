@@ -121,6 +121,18 @@ My change: also recognize "Atlas" and "Hey Atlas" as wake phrases.
 
 You can also ask for an app nickname, a different shortcut or a CLI bridge. Use a [coding agent](#coding-agents) for tasks and a local tool for simple read-only queries. You handle macOS permission prompts and enter optional keys directly in Settings.
 
+## Tell Jarvis how to talk and who you are
+
+Open **Settings → Your instructions → Edit instructions…**. A short text file opens in TextEdit. Write plain sentences, one idea per line, such as “Call me Sam” or “When I say the site, I mean my Demo project.” Save it and your next request uses it, with every brain.
+
+- Everyone starts with two lines about short, honest answers. Change or delete them. Lines that start with `#` are notes for you, and Jarvis skips them.
+- Jarvis uses the first 2,000 characters, up to the last whole line that fits. Settings shows how much is in use.
+- The file can change tone, names and what Jarvis knows about you. It cannot change what needs your approval, what he may open or control, or where your words go. Those rules are in the code.
+- It stays on this Mac unless you pick a cloud brain. Then it goes to that provider with each request, so leave out passwords and private details.
+- Computer Use steps and local tool answers do not use it. An empty file turns it off. If you delete the file, Jarvis writes the starter again the next time he opens.
+
+The file is `~/Library/Application Support/Jarvis/instructions.txt`.
+
 ## Connect only what you need
 
 - **Better local macOS voice (recommended)**. Default compact macOS voices sound robotic. For a natural, instant, free local voice (and cleaner confirmations and fallback speech), download **Lee (Premium)** or **Zoe (Premium)** on macOS 26+: open **System Settings → Accessibility → Read & Speak** (Voice), click the **ⓘ** button next to the voice styles, search **Premium** (or **Lee** / **Zoe**), and download it. Then restart Jarvis and pick it under **Settings → Speech**.

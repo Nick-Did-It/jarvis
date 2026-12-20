@@ -201,6 +201,7 @@ extension Orchestrator {
             && choice != .ollamaQwen
           ctx.projects = checkedProjects
           ctx.harnessKind = m.config.harnessKind
+          ctx.personal = ConfigStore.instructions().text
           ctx.apps = await index.value.names
           ctx.tools = m.config.effectiveTools
           ctx.threadLines = Status.promptLines(ctx.threads)
