@@ -159,10 +159,7 @@ extension Orchestrator {
             say(rest.joined(separator: " "), localOnly: true)
             return
           }
-          let cleanText = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
-          if [
-            "what time is it", "whats the time", "what time is it right now", "tell me the time",
-          ].contains(cleanText) {
+          if RecognitionPolicy.isTimeQuestion(text) {
             say("It's " + Date().formatted(date: .omitted, time: .shortened) + ".")
             return
           }

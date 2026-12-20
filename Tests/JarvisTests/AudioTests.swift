@@ -104,6 +104,21 @@ struct WakeMatcherTests {
   }
 }
 struct EnergyVADTests {
+  @Test func timeQuestionsShareTheExactLocalPhrases() {
+    let wake = AudioState.capturing(.wake, turn: 1)
+    for phrase in ["what time is it", "what's the time", "what time is it right now", "tell me the time"] {
+      for text in [phrase, "Hey Jarvis, " + phrase + "?"] {
+        #expect(RecognitionPolicy.isTimeQuestion(text))
+        #expect(RecognitionPolicy.captureHangMs(text, state: wake) == 1000)
+        #expect(RecognitionPolicy.captureHangMs(text, state: .capturing(.pushToTalk(hold: true), turn: 1)) == 2200)
+      }
+    }
+    for text in ["what time is it in Tokyo", "tell me the time tomorrow", "ask it what time is it"] {
+      #expect(!RecognitionPolicy.isTimeQuestion(text))
+      #expect(RecognitionPolicy.captureHangMs(text, state: wake) == 2200)
+    }
+  }
+
   @Test func fastCaptureOnlyForCompleteLocalCommands() {
     let wake = AudioState.capturing(.wake, turn: 1)
     for text in ["Hey Jarvis, what's waiting?", "mute", "repeat", "Jarvis, please say that again",
