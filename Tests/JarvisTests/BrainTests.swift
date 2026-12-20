@@ -525,7 +525,7 @@ private struct ReadLauncher: ProcessLauncher {
   func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil)
     async throws -> ProcessResult
   {
-    #expect(args == ["thread", "show", "--messages", "1", "--json", "id-2"])
+    #expect(args == ["thread", "show", "--messages", "10", "--json", "id-2"])
     #expect(stdin == nil)
     return try .init(0, fixture("t3-thread-show.json"))
   }

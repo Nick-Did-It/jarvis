@@ -28,6 +28,7 @@ public enum VoiceEngine: String, Codable, CaseIterable, Sendable {
 
 public struct Config: Codable, Equatable, Sendable {
   public var localFirstRouting = false
+  public var voiceConfirmOnWake = false
   public var strictLocalOnly = false
   public var checkUpdatesWeekly = false
   public var lastUpdateCheck: Date?
@@ -66,7 +67,7 @@ public struct Config: Codable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey {
     case checkUpdatesWeekly, lastUpdateCheck
     case harnessKind, harnessPath, customHarness
-    case localFirstRouting, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
+    case localFirstRouting, voiceConfirmOnWake, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
     case brainChoice, dailyBudgetUSD, voiceEngine, geminiVoice, voiceID, micUID, driveEnabled, mode,
       singleApp, timeout,
       voiceProcessing,
@@ -76,7 +77,10 @@ public struct Config: Codable, Equatable, Sendable {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     let def = Config()
     localFirstRouting = (try? c.decodeIfPresent(Bool.self, forKey: .localFirstRouting)) ?? false
-    strictLocalOnly = (try? c.decodeIfPresent(Bool.self, forKey: .strictLocalOnly)) ?? false
+    voiceConfirmOnWake = (try? c.decodeIfPresent(Bool.self, forKey: .voiceConfirmOnWake)) ?? false
+    // A damaged value must not switch cloud access back on. Only a missing key means off.
+    strictLocalOnly = c.contains(.strictLocalOnly)
+      ? (try? c.decode(Bool.self, forKey: .strictLocalOnly)) ?? true : false
     checkUpdatesWeekly = (try? c.decodeIfPresent(Bool.self, forKey: .checkUpdatesWeekly)) ?? false
     lastUpdateCheck = try? c.decodeIfPresent(Date.self, forKey: .lastUpdateCheck)
     speechRate = Self.rate((try? c.decodeIfPresent(Double.self, forKey: .speechRate)) ?? 1)

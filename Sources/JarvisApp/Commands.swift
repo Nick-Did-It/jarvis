@@ -79,6 +79,9 @@ struct AppIndex: Sendable {
   func resolveName(_ name: String) -> String? {
     resolveURL(name)?.deletingPathExtension().lastPathComponent
   }
+  func isNamed(_ url: URL, in request: String) -> Bool {
+    AppResolver.mentions(url, in: request, apps: apps)
+  }
   @discardableResult func open(_ name: String, controlled: Bool = false) async throws -> pid_t {
     guard let url = AppResolver.resolve(name, in: apps, controlled: controlled) else {
       throw ErrorCode.invalid
@@ -219,6 +222,7 @@ extension Orchestrator {
             ask(kind)
           case .open(let name):
             attemptedAppLaunch = true
+            guard try await allowsModelLaunch(name, request: text) else { return }
             try await command(.openApp(name), request: override ? nil : text)
           case .status: try await command(.t3Status(.all), request: override ? nil : text)
           case .computer(let goal): await control(goal)
@@ -258,6 +262,31 @@ extension Orchestrator {
       }
     }
   }
+  /// The model picked this app. Protected apps wait for the user's own words, and an app
+  /// the user never mentioned needs a confirmation.
+  private func allowsModelLaunch(_ name: String, request: String) async throws -> Bool {
+    let index = await index.value
+    try Task.checkCancellation()
+    guard let url = index.resolveURL(name) else { throw ErrorCode.invalid }
+    let label = url.deletingPathExtension().lastPathComponent
+    guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else {
+      say("I only open \(label) when you ask for it by name. Say open \(label).", localOnly: true)
+      return false
+    }
+    if index.isNamed(url, in: request) { return true }
+    let allowed = await confirmed(
+      .ui(.openApp(label), .launch, app: label, target: nil), goal: request)
+    try Task.checkCancellation()
+    guard allowed else {
+      audio.play(.cancel)
+      return false
+    }
+    // Stay in this turn while the app opens, so new sound cannot start another one.
+    m.state = .thinking(turn: cfg.turn)
+    updateEscape()
+    return true
+  }
+
   private func stream(_ part: String, turn: UInt32) {
     guard turn == cfg.turn, generating, !Task.isCancelled else { return }
     if !streamed {
@@ -322,8 +351,16 @@ extension Orchestrator {
   }
 
   func control(_ goal: String, _ action: UIAction? = nil) async {
-    guard m.config.mode != nil else {
+    guard let mode = m.config.mode else {
       say("Computer Use is off.")
+      return
+    }
+    if let action, !action.runsDirectly(in: mode) {
+      if case .scroll = action {
+        say("Scrolling needs Background or Drive mode.")
+      } else {
+        say("Tabs and zoom need Drive mode.")
+      }
       return
     }
     await runComputer(goal, action)
@@ -396,7 +433,9 @@ extension Orchestrator {
     case .readWaitingQuestion(let index):
       let (ctx, _) = try await cache.read(m.config.projects)
       try Task.checkCancellation()
-      guard let t = conversation.listed(index ?? 0, fallback: ctx.threads) else {
+      let question = index.map { conversation.listed($0, fallback: ctx.threads) }
+        ?? conversation.waitingQuestion(in: ctx.threads)
+      guard let t = question else {
         say("No matching question in the projects I could read.")
         return
       }

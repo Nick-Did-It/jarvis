@@ -7,6 +7,35 @@ import Testing
 @testable import JarvisControl
 
 struct PrivacyLintTests {
+  // Covers static, class and multi-line declarations as well as plain methods.
+  static let publicStringAPI = #"public\s+(?:\w+\s+)*func\s[^{]*:\s*String"#
+
+  @Test func logStringLintMatchesEveryDeclarationForm() {
+    func flagged(_ source: String) -> Bool {
+      source.range(of: Self.publicStringAPI, options: .regularExpression) != nil
+    }
+    #expect(flagged("public func log(_ text: String) {"))
+    #expect(flagged("public static func log(_ text: String) {"))
+    #expect(flagged("public static func log(\n  _ turn: UInt32, _ text: String?\n) {"))
+    #expect(!flagged("public static func value(_ t: UInt32, _ v: Double) { append(row(t, v)) }"))
+    #expect(!flagged("static func row(_ t: UInt32) -> String {"))
+  }
+
+  @Test func publicScanCarriesNoNameFingerprints() throws {
+    let script = try String(
+      contentsOf: root.appending(path: "scripts/check-public.sh"), encoding: .utf8)
+    #expect(script.range(of: "[0-9a-f]{64}", options: .regularExpression) == nil)
+  }
+
+  @Test func releaseBuildsUseTheHardenedRuntimeWithoutExceptions() throws {
+    let script = try String(contentsOf: root.appending(path: "scripts/build-app.sh"), encoding: .utf8)
+    #expect(script.contains("sign=(--force --options runtime "))
+    let data = try Data(contentsOf: root.appending(path: "Resources/Jarvis.entitlements"))
+    let keys = try #require(
+      PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Bool])
+    #expect(keys == ["com.apple.security.device.audio-input": true])
+  }
+
   @Test func sources() throws {
     let files = try #require(
       FileManager.default.enumerator(
@@ -48,7 +77,7 @@ struct PrivacyLintTests {
       if name == "SpeechRecognizerLoop.swift" {
         #expect(src.contains("requiresOnDeviceRecognition = true"))
       }
-      if name == "DiagnosticsLog.swift" { forbid(#"public func .*\([^)]*:\s*String"#) }
+      if name == "DiagnosticsLog.swift" { forbid(Self.publicStringAPI) }
     }
     #expect(count > 20)
   }
@@ -326,6 +355,13 @@ extension ComputerStepTests {
     let bundle = "com.t3tools.t3code"
     let installRow = TargetFacts(role: "AXButton", title: "Freefall install evaluation")
     let deployRow = TargetFacts(role: "AXStaticText", title: "Run deploy and publish v0.2.2")
+    for title in ["Continue", "Confirm", "OK"] {
+      for mode in [ComputerUseMode.background, .drive] {
+        #expect(T3Sidebar.canSelect(
+          facts: .init(role: "AXButton", title: title), mode: mode, killEngaged: false,
+          bundleID: bundle, secureInputActive: false))
+      }
+    }
     let deleteButton = TargetFacts(role: "AXButton", title: "Demo", identifier: "delete-thread")
     let secureField = TargetFacts(role: "AXButton", title: "Demo", isSecure: true)
 
@@ -350,5 +386,38 @@ extension ComputerStepTests {
     #expect(!T3Sidebar.canSelect(
       facts: secureField, mode: .background, killEngaged: false, bundleID: bundle,
       secureInputActive: false))
+  }
+}
+
+// Spoken scroll, tab and zoom commands skip the planner in the modes that support them.
+struct DirectActionTests {
+  @Test func supportedModes() {
+    let scroll = UIAction.scroll(dx: 0, dy: -4)
+    let keys = [UIAction.keyCombo(key: .t, modifiers: [.command]),
+      .keyCombo(key: .tab, modifiers: [.control]), .keyCombo(key: .plus, modifiers: [.command])]
+    #expect(scroll.runsDirectly(in: .drive) && scroll.runsDirectly(in: .background))
+    for key in keys { #expect(key.runsDirectly(in: .drive) && !key.runsDirectly(in: .background)) }
+    // Guide and Dry-run never act, so the request stops before any capture or planning.
+    for mode in [ComputerUseMode.guide, .dryRun] {
+      for action in keys + [scroll] { #expect(!action.runsDirectly(in: mode)) }
+    }
+  }
+}
+
+struct TakeoverMovementTests {
+  @Test func movingAwayFromConfirmIsNotATakeover() {
+    let t = Instant.now
+    var filter = MovementFilter()
+    func moved(_ x: Double, _ ms: Int) -> Bool {
+      filter.isTakeover(CGPoint(x: x, y: 0), from: .zero, at: t.advanced(by: .milliseconds(ms)))
+    }
+    #expect(!moved(4, 0))
+    #expect(moved(5, 1))
+    filter.settle(until: t.advanced(by: .seconds(2)))
+    #expect(!moved(400, 100))
+    #expect(!moved(800, 1999))
+    // Still from the settled position once the allowance ends, so a small twitch is not a takeover.
+    #expect(!moved(803, 2000))
+    #expect(moved(820, 2001))
   }
 }

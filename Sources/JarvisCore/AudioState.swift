@@ -26,6 +26,15 @@ public enum CaptureTrigger: Equatable, Sendable {
   case pushToTalk(hold: Bool)
   case followUp, confirmation
 }
+/// Who could have started a turn. Room audio includes the wake word, follow-ups and voice
+/// interruptions, so a video or another person can produce it. Push-to-talk needs a key or click.
+public enum TurnOrigin: Equatable, Sendable { case pushToTalk, roomAudio }
+extension CaptureTrigger {
+  public var origin: TurnOrigin {
+    if case .pushToTalk = self { return .pushToTalk }
+    return .roomAudio
+  }
+}
 public enum BargeSource: Equatable, Sendable { case hotkey, escape, voice }
 
 public enum AudioState: Equatable, Sendable {
@@ -45,6 +54,11 @@ extension AudioState {
     case .muted, .listening: false
     default: true
     }
+  }
+
+  /// Esc is a system-wide hotkey, so claim it only while there is something to cancel.
+  public func needsEscapeHotkey(tapActive: Bool, overlayVisible: Bool) -> Bool {
+    !tapActive && (hasActiveTurn || overlayVisible)
   }
 
   public func shouldReopenHUD(hasPendingAction: Bool) -> Bool {
@@ -73,6 +87,7 @@ extension AudioState {
 
 public enum AudioEvent: Equatable, Sendable {
   case wakeMatched(remainder: String?)
+  case bareWake  // the final transcript held only the wake word
   case pttDown, pttUp, vadStart, vadEnd
   case transcriptFinal(String, audioStart: ContinuousClock.Instant)
   case replyReady, ttsStarted, ttsFinished
@@ -96,7 +111,7 @@ public enum AudioEffect: Equatable, Sendable {
   case speak(String)
   case armEscape, disarmEscape
   case earcon(Earcon)  // .listen .done .cancel .error
-  case route(String, turn: UInt32)
+  case route(String, turn: UInt32, origin: TurnOrigin)
   case resolvePending(confirm: Bool)
   case engageKillSwitch
   case mark(LatencyMark, turn: UInt32)

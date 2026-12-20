@@ -66,7 +66,7 @@ struct ConfirmationGateTests {
       .ui(.typeText(payload), .terminal, app: "Test", target: nil),
       .t3Start(.init(demo, .neon, payload)),
     ] {
-      let p = PendingAction(kind)
+      let p = PendingAction(kind, origin: .pushToTalk)
       #expect(p.confirmationText.contains(payload))
       #expect(p.readback.contains("affirmative, affirmative and affirmative"))
       #expect(p.readback.hasSuffix("Confirm or cancel?"))
@@ -87,11 +87,13 @@ struct ConfirmationGateTests {
 
   @Test func responses() {
     let p = PendingAction(
-      .t3Start(.init(.init("demo", "/"), .opus, "yes " + String(repeating: "go ", count: 30))))
+      .t3Start(.init(.init("demo", "/"), .opus, "yes " + String(repeating: "go ", count: 30))),
+      origin: .pushToTalk)
     #expect(p.readback.contains("New Opus thread in demo"))
     #expect(!p.readback.contains("yes"))
     #expect(p.readback.contains("6 more"))
-    let u = PendingAction(.ui(.keyCombo(key: .w, modifiers: [.command]), .shortcut, app: "Editor", target: nil))
+    let u = PendingAction(.ui(.keyCombo(key: .w, modifiers: [.command]), .shortcut, app: "Editor", target: nil),
+      origin: .pushToTalk)
     #expect(u.readback.contains("command w"))
     for s in ["yes", "yes send it", "send it", "confirm"] {
       #expect(resolve(u, .transcript(s), reprompted: false) == .confirmed)
@@ -460,5 +462,154 @@ struct PrivateStorageTests {
     let link = logs.appending(path: "latency-2026-01-02.csv")
     try fm.createSymbolicLink(at: link, withDestinationURL: settings)
     #expect(throws: ErrorCode.unavailable) { try DiagnosticsLog.openLog(link) }
+  }
+}
+
+// Working behavior that safety changes must leave alone.
+struct SafetyBaselineTests {
+  private func gate(
+    _ id: String = "app", title: String? = nil, _ target: TargetFacts? = nil,
+    mode: ComputerUseMode = .drive
+  ) -> GateContext {
+    .init(mode: mode, killEngaged: false, frontmostBundleID: id, windowTitle: title,
+      target: target, secureInputActive: false, actionsInLastSecond: 0)
+  }
+
+  @Test func ordinaryClicksStayPromptFree() {
+    let point = UIAction.click(.init(bundleID: "app", point: .init(1, 2)), button: .left, count: 1)
+    for role in ["AXTab", "AXRadioButton", "AXTextField", "AXSearchField"] {
+      #expect(evaluate(point, gate("app", .init(role: role))) == .allow)
+    }
+    for label in ["Book", "Look", "Eyes", "Next page", "Inbox", "Continued reading", "Bookmarks"] {
+      for facts in [TargetFacts(role: "AXButton", title: label), .init(role: "AXLink", label: label)] {
+        #expect(evaluate(point, gate("app", facts)) == .allow)
+        #expect(evaluate(.axPress(.init(bundleID: "app", title: label)), gate("app", facts)) == .allow)
+      }
+    }
+  }
+
+  // Substring matching already prompts for these. Record it so it never gets stricter by accident.
+  @Test func knownOverPromptsStaySpokenPrompts() {
+    for label in ["Recorder", "Border color"] {
+      #expect(evaluate(.axPress(.init(bundleID: "app", title: label)),
+        gate("app", .init(role: "AXButton", title: label))) == .confirm(.sensitive))
+    }
+  }
+
+  @Test func navigationKeysStayPromptFree() {
+    for (key, mods): (KeyName, Set<Modifier>) in [
+      (.l, [.command]), (.f, [.command]), (.t, [.command]), (.r, [.command]), (.a, [.command]),
+      (.tab, [.control]), (.tab, [.control, .shift]), (.plus, [.command]), (.minus, [.command]),
+      (.tab, []), (.up, []), (.down, []), (.left, []), (.right, []), (.escape, []),
+    ] {
+      let action = UIAction.keyCombo(key: key, modifiers: mods)
+      #expect(evaluate(action, gate("com.google.Chrome", title: "Docs")) == .allow)
+      #expect(evaluate(action, gate("com.apple.Notes", title: "Ideas")) == .allow)
+    }
+  }
+
+  @Test func typingIntoAnOrdinaryFieldStaysPromptFree() {
+    let field = TargetFacts(role: "AXTextArea", title: "Body")
+    #expect(evaluate(.typeText("Grocery list"), gate("com.apple.Notes", title: "Ideas", field)) == .allow)
+  }
+
+  @Test func shortActionsAcceptASpokenYesAndLongOnesNeedAClick() {
+    func pending(_ words: Int) -> PendingAction {
+      .init(.t3Start(.init(demo, .opus, Array(repeating: "go", count: words).joined(separator: " "))),
+        origin: .pushToTalk)
+    }
+    for word in ["yes", "confirm", "send it"] {
+      #expect(resolve(pending(25), .transcript(word), reprompted: false) == .confirmed)
+      #expect(resolve(pending(26), .transcript(word), reprompted: false) != .confirmed)
+    }
+    #expect(resolve(pending(26), .click(isSynthetic: false), reprompted: false) == .confirmed)
+  }
+
+  @Test func savedSettingsSurviveAnOlderFile() throws {
+    let old = #"""
+      {"mode":"drive","driveEnabled":true,"cloudVisionEnabled":true,"brainChoice":"claudeHaiku",
+       "timeout":15,"voiceProcessing":false,"localFirstRouting":true}
+      """#
+    let config = try JSONDecoder().decode(Config.self, from: Data(old.utf8))
+    #expect(config.mode == .drive && config.driveEnabled && config.cloudVisionEnabled)
+    #expect(config.brainChoice == .claudeHaiku && config.timeout == 15)
+    #expect(!config.voiceProcessing && config.localFirstRouting && !config.strictLocalOnly)
+  }
+
+  @Test func ordinalReadsIndexTheListTheUserHeard() throws {
+    let list = try threads()
+    var chat = Conversation()
+    chat.lastThreads = [list[0], list[2]]
+    #expect(!list[0].waitingForInput && list[2].waitingForInput)
+    #expect(chat.listed(0, fallback: list) == list[0])
+    #expect(chat.listed(1, fallback: list) == list[2])
+  }
+
+  @Test func escapeStaysArmedForEveryActiveTurn() {
+    let config = AudioConfig()
+    for (state, event): (AudioState, AudioEvent) in [
+      (.listening, .wakeMatched(remainder: nil)), (.listening, .pttDown),
+      (.thinking(turn: 1), .replyReady), (.thinking(turn: 1), .actingStarted),
+      (.thinking(turn: 1), .pendingCreated(UUID())), (.followUp(deadline: .now + .seconds(9)), .vadStart),
+    ] {
+      let effects = reduce(state, event, now: .now, config: config).1
+      #expect(effects.contains(.armEscape) && !effects.contains(.disarmEscape))
+    }
+    for (state, event): (AudioState, AudioEvent) in [
+      (.speaking(turn: 1, followUpAfter: false), .ttsFinished), (.acting(turn: 1), .actingEnded),
+      (.thinking(turn: 1), .escape), (.thinking(turn: 1), .muteToggled),
+    ] {
+      let effects = reduce(state, event, now: .now, config: config).1
+      #expect(effects.contains(.disarmEscape) && !effects.contains(.armEscape))
+    }
+  }
+}
+
+struct EscapeHotkeyTests {
+  @Test func onlyWhileSomethingCanBeCancelled() {
+    let busy: [AudioState] = [.capturing(.wake, turn: 1), .thinking(turn: 1), .acting(turn: 1),
+      .speaking(turn: 1, followUpAfter: true), .followUp(deadline: .now),
+      .confirming(UUID(), deadline: .now)]
+    let idle: [AudioState] = [.listening, .muted(.manual), .muted(.studioAuto(.abletonInput)),
+      .muted(.permissionMissing)]
+    for state in busy {
+      #expect(state.needsEscapeHotkey(tapActive: false, overlayVisible: false))
+      // The event tap already sees Esc, and it leaves the key to other apps.
+      #expect(!state.needsEscapeHotkey(tapActive: true, overlayVisible: true))
+    }
+    for state in idle {
+      #expect(!state.needsEscapeHotkey(tapActive: false, overlayVisible: false))
+      #expect(state.needsEscapeHotkey(tapActive: false, overlayVisible: true))
+    }
+  }
+}
+
+struct LocalOnlySettingTests {
+  @Test func aDamagedSwitchStaysLocal() throws {
+    func decode(_ json: String) throws -> Config {
+      try JSONDecoder().decode(Config.self, from: Data(json.utf8))
+    }
+    for value in ["\"yes\"", "1", "0", "null", "{}", "\"\""] {
+      let config = try decode(#"{"brainChoice":"claudeHaiku","strictLocalOnly":"# + value + "}")
+      #expect(config.strictLocalOnly, "\(value)")
+      #expect(config.effectiveBrain == .appleOnDevice && config.brainChoice == .claudeHaiku)
+    }
+    #expect(try !decode(#"{"brainChoice":"claudeHaiku"}"#).strictLocalOnly)
+    #expect(try !decode(#"{"strictLocalOnly":false}"#).strictLocalOnly)
+    #expect(try decode(#"{"strictLocalOnly":true}"#).strictLocalOnly)
+  }
+}
+
+struct WaitingQuestionTests {
+  @Test func readTheQuestionPicksAWaitingThread() throws {
+    let list = try threads()
+    var chat = Conversation()
+    #expect(chat.waitingQuestion(in: list) == list[2])
+    // A full status report lists working threads first.
+    chat.lastThreads = [list[0], list[1], list[2]]
+    #expect(chat.waitingQuestion(in: list) == list[2])
+    chat.lastThreads = [list[0]]
+    #expect(chat.waitingQuestion(in: list) == list[2])
+    #expect(chat.waitingQuestion(in: [list[0], list[1]]) == nil)
   }
 }

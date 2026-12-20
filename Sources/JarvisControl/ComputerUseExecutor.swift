@@ -11,6 +11,7 @@ import JarvisCore
   private var paused: (String, UIAction?, pid_t, Instant, Int)?,
     current: (String, UIAction?, pid_t, Instant, Int)?
   public var active: Bool { current != nil }
+  public var pausedGoal: String? { paused?.0 }
   public var visible: Bool { overlay.visible }
   public var marks: ((LatencyMark) -> Void)?, onHide: (() -> Void)?
   public init(_ broker: PermissionsBroker, _ kill: KillSwitch, _ tap: EventTapMonitor) {
@@ -107,7 +108,9 @@ import JarvisCore
       let action: UIAction
       var isFinal = false
       var captured: CGRect?
-      if let first, mode == .drive || (mode == .background && first.isScroll) {
+      if let first {
+        // A spoken scroll, tab or zoom never falls through to a screenshot or the planner.
+        guard first.runsDirectly(in: mode) else { throw ErrorCode.denied }
         action = first
       } else {
         // T3 message bodies stay local. A Drive request can still leave T3
@@ -275,10 +278,6 @@ extension UIAction {
     case .click, .axPress, .openApp: true
     default: false
     }
-  }
-  fileprivate var isScroll: Bool {
-    if case .scroll = self { return true }
-    return false
   }
   fileprivate var ax: Bool {
     switch self {

@@ -68,7 +68,7 @@ extension Orchestrator {
       guard let self else { return }
       tapActive = false
       event(.doubleEscape)
-      arm(false)
+      updateEscape()
     }
     tap.onTakeover = { [weak self] in
       guard let self, executor.active, m.pending == nil,
@@ -81,14 +81,14 @@ extension Orchestrator {
       say("You've got it.")
     }
     executor.marks = { [weak self] mark in self?.clock.record(mark) }
-    executor.onHide = { [weak self] in if self?.m.state == .listening { self?.arm(false) } }
+    executor.onHide = { [weak self] in if self?.m.state == .listening { self?.updateEscape() } }
   }
   func configureTap() {
     tap.stop()
     tapActive = false
     guard let mode = m.config.mode else {
       broker.disable()
-      arm(false)
+      updateEscape()
       return
     }
     broker.restore(for: mode)
@@ -102,12 +102,27 @@ extension Orchestrator {
     } else if m.warning == warning {
       m.warning = ""
     }
-    arm(false)
+    updateEscape()
+  }
+  func confirmed(_ kind: PendingAction.Kind, goal: String) async -> Bool {
+    await withCheckedContinuation { continuation in
+      onConfirmed = { continuation.resume(returning: $0) }
+      ask(kind, goal: goal)
+    }
   }
   func runComputer(_ goal: String, _ action: UIAction?) async {
     guard broker.authorizedForControl else {
       say("Grant Computer Use in Settings first.")
       return
+    }
+    // "Continue" keeps the rules of the task it resumes.
+    let task = goal == "continue" ? executor.pausedGoal ?? goal : goal
+    if needsStartApproval(task, direct: action != nil, origin: turnOrigin) {
+      guard await confirmed(.control(goal: goal), goal: task) else {
+        if !Task.isCancelled { audio.play(.cancel) }
+        return
+      }
+      guard !Task.isCancelled else { return }
     }
     event(.actingStarted)
     do {
@@ -140,10 +155,7 @@ extension Orchestrator {
           return try await apple.plan(prompt)
         },
         confirm: { [self] pending in
-          let accepted = await withCheckedContinuation { continuation in
-            onConfirmed = { continuation.resume(returning: $0) }
-            ask(pending)
-          }
+          let accepted = await confirmed(pending, goal: task)
           if !Task.isCancelled { event(.actingStarted) }
           return accepted
         })

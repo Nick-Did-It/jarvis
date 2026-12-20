@@ -29,10 +29,12 @@ public struct DoubleEscDetector: Sendable {
 extension PendingAction {
   // The HUD shows every word, even when the spoken preview has to be brief.
   public var confirmationText: String {
-    Self.confirmationText(kind, harness: harnessKind) { $0 } + Self.prompt(requiresClick)
+    let full = Self.confirmationText(kind, harness: harnessKind) { $0 }
+    return full + Self.prompt(click: requiresClick, long: truncated)
   }
-  private static func prompt(_ click: Bool) -> String {
-    click ? " Review the full message and click Confirm or Cancel." : " Confirm or cancel?"
+  private static func prompt(click: Bool, long: Bool) -> String {
+    if long { return " Review the full message and click Confirm, or say cancel." }
+    return click ? " Click Confirm, or say cancel." : " Confirm or cancel?"
   }
   private static func confirmationText(_ kind: Kind, harness: HarnessKind, format: (String) -> String) -> String {
     let s: String
@@ -44,6 +46,8 @@ extension PendingAction {
       s =
         "Reply to '\(p.thread.title)'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
         + ": '\(format(p.message))'."
+    case .ui(.openApp(let name), _, _, _):
+      s = "Open \(name)? It wasn't part of your request."
     case .ui(let action, let risk, let app, let target):
       // A planner's TargetSpec is a selector, never the identity shown to the user.
       let name = [target?.title, target?.label, target?.identifier].compactMap { $0 }
@@ -60,11 +64,19 @@ extension PendingAction {
       default: operation = "interact"
       }
       s = "In \(app), \(risk.rawValue). Allow \(operation) on \(control.isEmpty ? "unknown control" : control)?"
+    case .control(let goal):
+      s = goal == "continue" ? "Resume the paused Computer Use task."
+        : "Start Computer Use: '\(format(goal))'."
     }
     return s
   }
 
-  public init(_ kind: Kind, now: Instant = .now, timeout: Int = 12, harnessKind: HarnessKind = .t3) {
+  /// An action approves by voice only if a physical key or click began the turn, or the user
+  /// relaxed that in Settings. Long messages and payments always need a click.
+  public init(
+    _ kind: Kind, now: Instant = .now, timeout: Int = 12, harnessKind: HarnessKind = .t3,
+    origin: TurnOrigin = .roomAudio, voiceOnWake: Bool = false, goal: String = ""
+  ) {
     self.harnessKind = harnessKind
     self.kind = kind
     id = UUID()
@@ -78,11 +90,29 @@ extension PendingAction {
         + (w.count > 25 ? " …and \(w.count-25) more words" : "")
     }
     let payload = Self.confirmationText(kind, harness: harnessKind, format: brief)
-    requiresClick = truncated
+    self.truncated = truncated
+    requiresClick = truncated || Self.isPayment(kind, goal: goal)
+      || (origin == .roomAudio && !voiceOnWake)
     readback = payload.replacingOccurrences(
       of: #"\b(?:yes|confirm|send[\W_]+it)\b"#, with: "affirmative",
-      options: [.caseInsensitive, .regularExpression]) + Self.prompt(truncated)
+      options: [.caseInsensitive, .regularExpression]) + Self.prompt(click: requiresClick, long: truncated)
   }
+  private static func isPayment(_ kind: Kind, goal: String) -> Bool {
+    switch kind {
+    // Jarvis has no payment path through a coding agent. Its message is only text.
+    case .t3Start, .t3Send: return false
+    case .control(let task): return JarvisCore.isPayment(task) || JarvisCore.isPayment(goal)
+    case .ui(let action, _, _, let target):
+      return JarvisCore.isPayment(goal)
+        || [target?.title, target?.label, target?.identifier, action.target?.title,
+          action.target?.identifier].contains { $0.map(JarvisCore.isPayment) ?? false }
+    }
+  }
+}
+/// Planned tasks can press controls that never prompt, so one started by room audio needs a
+/// click first. So does one that asks to spend money.
+public func needsStartApproval(_ goal: String, direct: Bool, origin: TurnOrigin) -> Bool {
+  !direct && (origin == .roomAudio || isPayment(goal))
 }
 public func confirmation(_ input: ConfirmInput, reprompted: Bool) -> ConfirmOutcome {
   switch input {
@@ -118,24 +148,66 @@ public func isMailApp(_ id: String) -> Bool {
   let s = id.lowercased()
   return mailApps.contains { $0.lowercased() == s } || (s.contains("proton") && s.contains("mail"))
 }
-public let browsers: Set<String> = [
-  "com.apple.Safari", "com.google.Chrome", "company.thebrowser.Browser", "org.mozilla.firefox",
-  "com.openai.atlas", "com.openai.atlas.browser", "com.brave.Browser", "com.microsoft.edgemac",
+// Prefixes cover beta, developer and canary builds of the same browser.
+private let browserFamilies = [
+  "com.apple.safari", "com.google.chrome", "company.thebrowser.", "org.mozilla.firefox",
+  "org.mozilla.nightly", "com.openai.atlas", "com.brave.browser", "com.microsoft.edgemac",
+  "com.vivaldi.", "com.operasoftware.", "app.zen-browser.", "org.chromium.", "com.duckduckgo.",
+  "com.kagi.", "ai.perplexity.comet", "org.torproject.", "io.gitlab.librewolf", "net.waterfox.",
 ]
 public func isBrowser(_ id: String) -> Bool {
-  browsers.contains { $0.caseInsensitiveCompare(id) == .orderedSame }
+  let s = id.lowercased()
+  return browserFamilies.contains(where: s.hasPrefix)
 }
 public let money = [
   "bank", "chase", "paypal", "venmo", "stripe", "coinbase", "robinhood", "schwab", "fidelity",
   "public.com", "checkout", "wallet", "upwork connects",
 ]
+// Whole names only. Short ones would otherwise match inside ordinary words.
+private let banks = [
+  "wells fargo", "capital one", "citibank", "american express", "amex", "vanguard", "truist",
+  "usaa", "navy federal", "credit union", "e trade", "etrade", "td ameritrade", "merrill lynch",
+  "interactive brokers", "discover card", "pnc", "revolut", "zelle", "cash app",
+]
+/// Best effort. A page title can hide where the browser is.
+public func isMoneyPage(_ text: String) -> Bool {
+  matches(text, money) || containsPhrase(text, banks)
+}
 public let secrets = ["password", "passcode", "cvv", "card number", "ssn", "one-time code", "2fa"]
 public let risks = [
   "run", "execute", "install", "approve", "authorize", "allow", "grant", "accept",
   "send", "post", "reply", "forward", "submit", "publish", "deploy", "merge", "push", "delete",
   "remove", "trash", "erase", "empty", "pay", "buy", "purchase", "order", "checkout", "subscribe",
   "transfer", "sign in", "log in", "quit", "close", "discard", "don't save", "dont save",
+  "shut down", "restart", "sign out", "log out", "move to bin", "place bid",
+  "enviar", "envoyer", "senden", "eliminar", "supprimer", "löschen",
 ]
+// These ask only as the whole label. "Book" and "Continue reading" stay ordinary.
+private let assents: Set<String> = [
+  "ok", "okay", "yes", "continue", "confirm", "proceed", "agree", "i agree",
+  "si", "sí", "oui", "ja", "weiter", "continuar", "continuer", "confirmar", "confirmer",
+]
+// Whole words and phrases, so "Recorder", "Border" and "Payload" stay ordinary labels.
+private let payments = [
+  "pay", "payment", "payments", "buy", "buying", "purchase", "purchases", "checkout", "check out",
+  "subscribe", "donate", "donation", "bid", "transfer", "preorder", "pre order", "order now",
+  "place order", "place your order", "place the order", "place my order", "place an order",
+  "complete order", "complete your order", "submit order", "confirm order", "order a", "order an",
+  "order me", "order us", "order some", "order another", "send money", "add funds", "top up",
+  "paypal", "venmo", "zelle", "cash app", "comprar", "pagar", "acheter", "payer", "kaufen",
+  "bezahlen", "bestellen",
+]
+public func isPayment(_ text: String) -> Bool {
+  // Identifiers such as "placeOrderButton" carry words too.
+  let spaced = text.replacingOccurrences(
+    of: "([a-z])([A-Z])", with: "$1 $2", options: .regularExpression)
+  let words = TextCleaner.normalize(spaced)
+  return words == "order" || containsPhrase(words, payments)
+}
+private func containsPhrase(_ text: String, _ phrases: [String]) -> Bool {
+  let words = " " + TextCleaner.normalize(text) + " "
+  return phrases.contains { words.contains(" " + $0 + " ") }
+}
 public func denied(_ id: String) -> Bool {
   let s = id.lowercased()
   return id.isEmpty || deniedApps.contains { $0.lowercased() == s }
@@ -157,6 +229,11 @@ extension UIAction {
       return t
     default: return nil
     }
+  }
+  // Background can press and scroll through Accessibility but cannot post keys.
+  public func runsDirectly(in mode: ComputerUseMode) -> Bool {
+    if mode == .background, case .scroll = self { return true }
+    return mode == .drive
   }
   public var posts: Bool {
     switch self {
@@ -234,6 +311,9 @@ extension ActionStep: Decodable {
     try action.validate()
   }
 }
+private let spacePresses: Set<String> = [
+  "AXButton", "AXCheckBox", "AXPopUpButton", "AXMenuButton", "AXMenuItem", "AXWebArea",
+]
 public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> GateDecision {
   if c.killEngaged { return .deny(.killed) }
   if a.posts && c.mode != .drive {
@@ -247,7 +327,7 @@ public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> Gate
   guard (try? a.validate(bundle: id)) != nil else { return .deny(.invalid) }
   if denied(id)
     || (isBrowser(id)
-      && ((c.windowTitle ?? "").isEmpty || matches(c.windowTitle ?? "", money)))
+      && ((c.windowTitle ?? "").isEmpty || isMoneyPage(c.windowTitle ?? "")))
   {
     return .deny(.blocked)
   }
@@ -274,7 +354,8 @@ public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> Gate
   }
   let shell = [
     "terminal", "iterm", "ghostty", "warp", "t3", "xcode", "vscode", "cursor", "todesktop.230313mzl4w4u92",
-    "dev.zed", "alacritty", "kitty", "wezterm",
+    "dev.zed", "alacritty", "kitty", "wezterm", "antigravity", "openai.codex", "jetbrains",
+    "zeit.hyper", "windsurf", "vscodium",
   ].contains {
     id.lowercased().contains($0)
   }
@@ -284,7 +365,11 @@ public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> Gate
     if shell { return .confirm(.terminal) }
     if matches(s, risks) { return .confirm(.sensitive) }
   case .keyCombo(let k, let m):
-    if k == .delete || (m.contains(.command) && [.q, .w, .escape, .return, .c, .v, .z].contains(k)) {
+    if k == .delete || (m.contains(.command) && [.q, .w, .escape, .return, .c, .v, .z, .space, .tab].contains(k)) {
+      return .confirm(.shortcut)
+    }
+    // Finder opens the selected item, which can launch any app or script.
+    if k == .down, m.contains(.command), id.lowercased() == "com.apple.finder" {
       return .confirm(.shortcut)
     }
     if shell {
@@ -309,14 +394,20 @@ public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> Gate
     {
       return .confirm(.terminal)
     }
-    if k == .return || (k == .space && t?.role == "AXButton") { return .confirm(.shortcut) }
+    if k == .return || (k == .space && spacePresses.contains(t?.role ?? "")) {
+      return .confirm(.shortcut)
+    }
   case .click, .axPress:
     if isBrowser(id), ["AXTab", "AXRadioButton"].contains(t?.role ?? ""),
-      matches(info, money)
+      isMoneyPage(info)
     {
       return .deny(.blocked)
     }
-    if matches(info, risks) { return .confirm(.sensitive) }
+    if matches(info, risks) || isPayment(info)
+      || [t?.title, t?.label].contains(where: { assents.contains(TextCleaner.normalize($0 ?? "")) })
+    {
+      return .confirm(.sensitive)
+    }
     if case .click(_, let button, let count) = a, button == .right || count == 2 {
       return .confirm(.specialClick)
     }
@@ -328,7 +419,8 @@ public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> Gate
     {
       return c.actionsInLastSecond >= 4 ? .deny(.rate) : .allow
     }
-    if [t?.title, t?.identifier, t?.label].compactMap({ $0 }).joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    // An identifier is for developers. It says nothing the user could check.
+    if [t?.title, t?.label].compactMap({ $0 }).joined().trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return .confirm(.unknown)
     }
   default: break
