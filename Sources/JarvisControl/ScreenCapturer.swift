@@ -94,7 +94,7 @@ import ScreenCaptureKit
           && (info.frame != nil || info.window == nil)
         : !cloud && heavyApps.contains(id),
       info.focused?.facts.isSecure != true,
-      !isBrowser(id) || (!(info.title ?? "").isEmpty && !matches(info.title ?? "", money))
+      !isBrowser(id) || (!(info.title ?? "").isEmpty && !isMoneyPage(info.title ?? ""))
     else { throw ErrorCode.denied }
   }
 }
