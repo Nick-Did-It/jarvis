@@ -22,6 +22,30 @@ struct HarnessTests {
     PendingAction(.t3Start(.init(demo, .astra, prompt)), harnessKind: kind, origin: .pushToTalk)
   }
 
+  @Test func preserveT3SummariesOnlyForAnUnchangedHarness() throws {
+    let original = try config(.t3)
+    #expect(HarnessKind.canReuseT3Cache(from: original, to: original))
+    var next = original
+    next.speechRate = 1.1
+    #expect(HarnessKind.canReuseT3Cache(from: original, to: next))
+    next = original
+    next.strictLocalOnly.toggle()
+    #expect(!HarnessKind.canReuseT3Cache(from: original, to: next))
+    #expect(!HarnessKind.canReuseT3Cache(from: next, to: original))
+    next = original
+    next.t3Path += "-other"
+    #expect(!HarnessKind.canReuseT3Cache(from: original, to: next))
+    next = original
+    next.projects = []
+    #expect(!HarnessKind.canReuseT3Cache(from: original, to: next))
+    for kind in HarnessKind.allCases where kind != .t3 {
+      let other = try config(kind)
+      #expect(!HarnessKind.canReuseT3Cache(from: original, to: other))
+      #expect(!HarnessKind.canReuseT3Cache(from: other, to: original))
+      #expect(!HarnessKind.canReuseT3Cache(from: other, to: other))
+    }
+  }
+
   @Test func oldConfig() throws {
     let old = #"{"t3Path":"/opt/t3","projects":[{"name":"app","path":"/work","aliases":["demo"]}]}"#
     let saved = try JSONDecoder().decode(Config.self, from: Data(old.utf8))

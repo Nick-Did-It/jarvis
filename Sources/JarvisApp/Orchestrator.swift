@@ -284,10 +284,8 @@ import JarvisT3
       (audio.voiceProcessing != m.config.voiceProcessing || audio.micUID != m.config.micUID
         || audio.micChannel != m.config.micChannel)
       && audio.engine.isRunning
-    let keepCache = harnessConfig.harnessKind == .t3 && m.config.harnessKind == .t3
-      && harnessConfig.projects == m.config.projects && harnessConfig.t3Path == m.config.t3Path
-      && harnessConfig.strictLocalOnly == m.config.strictLocalOnly
-    event(.doubleEscape, preserveCache: keepCache)
+    let keepCache = HarnessKind.canReuseT3Cache(from: harnessConfig, to: m.config)
+    event(.doubleEscape)
     if restart { audio.stop() }
     configure()
     studio.update()
@@ -428,7 +426,7 @@ import JarvisT3
   func updateEscape() {
     keys.arm(m.state.needsEscapeHotkey(tapActive: tapActive, overlayVisible: executor.visible))
   }
-  func event(_ e: AudioEvent, preserveCache: Bool = false) {
+  func event(_ e: AudioEvent) {
     let old = m.state
     if case .followUp = old, e == .vadStart { kill.reset() }
     let (new, effects) = reduce(old, e, now: .now, config: cfg)
@@ -478,7 +476,7 @@ import JarvisT3
         kill.engage()
         release?()
         stopSpeech()
-        purge(preserveCache: preserveCache)
+        purge()
         clock.record(.killDone)
       case .mark(let mark, _): clock.record(mark)
       }
@@ -502,7 +500,7 @@ import JarvisT3
     apple.resetSession()
     conversation.clear()
     // Drop session bodies and handles together. An old refresh can only update its old cache.
-    if clearCache || harnessConfig.harnessKind != .t3 {
+    if clearCache || !HarnessKind.canReuseT3Cache(from: harnessConfig, to: m.config) {
       let old = cache
       harnessConfig = m.config
       runner = MultiHarnessRunner(config: m.config)
@@ -565,13 +563,15 @@ import JarvisT3
     cancelRecognition()
     Task { await brain.stop() }
   }
-  func purge(preserveCache: Bool = false) {
+  func purge(clearCache: Bool = false) {
     abortTurn()
     onConfirmed?(false)
     onConfirmed = nil
     m.pending = nil
     pendingInput = nil
-    resetSession(clearCache: !preserveCache)
+    let previous = cache
+    resetSession(clearCache: clearCache)
+    if previous === cache { Task { await previous.cancelRefresh() } }
     audio.clear()
     vadActive = false
     quietUntil = nil
@@ -582,7 +582,7 @@ import JarvisT3
     updateTask?.cancel()
     kill.engage()
     release?()
-    purge()
+    purge(clearCache: true)
     audio.stop()
   }
   func begin(_ ms: Int, _ t: Instant) {
