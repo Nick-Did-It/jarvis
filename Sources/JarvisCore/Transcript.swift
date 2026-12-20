@@ -36,7 +36,7 @@ public struct SegmentJoiner: Sendable {
     return Self.join(kept, closed?.text ?? text)
   }
 
-  private static func join(_ a: String, _ b: String) -> String {
+  public static func join(_ a: String, _ b: String) -> String {
     a.isEmpty ? b : b.isEmpty ? a : a + " " + b
   }
 }
@@ -50,8 +50,9 @@ public struct Bubble: Equatable, Sendable {
   public var isEmpty: Bool { heard.isEmpty && reply.isEmpty }
 
   /// Sound alone starts a turn, so the last request stays until the new one has words.
-  public mutating func hear(_ text: String, turn: UInt32) {
-    let wake = WakeMatcher().match(text)
+  /// `exact` keeps a name at the start that would otherwise count as the wake word.
+  public mutating func hear(_ text: String, turn: UInt32, exact: Bool = false) {
+    let wake = exact ? nil : WakeMatcher().match(text)
     guard !text.isEmpty, wake == nil || wake?.remainder != nil else { return }
     start(turn)
     heard = wake == nil ? text : WakeMatcher.stripPrefix(text)

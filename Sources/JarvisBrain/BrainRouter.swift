@@ -293,7 +293,7 @@ public actor BrainRouter {
         return .reply("Local model is blocked because " + e.reason.message + ".")
       }
     }
-    let simple = context.exchanges.isEmpty
+    let simple = context.heldMessage == nil && context.exchanges.isEmpty
       && Self.simpleTurn(text, lastToolName: context.references.lastToolName)
     let localFirstAttempt = choice.provider != nil && localFirst && simple
     let quick = simple && (choice == .appleOnDevice || localFirstAttempt) && Self.quickSubject(text)
@@ -411,9 +411,15 @@ public actor BrainRouter {
   private func validate(
     _ d: RouterDecisionSnapshot, _ text: String, _ context: BrainContext, recover: Bool = true
   ) throws -> Route {
-    let kind = recover
+    var kind = recover
       ? Self.canonicalKind(d.kind)
       : (d.kind ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let threadRef = [d.threadRef, d.project, d.target]
+      .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .first { !TextCleaner.normalize($0).isEmpty }
+    // The request only says where a held message goes, so a thread it picks is a place to send it.
+    let placing = context.heldMessage != nil && context.heldMessage != text
+    if placing, ["t3Open", "t3Read"].contains(kind) { kind = "t3Reply" }
     switch kind {
     case "reply":
       guard let reply = d.spokenReply, !TextCleaner.clean(reply).isEmpty else {
@@ -435,21 +441,19 @@ public actor BrainRouter {
       }
       return .tool(name: tool.name, query: d.message ?? "")
     case "t3Read", "t3Open":
-      let candidates = recover ? [d.threadRef, d.project, d.target] : [d.threadRef]
-      let ref = candidates
-        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
-        .first { !TextCleaner.normalize($0).isEmpty }
-      guard let ref else { throw ErrorCode.missingThreadRef }
+      guard let ref = threadRef, recover || ref == d.threadRef?.trimmingCharacters(in: .whitespacesAndNewlines)
+      else { throw ErrorCode.missingThreadRef }
       return kind == "t3Open" ? .openThread(ref) : .read(ref)
     case "t3Status": return .status
     case "t3Start", "t3Reply":
       guard !matches(text, ["api reviews"]) else { throw ErrorCode.dictationMismatch }
-      let msg = (d.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let msg = (context.heldMessage ?? d.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       if msg.isEmpty {
         guard recover else { throw ErrorCode.dictationMismatch }
         return .reply("What should I send?")
       }
-      guard msg.count <= 2000, Self.matchesDictation(msg, text), !matches(msg, ["api reviews"])
+      try AgentMessage.check(msg)
+      guard context.heldMessage != nil || Self.matchesDictation(msg, text)
       else { throw ErrorCode.dictationMismatch }
       if kind == "t3Start" {
         let name = (d.preset ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -467,15 +471,8 @@ public actor BrainRouter {
         let project = (d.project ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let p: Project
         if BrainContext.defaultProjectPhrases.contains(TextCleaner.normalize(project)) {
-          if let active = context.references.activeProject, context.projects.contains(active) {
-            p = active
-          } else if let recent = context.recentProject {
-            p = recent
-          } else if context.projects.count == 1 {
-            p = context.projects[0]
-          } else {
-            return .chooseProject(preset, msg)
-          }
+          guard let usual = context.defaultProject else { return .chooseProject(preset, msg) }
+          p = usual
         } else if let named = context.project(project) {
           p = named
         } else {
@@ -488,13 +485,10 @@ public actor BrainRouter {
         "tell it ", "tell that one ", "reply to that session ", "reply to that thread ", "reply to it ",
         "reply to that one ", "run catch up on that thread",
       ].contains(where: spoken.hasPrefix)
-      let ref = implicit ? "that thread" : (d.threadRef ?? "")
-      guard let t = context.references.resolve(ref, in: context.threads),
-        context.harnessKind == .t3
-          ? allowedProviders.contains(t.providerInstanceId)
-          : t.providerInstanceId == context.harnessKind.rawValue
-      else {
-        let names = ThreadMatcher.ranked(d.threadRef ?? "", context.threads).prefix(2).map {
+      let named = (placing ? threadRef : d.threadRef) ?? ""
+      let ref = implicit ? "that thread" : named
+      guard let t = context.sendTarget(ref) else {
+        let names = ThreadMatcher.ranked(named, context.threads).prefix(2).map {
           $0.0.title
         }
         return .reply(

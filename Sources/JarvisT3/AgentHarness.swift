@@ -132,7 +132,7 @@ public actor MultiHarnessRunner: AgentHarness {
     guard context.projects.contains(project), try ProjectRegistry.checked(project) == project
     else { throw ErrorCode.t3ProjectUnknown }
     let body = message.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard (1...2000).contains(body.count) else { throw ErrorCode.invalid }
+    guard (1...AgentMessage.limit).contains(body.count) else { throw ErrorCode.invalid }
     try gate.consume(action, input, kill, config.strictLocalOnly)
     if config.harnessKind == .custom {
       let data = try await custom(

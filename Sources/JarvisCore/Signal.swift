@@ -79,6 +79,14 @@ public enum RecognitionPolicy {
   }
 
   public static let captureLimit: Duration = .seconds(30)
+  /// How long a capture that waits for the person goes on without a new word.
+  public static let openQuietLimit: Duration = .seconds(120)
+  public static func expired(
+    _ trigger: CaptureTrigger, start: Instant, lastWords: Instant, now: Instant
+  ) -> Bool {
+    trigger.staysOpen ? max(start, lastWords).duration(to: now) >= openQuietLimit
+      : start.duration(to: now) >= captureLimit
+  }
   static let captureQuietMs = 2200
 
   fileprivate static let commandQuietMs = 1000

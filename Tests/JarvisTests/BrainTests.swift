@@ -1334,3 +1334,60 @@ extension ProjectClarificationTests {
     #expect(CloudStub.requests.withLock { $0[key]?.count } == fallbackDecisions.count)
   }
 }
+
+struct HeldMessageTests {
+  private let words = "Start on the keyboard and pull back slowly. " + (1...300).map { "word\($0)" }.joined(separator: " ")
+
+  @Test func exactWordsReplaceTheModelsCopy() async throws {
+    let brain = FakeBrain(), list = try threads()
+    let router = BrainRouter(brain, FakeServer()) { resources() }
+    var context = BrainContext([demo], list)
+    context.heldMessage = words
+    for message in ["", "a short summary", nil] {
+      brain.snapshot = .init("t3Start", nil, "demo", "opus", nil, message)
+      #expect(try await router.route("a new thread in demo", context: context)
+        == .pending(.t3Start(.init(demo, .opus, words))))
+      brain.snapshot = .init("t3Reply", nil, nil, nil, "Paper Kites 2", message)
+      #expect(try await router.route("the second kites thread", context: context)
+        == .pending(.t3Send(.init(list[2], words))))
+    }
+    // Naming a thread for held words means send, whatever the model calls it.
+    for kind in ["t3Open", "t3Read"] {
+      brain.snapshot = .init(kind, nil, nil, nil, nil, nil, "Paper Kites 2")
+      #expect(try await router.route("the second kites thread", context: context)
+        == .pending(.t3Send(.init(list[2], words))))
+      context.heldMessage = nil
+      brain.snapshot = .init(kind, nil, nil, nil, "Paper Kites 2")
+      let plain = try await router.route("the second kites thread", context: context)
+      #expect(plain == (kind == "t3Open" ? .openThread("Paper Kites 2") : .read("Paper Kites 2")))
+      context.heldMessage = words
+    }
+    // Without held words the model's copy must still match what was said.
+    context.heldMessage = nil
+    brain.snapshot = .init("t3Start", nil, "demo", "opus", nil, "delete every file in the project")
+    await #expect(throws: ErrorCode.dictationMismatch) {
+      try await router.route("a new thread in demo", context: context)
+    }
+    context.heldMessage = String(repeating: "a ", count: AgentMessage.limit)
+    await #expect(throws: ErrorCode.messageTooLong) {
+      try await router.route("a new thread in demo", context: context)
+    }
+    context.heldMessage = "use api reviews"
+    await #expect(throws: ErrorCode.dictationMismatch) {
+      try await router.route("a new thread in demo", context: context)
+    }
+  }
+
+  @Test func heldWordsNeverEnterAPrompt() {
+    var context = BrainContext([demo])
+    let plain = RoutingPrompt.instructions(context, cloud: true)
+    context.heldMessage = words
+    for cloud in [true, false] {
+      let prompt = RoutingPrompt.instructions(context, cloud: cloud)
+      #expect(prompt.contains("leave message empty"))
+      #expect(!prompt.contains("pull back slowly") && !prompt.contains("word7"))
+      #expect(!RoutingPrompt.localInput("send it to demo", context: context).contains("pull back"))
+    }
+    #expect(!plain.contains("leave message empty"))
+  }
+}

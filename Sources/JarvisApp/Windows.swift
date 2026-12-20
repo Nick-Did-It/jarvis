@@ -11,6 +11,8 @@ import SwiftUI
   @Published var state = AudioState.muted(.permissionMissing)
   @Published var caption = "Starting"
   @Published var bubble = Bubble()
+  /// Words from thinking out loud that have not gone anywhere yet. Memory only.
+  @Published var thought = ""
   @Published var problem = ""
   @Published var lastNotice = ""
   @Published var timerNotice = ""
@@ -52,6 +54,7 @@ import SwiftUI
   var stop: (() -> Void)?
   var endCall: (() -> Void)?
   var closeBubble: (() -> Void)?
+  var thinkAloud: (() -> Void)?, doneThinking: (() -> Void)?
   var canEnd: Bool { state.hasActiveTurn }
   var canStop: Bool {
     switch state {
@@ -234,6 +237,9 @@ struct StatusView: View {
         .buttonStyle(.borderedProminent)
         .disabled(m.state == .muted(.permissionMissing))
       Button("Talk now") { m.talk?() }.disabled(m.state.isMuted || m.pending != nil)
+      Button(m.state.isThinkingAloud ? "Done thinking" : "Think out loud") {
+        if m.state.isThinkingAloud { m.doneThinking?() } else { m.thinkAloud?() }
+      }.disabled(m.state.isMuted || m.pending != nil)
       Button("End call") { m.endCall?() }.disabled(!m.canEnd)
       Button("New chat") { m.newChat?() }
       Button("Test voice") { m.testVoice?() }.disabled(m.state.isMuted || m.pending != nil)
@@ -256,10 +262,23 @@ struct StatusView: View {
 }
 struct HUD: View {
   @ObservedObject var m: AppModel
+  private var thoughtHint: some View {
+    if m.thought.count > AgentMessage.limit {
+      Text("Over the \(AgentMessage.limit.formatted()) character limit for an agent message.").foregroundStyle(.orange)
+    } else if m.state.isThinkingAloud {
+      Text("Pause as long as you like. Say “that’s it” or click Done.").foregroundStyle(.secondary)
+    } else {
+      Text(m.config.strictLocalOnly || m.config.projects.isEmpty ? "Not sent. Say “Jarvis, answer it”."
+        : "Not sent. Say “Jarvis, send it to” a project or thread.").foregroundStyle(.secondary)
+    }
+  }
   /// Every word of the latest request, with the answer under it.
   private var conversation: some View {
     var bubble = m.bubble, waiting = false
     switch m.state {
+    case .listening where !m.thought.isEmpty && bubble.heard != m.thought:
+      bubble = Bubble()
+      bubble.hear(m.thought, turn: 0, exact: true)
     case .capturing(_, let turn): if !bubble.belongs(to: turn) { bubble = Bubble() }
     case .speaking(_, followUpAfter: false):
       bubble = Bubble()
@@ -285,7 +304,25 @@ struct HUD: View {
           .padding(.horizontal, 7).padding(.vertical, 3)
           .background(color.opacity(0.12), in: Capsule()).fixedSize()
         Spacer(minLength: 4)
-        if m.pending == nil && m.canEnd {
+        if m.pending == nil && !m.state.isMuted && (m.state.isThinkingAloud || !m.thought.isEmpty) {
+          if m.state.isThinkingAloud {
+            Button("Done") { m.doneThinking?() }
+              .buttonStyle(.borderedProminent)
+              .controlSize(.small)
+          } else if m.canStop {
+            Button("Stop") { m.stop?() }
+              .buttonStyle(.borderedProminent)
+              .tint(.red)
+              .controlSize(.small)
+          } else {
+            Button("Keep going") { m.thinkAloud?() }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+          }
+          Button("Discard") { m.closeBubble?() }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+        } else if m.pending == nil && m.canEnd {
           if m.canStop {
             Button("Stop") { m.stop?() }
               .buttonStyle(.borderedProminent)
@@ -305,11 +342,14 @@ struct HUD: View {
       if m.pending == nil && !m.state.isMuted {
         if m.state == .listening && !m.problem.isEmpty {
           Text(m.problem).font(.callout).lineLimit(3).frame(minHeight: 54)
-        } else if m.state.hasActiveTurn || !m.bubble.isEmpty {
+        } else if m.state.hasActiveTurn || !m.bubble.isEmpty || !m.thought.isEmpty {
           ViewThatFits(in: .vertical) {
             conversation
             ScrollView { conversation }.defaultScrollAnchor(.bottom)
           }.frame(minHeight: m.state.hasActiveTurn ? 54 : nil, maxHeight: 210)
+        }
+        if m.state.isThinkingAloud || (m.state == .listening && !m.thought.isEmpty) {
+          thoughtHint.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
         }
       }
       if let pending = m.pending {
@@ -756,7 +796,7 @@ private final class ConfirmationPanel: NSPanel {
       systemSymbolName: model.symbol, accessibilityDescription: model.label)
     switch model.state {
     case .listening where !panel.confirming && model.problem.isEmpty && model.timerNotice.isEmpty
-      && model.bubble.isEmpty,
+      && model.bubble.isEmpty && model.thought.isEmpty,
       .muted where !panel.confirming && model.timerNotice.isEmpty:
       panel.orderOut(nil)
     default:

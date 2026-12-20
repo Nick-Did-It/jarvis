@@ -106,13 +106,20 @@ extension Orchestrator {
     if let project { conversation.activeProject = project }
   }
 
-  func route(_ text: String) {
+  func route(_ spoken: String) {
+    let asked = thoughtAsked
+    thoughtAsked = false
+    let about = m.thought.isEmpty ? nil : ThoughtAnswer.parse(spoken, asked: asked)
+    // "Answer it" hands the thought to the brain as the request.
+    let text = about == .answer ? m.thought : spoken
+    if about == .answer { m.bubble.hear(text, turn: cfg.turn, exact: true) }
     routeUsed = .local
     sessionStart = .now
     conversation.touch()
     let continuation = ["yes", "continue", "read the rest"].contains(TextCleaner.normalize(text))
     if !continuation { tail = [] }
-    let result = parseTier0(text, customFolders: m.config.customFolders, tools: m.config.effectiveTools)
+    let result = about == .answer ? .passThrough(text)
+      : parseTier0(text, customFolders: m.config.customFolders, tools: m.config.effectiveTools)
     clock.record(.tier0Done)
     let id = cfg.turn
     job = Task {
@@ -147,6 +154,7 @@ extension Orchestrator {
           }
           return
         }
+        if let about, try await handleThought(about) { return }
         // If Tier 0's local app guess misses (e.g. ASR misheard the app name), fall back to the brain.
         if case .command(.openApp(let name)) = effective, await index.value.resolveName(name) == nil {
           effective = .passThrough(text)
@@ -179,6 +187,11 @@ extension Orchestrator {
           ctx.threadLines = Status.promptLines(ctx.threads)
           ctx.exchanges = override ? [] : conversation.history()
           ctx.references = conversation
+          if about != nil, about != .answer {
+            ctx.heldMessage = m.thought
+          } else if text.split(whereSeparator: \.isWhitespace).count > AgentMessage.copyLimit {
+            ctx.heldMessage = text
+          }
           try Task.checkCancellation()
           generating = true
           clock.record(.tier1Start)
@@ -208,6 +221,8 @@ extension Orchestrator {
           case .openThread(let ref): try await openThread(ref)
           case .read(let ref): try await command(.t3Read(ref))
           case .reply(let reply):
+            // "Which one?" is still about the thought.
+            if about != nil, about != .answer { thoughtAsked = true }
             if !override { conversation.append(text, reply) }
             finishReply(reply, turn: id)
           case .chooseProject(let preset, let message):
@@ -256,6 +271,8 @@ extension Orchestrator {
             default: explanation = "I couldn't understand that request. Try saying it another way."
             }
           }
+        case ErrorCode.messageTooLong:
+          explanation = "That's over the \(AgentMessage.limit.formatted()) character limit for an agent message. Your words are still on screen."
         case ErrorCode.overflow:
           explanation = "That conversation is too long. Try a shorter request."
         default: explanation = "I couldn't finish that request. Please try again."

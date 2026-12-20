@@ -118,7 +118,7 @@ enum T3CommandBuilder {
     default: throw ErrorCode.denied
     }
     let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    guard (1...2000).contains(body.count) else { throw ErrorCode.invalid }
+    guard (1...AgentMessage.limit).contains(body.count) else { throw ErrorCode.invalid }
     return (args, Data(body.utf8))
   }
 }

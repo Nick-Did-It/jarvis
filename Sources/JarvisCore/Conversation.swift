@@ -169,7 +169,8 @@ public struct Conversation: Sendable {
   }
   public mutating func append(_ user: String, _ assistant: String, at now: Instant = .now) {
     touch(at: now)
-    turns.append(.init(user: user, assistant: assistant))
+    // A long thought would otherwise be sent again with each of the next ten requests.
+    turns.append(.init(user: String(user.prefix(4000)), assistant: String(assistant.prefix(4000))))
     turns = Array(turns.suffix(10))
   }
   public mutating func history(at now: Instant = .now) -> [Exchange] {

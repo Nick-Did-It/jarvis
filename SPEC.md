@@ -73,6 +73,7 @@ public enum AudioEvent: Equatable, Sendable {
   case muteToggled, studioChanged(StudioCause?), studioManualToggled
   case tick(ContinuousClock.Instant)               // 4 Hz timer for deadlines
   case pendingCreated(PendingAction.ID), pendingResolved
+  case thoughtBegan(TurnOrigin), thoughtEnded
   case actingStarted, actingEnded, error(ErrorCode)
 }
 
@@ -102,7 +103,8 @@ Rules the reducer must implement:
 6. `.confirming` + `escape` → `resolvePending(confirm: false)`. `tick` past deadline → `resolvePending(confirm: false)`.
 7. `doubleEscape` in any state → `[engageKillSwitch, stopSpeechNow, resolvePending(confirm: false), disarmEscape]`, state `.listening` (or stays `.muted`).
 8. `pttDown` held ≥ 300 ms then `pttUp` → end capture on key up. Released before 300 ms → tap mode, capture ends on `vadEnd` (1 s hang).
-9. Esc is a system-wide hotkey only when the event tap is off. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`.
+9. `.thoughtBegan(origin)` turns a running capture into `.capturing(.thought(origin))` without restarting recognition, or starts one from any other state except muted and `.confirming`. `vadEnd`, key release and the 30 s `captureLimit` do not end a `.thought` or a held key (`staysOpen`). After 120 s without a new word a thought is kept and Jarvis asks, and a held key ends its turn. `.thoughtEnded` goes to `.thinking` and routes nothing.
+10. Esc is a system-wide hotkey only when the event tap is off. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`.
 
 ### 3.2 Capture and wake loop
 
@@ -385,7 +387,9 @@ start: t3 thread start --json --generate-title --provider <p> --model <m> --opti
 send:  t3 thread send --json <threadId> -
 ```
 
-Message: the user's words, trimmed, ≤ 2000 chars, sent on stdin.
+Message: the user's words, trimmed, at most `AgentMessage.limit` (10,000) characters, sent on stdin.
+
+Thinking out loud (`Thought.swift`, `ThinkAloud.swift`): `m.thought` holds the words from the first partial on, in memory only. `ThoughtPhrase` starts it at the beginning of a request. `SignOff` ends it on "that's it", "that's all" or "goodbye" when a segment closes and the phrase stands alone, follows "okay" or "I think", or comes after a gap of more than 0.03 s. `ThoughtAnswer` parses the destination. If the name does not match a project or thread exactly, the selected brain gets only that answer, never the thought, and `BrainContext.heldMessage` supplies the exact words afterwards. Requests over 100 words use `heldMessage` too, so a model never has to copy them.
 
 `ThreadMatcher`: token-overlap score of the spoken reference against cached unsettled thread titles. Best score < 0.5, or top two within 0.1 → ask "Which one: A or B?". Never guess.
 

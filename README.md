@@ -47,6 +47,7 @@ Saying “cancel” or pressing Esc works every time. To let a spoken yes approv
 | Open apps & DAWs | "Open Ableton", "Open Logic", "Open Chrome" | Instant local launch, no version or edition needed |
 | Open websites | "Go to gmail.com", "Open Chrome and go to my Gmail" | Local `https://` open, zero screenshot upload |
 | Run coding agents | "Start a task in Demo to check the build", "What's working?", "Read the latest reply" | T3 Code, Claude Code, Codex CLI, Antigravity or Custom JSON CLI; confirms every start and reply |
+| Get a long thought out | "Let me think out loud", then pause as long as you like and finish with "That's it" | Keeps every word, then asks which project or thread gets it. Say "answer it" to ask Jarvis instead. |
 | Hear when an agent is done | "Tell me when it's done", "Let me know when the Demo thread is finished", "Stop agent alerts" | Local check about once a minute; says the thread title in the Mac voice |
 | Set or check timers | "Set a pasta timer for 12 minutes", "How long is left?", "What timers do I have?", "Cancel the pasta timer", "Cancel all timers" | Up to 8 timers, each from 1 second to 24 hours. Quitting Jarvis cancels them. |
 | Adjust sound | "Volume up", "Set the volume to 30 percent", "Mute the sound", "Unmute the sound", "What's the volume?" | Uses the default output if it has a volume control. Use push-to-talk to raise or unmute above 75%. “Mute” alone pauses the mic. |
@@ -59,6 +60,13 @@ Saying “cancel” or pressing Esc works every time. To let a spoken yes approv
 **First run.** Setup opens on first launch. It explains Microphone and Speech Recognition before macOS asks, then checks your mic, the wake word and push-to-talk. Computer Use, Drive and Cloud Vision stay off unless you choose them. Choose **Finish setup…** in the menu bar to come back later, or **Run setup again…** in Settings → General. If you update from an earlier version with Background or Drive turned on, that mode pauses until you finish setup once. Your saved settings stay. Say **"Hey Jarvis"** and tell him what you want to start working on — or ask what time it is for an instant local test. The orange microphone indicator stays on while Jarvis listens.
 
 **Open at login.** This starts off. Enable it in Jarvis Settings → General. If macOS asks for approval, click **Open Login Items…** and allow Jarvis. To request registration on launch, quit Jarvis and run `open /Applications/Jarvis.app --args --enable-login-item` once.
+
+**Longer requests.** A normal request ends after about two seconds of quiet. When you need longer, use either of these:
+
+- **Hold Control–Space** for as long as you talk. Pauses and long requests are fine until you let go.
+- Say **“Let me think out loud”** or choose **Think out loud** in the menu. Pause as often as you like. Finish with “that's it”, “that's all” or “goodbye”, click **Done**, or press Control–Space. Jarvis then asks where it goes. Say “send it to Demo”, “a new Codex thread in Demo”, “the header thread”, “answer it” or “keep going”. After two quiet minutes he stops listening, keeps your words and asks.
+
+Nothing goes to an agent until you approve it. Your words stay in the bubble until you send or discard them. A message to an agent can hold 10,000 characters, about twelve minutes of talking. Esc stops listening and keeps the words.
 
 **Shortcuts & DAWs.** Hold Control–Space to talk or tap it and pause when done. If macOS switches input sources, pick Control–J or Option–J in Jarvis Settings. Option–M pauses or resumes listening. Pausing stops the mic and keeps the menu bar icon visible. Option–S toggles Studio mode while recording or tracking. You can keep using voice commands with a DAW in front (Ableton Live, Logic Pro, GarageBand, Pro Tools, FL Studio, REAPER, Cubase, Studio One, Bitwig Studio or Reason). Jarvis auto-mutes for a DAW only while that DAW actively uses audio input and **Mute while another app uses the mic** is on, and keeps heavy local Qwen loads paused while a DAW, Blender, Unreal Editor or DaVinci Resolve is open. You do not need the full edition or version number to launch an app (“Open up Ableton”, “Open Logic”, “Open FL Studio”, “Open Pro Tools”, “Open GarageBand”). Esc cancels a turn.
 
