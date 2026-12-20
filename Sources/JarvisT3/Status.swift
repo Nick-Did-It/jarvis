@@ -60,7 +60,8 @@ public enum Status {
   }
 
   public static func report(
-    _ threads: [ThreadSummary], now: Date = Date(), query: T3StatusQuery = .all
+    _ threads: [ThreadSummary], now: Date = Date(), query: T3StatusQuery = .all,
+    stale: Bool = false, partial: Bool = false
   ) -> (summary: String, listed: [ThreadSummary]) {
     var listed = [ThreadSummary]()
     let sorted = threads.sorted { $0.updatedAt > $1.updatedAt }
@@ -69,20 +70,22 @@ public enum Status {
     let wait = groups[.waitingOnUser] ?? []
     let finished = groups[.recentlyFinished] ?? []
     var lines = [String]()
-    if query == .all || query == .working {
+    if stale { lines.append("Last known status.") }
+    if partial { lines.append("Some projects haven't reported.") }
+    if query == .all || query == .working, !partial || !working.isEmpty {
       listed += working.prefix(3)
       lines.append(
         "\(working.count) working"
           + (working.isEmpty
             ? "." : ": " + working.prefix(3).map(\.title).joined(separator: ", ") + "."))
     }
-    if query == .all || query == .waiting {
+    if query == .all || query == .waiting, !partial || !wait.isEmpty {
       listed += wait.prefix(3)
       lines.append(
         "\(wait.count) waiting on you"
           + (wait.isEmpty ? "." : ": " + wait.prefix(3).map(\.title).joined(separator: ", ") + "."))
     }
-    if query == .all || query == .finished {
+    if query == .all || query == .finished, !partial || !finished.isEmpty {
       listed += finished.prefix(query == .finished ? 3 : 2)
       lines.append(
         "\(finished.count) finished in the last six hours"
@@ -91,6 +94,15 @@ public enum Status {
             : ", latest: "
               + finished.prefix(query == .finished ? 3 : 2).map(\.title).joined(
                 separator: ", ") + "."))
+    }
+    if partial && listed.isEmpty {
+      let empty = switch query {
+      case .working: "No active threads"
+      case .waiting: "Nothing waiting on you"
+      case .finished: "No threads finished in the last six hours"
+      case .all: "No active, waiting or recently finished threads"
+      }
+      lines.append(empty + " in the projects that reported.")
     }
     return (lines.joined(separator: " "), listed)
   }
@@ -112,10 +124,13 @@ public actor T3StatusCache {
     self.runner = runner
     self.now = now
   }
-  public func clear() {
+  public func cancelRefresh() {
     flight?.cancel()
     flight = nil
     generation = UUID()
+  }
+  public func clear() {
+    cancelRefresh()
     entries.removeAll()
     lastError = nil
     completedRefresh = false
@@ -212,8 +227,11 @@ public actor T3StatusCache {
       }
     }
     var usable = recent()
-    if usable.isEmpty {
-      try await waitForRefresh(projects) { !recent().isEmpty }
+    if usable.isEmpty || (!completedRefresh && flight != nil && usable.count < projects.count) {
+      // A small empty project may arrive first during wake prefetch. Give the rest
+      // two seconds, retaining the full five-second deadline for an empty cache.
+      let partialDeadline = Instant.now.advanced(by: .seconds(2))
+      try await waitForRefresh(projects) { Instant.now >= partialDeadline && !recent().isEmpty }
       usable = recent()
       guard !usable.isEmpty else {
         if flight != nil { throw ErrorCode.timeout }
@@ -223,7 +241,7 @@ public actor T3StatusCache {
       Task { await refresh(projects, lockFiles: lockFiles) }
     }
     let partial = usable.count < projects.count
-    let stale = partial || usable.contains { now().timeIntervalSince($0.date) > 30 }
+    let stale = usable.contains { now().timeIntervalSince($0.date) > 30 }
     return (usable.flatMap(\.threads).filter { $0.parentThreadId == nil }, stale, partial)
   }
   private func waitForRefresh(_ projects: [Project], until ready: () -> Bool) async throws {

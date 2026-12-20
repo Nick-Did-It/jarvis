@@ -429,11 +429,10 @@ extension Orchestrator {
       let result = try await cache.status(m.config.projects, lockFiles: m.config.lockFiles)
       try Task.checkCancellation()
       clock.record(.t3CacheRead)
-      let report = Status.report(result.threads, query: query)
+      let report = Status.report(
+        result.threads, query: query, stale: result.stale, partial: result.partial)
       conversation.lastThreads = report.listed
-      let prefix = result.stale ? "Last known status. " : ""
-      let warning = result.partial ? "Some projects haven’t reported. " : ""
-      acknowledge(prefix + warning + report.summary)
+      acknowledge(report.summary)
     case .readWaitingQuestion(let index):
       let (ctx, _) = try await cache.read(m.config.projects)
       try Task.checkCancellation()

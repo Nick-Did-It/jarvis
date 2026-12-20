@@ -169,10 +169,14 @@ extension T3StatusTests {
 }
 
 private actor DelayedList: ProcessLauncher {
+  private(set) var calls = 0
+  let delay: Duration
+  init(_ delay: Duration = .milliseconds(150)) { self.delay = delay }
   func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil)
     async throws -> ProcessResult {
+    calls += 1
     if args.last == demo.path {
-      try await Task.sleep(for: .milliseconds(150))
+      try await Task.sleep(for: delay)
       return try .init(0, fixture("t3-live-list.json"), Data())
     }
     return .init(0, Data("[]".utf8), Data())
@@ -260,18 +264,71 @@ extension T3StatusTests {
     await cache.refresh([demo])
     let report = try await cache.status([demo, Project(demo.name, demo.path + "/Sources")])
     #expect(report.threads.count == 1)
-    #expect(report.partial && report.stale)
+    #expect(report.partial && !report.stale)
   }
 
-  @Test func coldStatusCanReportBeforeTheSlowestProject() async throws {
+  @Test func cancelRefreshKeepsSummariesButDiscardsLateResults() async throws {
+    let launcher = DelayedList(.milliseconds(400))
+    let cache = T3StatusCache(T3Runner(launcher: launcher))
+    let other = Project("fast", demo.path + "/Sources")
+    await cache.refresh([other])
+    async let refresh: Void = cache.refresh([demo])
+    for _ in 0..<100 {
+      if await launcher.calls == 2 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await launcher.calls == 2)
+    await cache.cancelRefresh()
+    await refresh
+    #expect(await cache.context().projects == [other])
+    await cache.clear()
+    #expect(await cache.context().projects.isEmpty)
+  }
+
+  @Test func coldStatusWaitsForMoreThanTheFirstEmptyProject() async throws {
     let cache = T3StatusCache(T3Runner(launcher: DelayedList()))
     let projects = [demo, Project("fast", demo.path + "/Sources")]
-    let first = try await cache.status(projects)
-    #expect(first.partial && first.stale)
-    #expect(first.threads.isEmpty)
-    let (full, stale) = try await cache.read(projects)
-    #expect(!stale && full.threads.count == 1)
-    #expect(try await !cache.status(projects).partial)
+    let result = try await cache.status(projects)
+    #expect(!result.partial && !result.stale)
+    #expect(result.threads.count == 1)
+  }
+
+  @Test func coldStatusJoinsPrefetchWithPartialResults() async throws {
+    let cache = T3StatusCache(T3Runner(launcher: DelayedList(.milliseconds(400))))
+    let projects = [demo, Project("fast", demo.path + "/Sources")]
+    async let refresh: Void = cache.refresh(projects)
+    for _ in 0..<100 {
+      if await !cache.context().projects.isEmpty { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let result = try await cache.status(projects)
+    #expect(!result.partial && result.threads.count == 1)
+    await refresh
+  }
+
+  @Test func coldStatusLimitsPartialWaitButAllowsFirstResultMoreTime() async throws {
+    let projects = [demo, Project("fast", demo.path + "/Sources")]
+    let cache = T3StatusCache(T3Runner(launcher: DelayedList(.seconds(4))))
+    let only = T3StatusCache(T3Runner(launcher: DelayedList(.milliseconds(2250))))
+    async let single = only.status([demo])
+    let start = Instant.now
+    let result = try await cache.status(projects)
+    #expect(start.duration(to: .now) >= .seconds(2))
+    #expect(result.partial && !result.stale)
+    await cache.clear()
+    let full = try await single
+    #expect(!full.partial && full.threads.count == 1)
+  }
+
+  @Test func statusReportSeparatesAgeFromCoverage() {
+    let fresh = Status.report([], query: .working, partial: true).summary
+    #expect(fresh.contains("Some projects") && fresh.contains("in the projects that reported"))
+    #expect(!fresh.contains("Last known") && !fresh.contains("0 working"))
+    let all = Status.report([], partial: true).summary
+    #expect(all == "Some projects haven't reported. No active, waiting or recently finished threads in the projects that reported.")
+    let older = Status.report([], query: .working, stale: true, partial: true).summary
+    #expect(older == "Last known status. " + fresh)
+    #expect(Status.report([], query: .working, stale: true).summary == "Last known status. 0 working.")
   }
 
   @Test func statusFromCacheWhileRefreshing() async throws {
@@ -309,7 +366,7 @@ extension T3StatusTests {
     await cache.refresh([other])
     await cache.refresh([demo])
     let saved = try await cache.status([demo, other], lockFiles: [file.path])
-    #expect(saved.partial && saved.stale)
+    #expect(saved.partial && !saved.stale)
     #expect(saved.threads.isEmpty)
     await cache.refresh([demo, other], lockFiles: [file.path])
     #expect(await fake.count == 3)
