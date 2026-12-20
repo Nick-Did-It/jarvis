@@ -160,11 +160,13 @@ extension LocalCommandTests {
     #expect(parseTier0("set an egg timer for 5 minutes") == .command(.timer(.start("egg", 300))))
     #expect(parseTier0("set an hour timer") == .command(.timer(.start("", 3600))))
     for text in ["set a timer for 10 minutes for the pasta", "set a 10 minute timer called pasta",
-      "set a 10 minute timer for the pasta", "set a 10-minute timer for pasta please"] {
+      "set a 10 minute timer for the pasta", "set a 10-minute timer for pasta please",
+      "set another 10 minute timer for the pasta"] {
       #expect(parseTier0(text) == .command(.timer(.start("pasta", 600))))
     }
     for text in ["set a timer for 10 minutes please", "set another timer for 10 minutes",
-      "set a timer for 10 minutes to check the oven"] {
+      "set a timer for 10 minutes to check the oven", "set another 10 minute timer",
+      "start a new ten minute timer", "set a 10 minute timer to check the oven"] {
       #expect(parseTier0(text) == .command(.timer(.start("", 600))))
     }
     // A clock time is not a ten minute timer.

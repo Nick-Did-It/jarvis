@@ -136,6 +136,16 @@ struct AgendaParserTests {
         reminder("meet Sam at one Main Street", day(1), allDay: true)),
     ] { #expect(parse(text) == expected, "\(text)") }
     #expect(parse("remind me to call Sam tomorrow at seven thirty") == .unclear(.time))
+    for (text, plain) in [
+      ("at eight next Tuesday morning", "next Tuesday at 8 am"),
+      ("at 8 next Tuesday morning", "next Tuesday at 8 am"),
+      ("at nine this Friday night", "this Friday at 9 pm"),
+      ("at nine on Friday night", "on Friday at 9 pm"),
+    ] {
+      let expected = parse("remind me to call Sam " + plain)
+      #expect(parse("remind me to call Sam " + text) == expected, "\(text)")
+      #expect(parse("remind me " + text + " to call Sam") == expected, "\(text)")
+    }
     for text in ["remind me to call Sam Friday night at 5:30",
       "add lunch to my calendar tomorrow from 5 to 6 in the evening",
       "remind me to call Sam at fifteen past four", "remind me to call Sam at half past noon"] {

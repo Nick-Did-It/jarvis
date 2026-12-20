@@ -184,7 +184,7 @@ public enum Agenda {
       return true
     }
     let spoken = #"(?:(?<=\bat )|(?<=\bby )|(?<=\baround )|\b(?=\w+(?::\d\d|\s*o'?clock)))("# + halfDayHour
-      + #")(:\d\d)?(?:\s*o'?clock)?\s+(in the |at )?((?:this|tomorrow|(?:on )?\w+day) )?"# + part + #"\b"#
+      + #")(:\d\d)?(?:\s*o'?clock)?\s+(in the |at )?((?:this|tomorrow|(?:(?:on|this|next) )?\w+day) )?"# + part + #"\b"#
     guard let range = find(spoken, text), let found = groups(spoken, text) else { return true }
     guard fits(found[0], found[4]) else { return false }
     let day = found[2].isEmpty ? " " + found[3] + found[4] : ""

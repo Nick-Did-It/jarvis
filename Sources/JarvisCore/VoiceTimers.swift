@@ -47,18 +47,20 @@ public enum TimerRequest: Equatable, Sendable {
     } else if !after.isEmpty { return nil }
     guard !before.contains("thread"), !before.contains("session"), !before.contains("task") else { return nil }
 
+    // "To check the oven" is a purpose. "To 5" is a clock time.
+    func isPurpose(_ words: ArraySlice<Substring>) -> Bool {
+      words.first == "to" && words.count > 1
+        && SpokenDuration.seconds("\(words[words.startIndex + 1]) minutes") == nil
+    }
     var name = "", length = before
-    if after.first == "for", direct, seconds(before) != nil {
-      name = label(after.dropFirst())  // "a 10 minute timer for the pasta"
+    if direct, seconds(before) != nil, after.first == "for" || isPurpose(after) {
+      if after.first == "for" { name = label(after.dropFirst()) }  // "a 10 minute timer for the pasta"
     } else if after.first == "for" {
       guard isName(before) else { return nil }
       name = label(before)
       after = after.dropFirst()
-      // "10 minutes to check the oven" has a purpose. "10 minutes to 5" is a clock time.
-      let split = after.indices.first { index in
-        after[index] == "for" || after[index] == "called"
-          || (after[index] == "to" && index + 1 < after.endIndex
-            && SpokenDuration.seconds("\(after[index + 1]) minutes") == nil)
+      let split = after.indices.first {
+        after[$0] == "for" || after[$0] == "called" || isPurpose(after[$0...])
       } ?? after.endIndex
       length = after[..<split]
       if split < after.endIndex, after[split] != "to" { name = label(after[(split + 1)...]) }
@@ -70,10 +72,10 @@ public enum TimerRequest: Equatable, Sendable {
     return direct && isName(before) ? .missingDuration : nil
   }
 
-  /// "10 minutes", "a 10 minute" or "an hour". Nil unless it ends in a unit.
+  /// "10 minutes", "another 10 minute" or "an hour". Nil unless it ends in a unit.
   private static func seconds(_ words: ArraySlice<Substring>) -> Double? {
     var words = words
-    if words.first == "a" || words.first == "an", words.count > 1,
+    while words.count > 1, ["a", "an", "another", "new"].contains(words.first ?? ""),
       !units.contains(words.dropFirst().first ?? "") {
       words = words.dropFirst()
     }
