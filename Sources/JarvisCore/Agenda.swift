@@ -33,6 +33,10 @@ public enum AgendaRequest: Equatable, Sendable {
 /// calendar has to reach a model.
 public enum Agenda {
   public static func parse(_ text: String, now: Date = Date()) -> AgendaRequest? {
+    // Every request passes through here, so leave before the slower matching when none can fit.
+    let lower = text.lowercased()
+    guard ["remind", "calendar", "schedule", "meeting", "event", "appointment", "have anything"]
+      .contains(where: lower.contains) else { return nil }
     let raw = TextCleaner.withoutCourtesy(TextCleaner.oneLine(WakeMatcher.stripPrefix(text)))
       .trimmingCharacters(in: CharacterSet(charactersIn: " .,!?"))
     if let question = questions[TextCleaner.normalize(raw)] { return question }
@@ -165,6 +169,13 @@ public enum Agenda {
 
   /// "At 5" could be morning or evening, and Apple's detector would pick one.
   private static func isUnclearTime(_ text: String) -> Bool {
+    // The detector misses these or reads only the last number. "Half five" also varies by country.
+    if [
+      #"\b(?:half|quarter) (?:past|after|to|till|before) "# + halfDayHour + #"\b"#,
+      #"\b(?:at|by|around) (?:half|(?:five|ten|twenty(?:[ -]five)?|\d{1,2})(?: minutes?)? (?:past|after|to|till|before)) "#
+        + halfDayHour + #"\b"#,
+      #"\bin (?:an? |three )?quarters? of an hour\b"#,
+    ].contains(where: { find($0, text) != nil }) { return true }
     if find(#"\b(?:noon|midday|midnight|morning|afternoon|evening|night|tonight)\b"#, text) != nil {
       return false
     }
