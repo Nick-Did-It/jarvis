@@ -102,7 +102,7 @@ public enum Agenda {
     {
       start = now.addingTimeInterval(seconds)
       body.removeSubrange(range)
-    } else if isUnclearTime(body) {
+    } else if !settleMeridiem(&body) || isUnclearTime(body) {
       return .unclear(.time)
     } else if let found = date(in: body) {
       let phrase = body[found.range].lowercased()
@@ -134,13 +134,41 @@ public enum Agenda {
     return result.title.isEmpty ? .unclear(.title) : .add(result)
   }
 
+  private static let hourNames = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve",
+  ]
+  private static let halfDayHour = "(?:0?[1-9]|1[0-2]|" + hourNames.joined(separator: "|") + ")"
+  private static let noMeridiem = #"(?!\s*(?:a\.?m|p\.?m)\b)"#
+
+  /// Apple's detector skips "in the evening" and "at night", so "5:30 in the evening" became
+  /// 5:30 a.m. False when the hour does not fit the words, like "12 at night" or "1 tonight".
+  private static func settleMeridiem(_ text: inout String) -> Bool {
+    func number(_ word: String) -> Int {
+      Int(word) ?? (hourNames.firstIndex(of: word.lowercased()) ?? 0) + 1
+    }
+    if let found = groups(#"\b(?:tonight|night) (?:at|by|around) ("# + halfDayHour
+      + #")\b(?::\d\d)?+"# + noMeridiem, text), !(5...11).contains(number(found[0])) { return false }
+    let spoken = #"(?:(?<=\bat )|(?<=\bby )|(?<=\baround )|\b(?=\w+(?::\d\d|\s*o'?clock)))("# + halfDayHour
+      + #")(:\d\d)?(?:\s*o'?clock)?\s+(in the morning|in the afternoon|in the evening|at night|tonight|tomorrow night)\b"#
+    guard let range = find(spoken, text), let found = groups(spoken, text) else { return true }
+    let hour = number(found[0]), words = found[2].lowercased()
+    if words == "in the afternoon" {
+      guard hour == 12 || hour <= 6 else { return false }
+    } else if words != "in the morning" {
+      guard (5...11).contains(hour) else { return false }
+    }
+    if words.hasPrefix("in ") || words == "at night" {
+      text.replaceSubrange(range, with: "\(hour)\(found[1]) " + (words == "in the morning" ? "am" : "pm"))
+    }
+    return true
+  }
+
   /// "At 5" could be morning or evening, and Apple's detector would pick one.
   private static func isUnclearTime(_ text: String) -> Bool {
     if find(#"\b(?:noon|midday|midnight|morning|afternoon|evening|night|tonight)\b"#, text) != nil {
       return false
     }
-    let hour = #"(?:0?[1-9]|1[0-2]|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)"#
-    let suffix = #"(?!\s*(?:a\.?m|p\.?m)\b)"#
+    let hour = halfDayHour, suffix = noMeridiem
     return [
       // Something after the number has to show that it was a time, unlike "at 5 Main Street".
       #"\b(?:at|by|around) "# + hour + #"(?::\d\d)?(?:\s*o'?clock)?"# + suffix
