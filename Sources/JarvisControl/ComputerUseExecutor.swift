@@ -11,6 +11,7 @@ import JarvisCore
   private var paused: (String, UIAction?, pid_t, Instant, Int)?,
     current: (String, UIAction?, pid_t, Instant, Int)?
   public var active: Bool { current != nil }
+  public var pausedGoal: String? { paused?.0 }
   public var visible: Bool { overlay.visible }
   public var marks: ((LatencyMark) -> Void)?, onHide: (() -> Void)?
   public init(_ broker: PermissionsBroker, _ kill: KillSwitch, _ tap: EventTapMonitor) {

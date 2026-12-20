@@ -115,8 +115,10 @@ extension Orchestrator {
       say("Grant Computer Use in Settings first.")
       return
     }
-    if needsStartApproval(goal, direct: action != nil, origin: turnOrigin) {
-      guard await confirmed(.control(goal: goal), goal: goal) else {
+    // "Continue" keeps the rules of the task it resumes.
+    let task = goal == "continue" ? executor.pausedGoal ?? goal : goal
+    if needsStartApproval(task, direct: action != nil, origin: turnOrigin) {
+      guard await confirmed(.control(goal: goal), goal: task) else {
         if !Task.isCancelled { audio.play(.cancel) }
         return
       }
@@ -153,7 +155,7 @@ extension Orchestrator {
           return try await apple.plan(prompt)
         },
         confirm: { [self] pending in
-          let accepted = await confirmed(pending, goal: goal)
+          let accepted = await confirmed(pending, goal: task)
           if !Task.isCancelled { event(.actingStarted) }
           return accepted
         })

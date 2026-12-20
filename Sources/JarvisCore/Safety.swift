@@ -101,7 +101,7 @@ extension PendingAction {
     switch kind {
     // Jarvis has no payment path through a coding agent. Its message is only text.
     case .t3Start, .t3Send: return false
-    case .control(let goal): return JarvisCore.isPayment(goal)
+    case .control(let task): return JarvisCore.isPayment(task) || JarvisCore.isPayment(goal)
     case .ui(let action, _, _, let target):
       return JarvisCore.isPayment(goal)
         || [target?.title, target?.label, target?.identifier, action.target?.title,

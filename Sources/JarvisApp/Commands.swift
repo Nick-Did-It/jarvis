@@ -127,7 +127,7 @@ extension Orchestrator {
         }
       }
       var effective = result
-      var attemptedAppLaunch = false, askedToOpen = false
+      var attemptedAppLaunch = false
       do {
         try Task.checkCancellation()
         if conversation.hasDraft, case .passThrough = result {
@@ -149,7 +149,6 @@ extension Orchestrator {
         // If Tier 0's local app guess misses (e.g. ASR misheard the app name), fall back to the brain.
         if case .command(.openApp(let name)) = effective, await index.value.resolveName(name) == nil {
           effective = .passThrough(text)
-          askedToOpen = true
         }
         switch effective {
         case .command(let cmd): try await command(cmd, request: text)
@@ -223,8 +222,7 @@ extension Orchestrator {
             ask(kind)
           case .open(let name):
             attemptedAppLaunch = true
-            guard try await allowsModelLaunch(name, request: text, spoken: askedToOpen)
-            else { return }
+            guard try await allowsModelLaunch(name, request: text) else { return }
             try await command(.openApp(name), request: override ? nil : text)
           case .status: try await command(.t3Status(.all), request: override ? nil : text)
           case .computer(let goal): await control(goal)
@@ -266,15 +264,16 @@ extension Orchestrator {
   }
   /// The model picked this app. Protected apps wait for the user's own words, and an app
   /// the user never mentioned needs a confirmation.
-  private func allowsModelLaunch(_ name: String, request: String, spoken: Bool) async throws -> Bool {
+  private func allowsModelLaunch(_ name: String, request: String) async throws -> Bool {
     let index = await index.value
+    try Task.checkCancellation()
     guard let url = index.resolveURL(name) else { throw ErrorCode.invalid }
     let label = url.deletingPathExtension().lastPathComponent
     guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else {
       say("I only open \(label) when you ask for it by name. Say open \(label).", localOnly: true)
       return false
     }
-    if spoken || index.isNamed(url, in: request) { return true }
+    if index.isNamed(url, in: request) { return true }
     let allowed = await confirmed(
       .ui(.openApp(label), .launch, app: label, target: nil), goal: request)
     try Task.checkCancellation()

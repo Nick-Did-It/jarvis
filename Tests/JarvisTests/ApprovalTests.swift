@@ -84,6 +84,9 @@ struct ClickApprovalTests {
     }
     check(press("Continue"), goal: "order a large pizza", true)
     check(.control(goal: "buy the blue one"), true)
+    // Resuming is still the same purchase.
+    check(.control(goal: "continue"), goal: "buy the blue one", true)
+    check(.control(goal: "continue"), goal: "open my notes", false)
     check(.ui(.axPress(.init(bundleID: "app")), .unknown, app: "Shop",
       target: .init(role: "AXButton", identifier: "placeOrderButton")), true)
     for label in ["Recorder", "Border color", "Send", "Paypoint", "Forbidden", "Sort order", "Payload"] {
