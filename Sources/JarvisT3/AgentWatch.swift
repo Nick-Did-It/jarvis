@@ -73,14 +73,7 @@ public struct AgentWatch: Sendable {
   }
 
   public static func title(_ thread: ThreadSummary) -> String {
-    let hidden = CharacterSet.controlCharacters.union(.illegalCharacters)
-    let plain = String(String.UnicodeScalarView(thread.title.unicodeScalars.map {
-      hidden.contains($0) ? " " : $0
-    }))
-    let title = TextCleaner.clean(plain)
-    guard title.count > 60 else { return title.isEmpty ? "An agent" : title }
-    let short = title.prefix(60)
-    return String(short[..<(short.lastIndex(of: " ") ?? short.endIndex)])
+    TextCleaner.spokenTitle(thread.title, empty: "An agent")
   }
   public static func text(_ notices: [AgentNotice]) -> String {
     func names(_ group: [AgentNotice]) -> String {

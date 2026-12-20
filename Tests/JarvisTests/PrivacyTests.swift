@@ -33,7 +33,10 @@ struct PrivacyLintTests {
     let data = try Data(contentsOf: root.appending(path: "Resources/Jarvis.entitlements"))
     let keys = try #require(
       PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Bool])
-    #expect(keys == ["com.apple.security.device.audio-input": true])
+    #expect(keys == [
+      "com.apple.security.device.audio-input": true,
+      "com.apple.security.personal-information.calendars": true,
+    ])
   }
 
   @Test func sources() throws {
@@ -61,6 +64,8 @@ struct PrivacyLintTests {
           #"CG(?:Preflight|Request)(?:ScreenCapture|ListenEvent)Access|AXIsProcessTrusted|SCShareableContent|tapCreate"#
         )
       }
+      if !["PermissionsBroker.swift", "AgendaStore.swift"].contains(name) { forbid("EventKit|EKEventStore") }
+      if name == "AgendaStore.swift" { forbid(#"\.remove\(|requestFullAccess|addAttendee|\.commit\("#) }
       if !["LoopbackHTTPClient.swift", "CloudBrainClient.swift"].contains(name) {
         forbid("URLSession")
       }

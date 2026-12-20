@@ -118,6 +118,7 @@ struct SetupView: View {
         : "Press the Esc key on your keyboard twice, quickly."
     case nil:
       if step == .finish { return "You are set up. Click Finish." }
+      if step == .agenda { return "Allow what you want to use, or neither. Then click Continue." }
       if step == .computerUse && m.config.mode == nil {
         return "Pick what Jarvis may do, or leave it off. Then click Continue."
       }
@@ -127,6 +128,7 @@ struct SetupView: View {
   private var pagePermissions: [Permission] {
     switch step {
     case .permissions: [.microphone, .speechRecognition]
+    case .agenda: [.reminders, .calendar]
     case .computerUse: [.screenRecording]
     case .control: [.accessibility, .inputMonitoring]
     default: []
@@ -139,6 +141,8 @@ struct SetupView: View {
     case .screenRecording: "Screen & System Audio Recording"
     case .accessibility: "Accessibility"
     case .inputMonitoring: "Input Monitoring"
+    case .calendar: "Calendar"
+    case .reminders: "Reminders"
     }
   }
 
@@ -146,6 +150,7 @@ struct SetupView: View {
     switch step {
     case .permissions: "Set up Jarvis"
     case .voice: "Check your microphone"
+    case .agenda: "Reminders and Calendar (optional)"
     case .computerUse: "Computer Use (optional)"
     case .control: "Before Jarvis can click or type"
     case .finish: "Ready"
@@ -156,6 +161,8 @@ struct SetupView: View {
     case .permissions:
       "Jarvis needs two permissions to listen. Everything else is optional and stays off until you turn it on."
     case .voice: "Speak normally. The bar should move as you talk."
+    case .agenda:
+      "Say “remind me to call Sam tomorrow at 3 pm” or “what's on my calendar”. Skip this if you don't want it."
     case .computerUse:
       "Jarvis can look at a window and point things out, or click and type for you. Leave this off if you only want voice."
     case .control:
@@ -170,6 +177,7 @@ struct SetupView: View {
     switch step {
     case .permissions: permissions
     case .voice: voice
+    case .agenda: agenda
     case .computerUse: computerUse
     case .control: control
     case .finish: summary
@@ -215,6 +223,15 @@ struct SetupView: View {
         ? "You let a spoken yes approve “Hey Jarvis” requests. A video or another person can say it too. You can turn that off in Settings → Speech. Payments always need a click."
         : "After “Hey Jarvis”, approving anything takes a click, because a video or another person can say it too. After push-to-talk you can say “confirm”. Payments always need a click.")
         .fixedSize(horizontal: false, vertical: true)
+    }
+  }
+
+  @ViewBuilder private var agenda: some View {
+    Section {
+      grant(.reminders, "Reads what is due when you ask, and adds a reminder after you approve it.")
+      grant(.calendar, "Reads your events when you ask, and adds one after you approve it.")
+    } footer: {
+      Text("macOS only offers full access for reading. Jarvis never edits, deletes or sends invitations. Titles and times stay on this Mac and out of cloud requests. Jarvis says them aloud, so people nearby can hear.")
     }
   }
 
@@ -301,6 +318,8 @@ struct SetupView: View {
   @ViewBuilder private var summary: some View {
     Section {
       LabeledContent("Voice", value: m.state.isMuted ? "Paused" : "Listening for “Hey Jarvis”")
+      LabeledContent("Reminders", value: m.grants.contains(.reminders) ? "On" : "Off")
+      LabeledContent("Calendar", value: m.grants.contains(.calendar) ? "On" : "Off")
       LabeledContent("Computer Use", value: m.config.mode?.label ?? "Off")
       if m.config.mode != nil {
         LabeledContent("Cloud Vision", value: m.config.useCloudVision ? "On" : "Off")

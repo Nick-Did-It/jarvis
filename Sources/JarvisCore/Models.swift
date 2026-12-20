@@ -62,6 +62,7 @@ public enum Command: Equatable, Sendable {
   case readWaitingQuestion(index: Int?)
   case followAgent(String?)  // nil = every agent working now
   case unfollowAgents
+  case agenda(AgendaRequest)
   case confirm, cancel
   case computerUse(ComputerUseMode?)  // nil = off
 }
@@ -171,6 +172,7 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
     case t3Send(T3SendPlan)
     case ui(UIAction, RiskReason, app: String, target: TargetFacts?)
     case control(goal: String)  // start a planned Computer Use task
+    case agenda(AgendaEntry)  // save a reminder or calendar event
   }
   public let id: UUID
   public let kind: Kind
@@ -191,6 +193,7 @@ public enum ConfirmOutcome: Equatable, Sendable { case confirmed, cancelled, rep
 public enum ComputerUseMode: String, Codable, Sendable { case dryRun, guide, background, drive }
 public enum Permission: Sendable {
   case microphone, speechRecognition, screenRecording, accessibility, inputMonitoring
+  case calendar, reminders  // optional, for reading and adding on request
 }
 
 public struct TargetSpec: Codable, Equatable, Sendable {

@@ -809,7 +809,7 @@ import JarvisT3
       case .t3Start, .t3Send:
         say("Local-only mode is on. I can't send to an agent.", localOnly: true)
         return
-      case .ui, .control: break
+      case .ui, .control, .agenda: break
       }
     }
     let p = PendingAction(
@@ -824,6 +824,11 @@ import JarvisT3
     m.countdown = cfg.timeout
     event(.pendingCreated(p.id))
     enqueueSpeech(p.readback, localOnly: true)
+  }
+  /// Stay in this turn after an approval, so new sound cannot start another one.
+  func resumeTurn() {
+    m.state = .thinking(turn: cfg.turn)
+    updateEscape()
   }
   func answer(_ id: PendingAction.ID, _ input: ConfirmInput) {
     guard let p = m.pending, p.id == id else { return }
@@ -875,7 +880,7 @@ import JarvisT3
             try Task.checkCancellation()
             conversation.activeThread = thread
           }
-        case .ui, .control: break
+        case .ui, .control, .agenda: break
         }
         try Task.checkCancellation()
         prefetch()

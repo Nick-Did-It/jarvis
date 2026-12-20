@@ -281,9 +281,7 @@ extension Orchestrator {
       audio.play(.cancel)
       return false
     }
-    // Stay in this turn while the app opens, so new sound cannot start another one.
-    m.state = .thinking(turn: cfg.turn)
-    updateEscape()
+    resumeTurn()
     return true
   }
 
@@ -444,6 +442,7 @@ extension Orchestrator {
       try await readThread(t)
     case .followAgent(let ref): try await followAgent(ref)
     case .unfollowAgents: unfollowAgents()
+    case .agenda(let request): try await agenda(request)
     case .t3Open(let ref): try await openThread(ref)
     case .t3Read(let ref):
       let (ctx, _) = try await cache.read(m.config.projects)

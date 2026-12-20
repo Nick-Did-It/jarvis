@@ -456,6 +456,10 @@ struct SettingsView: View {
       Section("Permissions") {
         permission(.microphone, "Microphone")
         permission(.speechRecognition, "Speech Recognition")
+        permission(.reminders, "Reminders (optional)")
+        permission(.calendar, "Calendar (optional)")
+        Text("Jarvis reads these only when you ask and adds only what you approve. Nothing from them goes to a cloud brain.")
+          .font(.caption).fixedSize(horizontal: false, vertical: true)
         if m.config.mode != nil {
           permission(.screenRecording, "Screen & System Audio Recording")
           Text("macOS asks you to Quit & Reopen Jarvis after granting this.").font(.caption)

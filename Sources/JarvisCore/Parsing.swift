@@ -18,6 +18,32 @@ public enum TextCleaner {
     }.split(whereSeparator: \.isWhitespace).joined(separator: " ")
   }
 }
+extension TextCleaner {
+  private static let courtesies = [
+    "please ", "can you ", "could you ", "would you ", "all right ", "alright ",
+    "ok ", "okay ", "now ", "so ",
+  ]
+  static func withoutCourtesy(_ text: String) -> String {
+    var rest = text
+    while let polite = courtesies.first(where: { rest.lowercased().hasPrefix($0) }) {
+      rest = String(rest.dropFirst(polite.count))
+    }
+    return rest
+  }
+  /// Control characters, line breaks and bidirectional marks become spaces.
+  static func oneLine(_ text: String) -> String {
+    let hidden = CharacterSet.controlCharacters.union(.illegalCharacters)
+    return String(String.UnicodeScalarView(text.unicodeScalars.map { hidden.contains($0) ? " " : $0 }))
+      .split(whereSeparator: \.isWhitespace).joined(separator: " ")
+  }
+  /// A title written by someone else, made safe and short enough to say aloud.
+  public static func spokenTitle(_ raw: String, empty: String) -> String {
+    let title = clean(oneLine(raw))
+    guard title.count > 60 else { return title.isEmpty ? empty : title }
+    let short = title.prefix(60)
+    return String(short[..<(short.lastIndex(of: " ") ?? short.endIndex)])
+  }
+}
 public struct WakeMatcher: KeywordSpotter {
   public init() {}
   public func match(_ partial: String) -> WakeMatch? {
@@ -262,13 +288,7 @@ public enum URLResolver {
     var s = WakeMatcher.stripPrefix(text)
     while let last = s.last, ".!?,;:".contains(last) { s.removeLast() }
     s = s.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-    let prefixes = [
-      "please ", "can you ", "could you ", "would you ", "all right ", "alright ",
-      "ok ", "okay ", "now ", "so ",
-    ]
-    while let polite = prefixes.first(where: { s.lowercased().hasPrefix($0) }) {
-      s = String(s.dropFirst(polite.count))
-    }
+    s = TextCleaner.withoutCourtesy(s)
     let lower = s.lowercased()
     var browser: String?
     var target: String
@@ -314,13 +334,8 @@ public func parseTier0(
   tools: [LocalTool] = []
 ) -> Tier0Result {
   var s = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
-  let prefixes = [
-    "please ", "can you ", "could you ", "would you ", "all right ", "alright ",
-    "ok ", "okay ", "now ", "so ",
-  ]
-  while let polite = prefixes.first(where: s.hasPrefix) {
-    s = String(s.dropFirst(polite.count))
-  }
+  s = TextCleaner.withoutCourtesy(s)
+  if let request = Agenda.parse(text) { return .command(.agenda(request)) }
   if !tools.isEmpty {
     let name: String? = switch s {
     case "what do i need to do", "whats on my plate", "morning brief", "my to dos", "my todos":

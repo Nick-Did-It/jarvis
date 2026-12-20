@@ -18,10 +18,14 @@
 	<string>26.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Jarvis reads your events when you ask and adds one only after you approve it. Nothing goes to a cloud service.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Jarvis listens for its name and your commands. Audio stays on this Mac and is never saved.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Jarvis reads what is due when you ask and adds a reminder only after you approve it. Nothing goes to a cloud service.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Jarvis turns your speech into text on this Mac only.</string>
 </dict>

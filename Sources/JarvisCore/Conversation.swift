@@ -143,7 +143,7 @@ public struct Conversation: Sendable {
       append("Reply to " + plan.thread.title, "Sent reply to " + plan.thread.title + ".")
       activeThread = plan.thread
       return "Sent."
-    case .ui, .control: return ""
+    case .ui, .control, .agenda: return ""
     }
   }
 
