@@ -203,11 +203,12 @@ public actor T3StatusCache {
     -> (threads: [ThreadSummary], stale: Bool, partial: Bool)
   {
     // Only spoken summaries can use a partial list. Thread lookups still use read().
+    let names = Set(projects.map(\.name))
     func recent() -> [Entry] {
       let time = now()
       // Allow two extra one-minute refresh cycles beyond the normal three-minute wait threshold.
-      return projects.compactMap { entries[$0.name] }.filter {
-        (0...300).contains(time.timeIntervalSince($0.date))
+      return entries.values.filter {
+        names.contains($0.project.name) && (0...300).contains(time.timeIntervalSince($0.date))
       }
     }
     var usable = recent()
