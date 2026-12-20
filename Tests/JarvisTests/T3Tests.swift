@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import JarvisCore
@@ -33,6 +34,10 @@ struct T3CommandBuilderTests {
       (.astra, "codex", "gpt-6.3-astra", "reasoningEffort=high"),
       (.neon, "antigravity", "gemini-4-neon", "thought_level=high"),
       (.hydrogen, "antigravity", "gemini-4-hydrogen", "thought_level=medium"),
+      (.fable, "claudeAgent", "claude-fable-5-2", "effort=high"),
+      (.haiku, "claudeAgent", "claude-haiku-5-5", "effort=medium"),
+      (.helium, "antigravity", "gemini-helium", "thought_level=medium"),
+      (.carbon, "antigravity", "gemini-4-carbon", "thought_level=high"),
     ] {
       let (args, data) = try T3CommandBuilder.build(
         .t3Start(.init(demo, m, "  body  ")), context: ctx)
@@ -168,10 +173,14 @@ extension T3StatusTests {
 }
 
 private actor DelayedList: ProcessLauncher {
+  private(set) var calls = 0
+  let delay: Duration
+  init(_ delay: Duration = .milliseconds(150)) { self.delay = delay }
   func run(executable: URL, args: [String], stdin: Data?, env: [String: String], timeout: Duration, cwd: URL? = nil)
     async throws -> ProcessResult {
+    calls += 1
     if args.last == demo.path {
-      try await Task.sleep(for: .milliseconds(150))
+      try await Task.sleep(for: delay)
       return try .init(0, fixture("t3-live-list.json"), Data())
     }
     return .init(0, Data("[]".utf8), Data())
@@ -249,5 +258,174 @@ extension T3RunnerTests {
           args: ["-c", "/usr/bin/head -c 4194305 /dev/zero" + redirect], stdin: nil, env: [:], timeout: .seconds(5))
       }
     }
+  }
+}
+
+extension T3RunnerTests {
+  // A lookup can begin while Jarvis is checking only the project of a thread someone asked about.
+  @Test func aLookupThatJoinsAPartialRefreshStillSeesEveryProject() async throws {
+    let launcher = DelayedList()
+    let cache = T3StatusCache(T3Runner(launcher: launcher))
+    let other = Project("other", demo.path + "/Sources")
+    async let partial: Void = cache.refresh([demo], background: false, partial: true)
+    for _ in 0..<100 {
+      if await launcher.calls == 1 { break }
+      try await Task.sleep(for: .milliseconds(5))
+    }
+    #expect(try await cache.read([demo, other]).0.projects.count == 2)
+    await partial
+  }
+
+  @Test func aPartialStatusFetchesTheMissingProjects() async throws {
+    let cache = T3StatusCache(T3Runner(launcher: FakeLauncher()))
+    let other = Project("other", demo.path + "/Sources")
+    await cache.refresh([other], background: false, partial: true)
+    #expect(try await cache.status([demo, other]).partial)
+    for _ in 0..<100 {
+      if await cache.context().projects.count == 2 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(try await !cache.status([demo, other]).partial)
+  }
+
+  // A job lock only lets Jarvis check the thread someone asked about.
+  @Test func lookingAtOneProjectDoesNotHideTheOthers() async throws {
+    let fake = FakeLauncher()
+    let cache = T3StatusCache(T3Runner(launcher: fake))
+    let other = Project("other", demo.path + "/Sources")
+    await cache.refresh([demo], background: false, partial: true)
+    #expect(await cache.context().projects.count == 1)
+    #expect(try await cache.read([demo, other]).0.projects.count == 2)
+    let count = await fake.count
+    _ = try await cache.read([demo, other])
+    #expect(await fake.count == count)
+    _ = try await cache.read([demo, other], maxAge: -1)
+    #expect(await fake.count == count + 2)
+  }
+}
+
+extension T3StatusTests {
+  @Test func statusCountsEachCacheEntryOnce() async throws {
+    let fake = FakeLauncher([try .init(0, fixture("t3-live-list.json"))])
+    let cache = T3StatusCache(T3Runner(launcher: fake))
+    await cache.refresh([demo])
+    let report = try await cache.status([demo, Project(demo.name, demo.path + "/Sources")])
+    #expect(report.threads.count == 1)
+    #expect(report.partial && !report.stale)
+  }
+
+  @Test func cancelRefreshKeepsSummariesButDiscardsLateResults() async throws {
+    let launcher = DelayedList(.milliseconds(400))
+    let cache = T3StatusCache(T3Runner(launcher: launcher))
+    let other = Project("fast", demo.path + "/Sources")
+    await cache.refresh([other])
+    async let refresh: Void = cache.refresh([demo])
+    for _ in 0..<100 {
+      if await launcher.calls == 2 { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await launcher.calls == 2)
+    await cache.cancelRefresh()
+    await refresh
+    #expect(await cache.context().projects == [other])
+    await cache.clear()
+    #expect(await cache.context().projects.isEmpty)
+  }
+
+  @Test func coldStatusWaitsForMoreThanTheFirstEmptyProject() async throws {
+    let cache = T3StatusCache(T3Runner(launcher: DelayedList()))
+    let projects = [demo, Project("fast", demo.path + "/Sources")]
+    let result = try await cache.status(projects)
+    #expect(!result.partial && !result.stale)
+    #expect(result.threads.count == 1)
+  }
+
+  @Test func coldStatusJoinsPrefetchWithPartialResults() async throws {
+    let cache = T3StatusCache(T3Runner(launcher: DelayedList(.milliseconds(400))))
+    let projects = [demo, Project("fast", demo.path + "/Sources")]
+    async let refresh: Void = cache.refresh(projects)
+    for _ in 0..<100 {
+      if await !cache.context().projects.isEmpty { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    let result = try await cache.status(projects)
+    #expect(!result.partial && result.threads.count == 1)
+    await refresh
+  }
+
+  @Test func coldStatusLimitsPartialWaitButAllowsFirstResultMoreTime() async throws {
+    let projects = [demo, Project("fast", demo.path + "/Sources")]
+    let cache = T3StatusCache(T3Runner(launcher: DelayedList(.seconds(4))))
+    let only = T3StatusCache(T3Runner(launcher: DelayedList(.milliseconds(2250))))
+    async let single = only.status([demo])
+    let start = Instant.now
+    let result = try await cache.status(projects)
+    #expect(start.duration(to: .now) >= .seconds(2))
+    #expect(result.partial && !result.stale)
+    await cache.clear()
+    let full = try await single
+    #expect(!full.partial && full.threads.count == 1)
+  }
+
+  @Test func statusReportSeparatesAgeFromCoverage() {
+    let fresh = Status.report([], query: .working, partial: true).summary
+    #expect(fresh.contains("Some projects") && fresh.contains("in the projects that reported"))
+    #expect(!fresh.contains("Last known") && !fresh.contains("0 working"))
+    let all = Status.report([], partial: true).summary
+    #expect(all == "Some projects haven't reported. No active, waiting or recently finished threads in the projects that reported.")
+    let older = Status.report([], query: .working, stale: true, partial: true).summary
+    #expect(older == "Last known status. " + fresh)
+    #expect(Status.report([], query: .working, stale: true).summary == "Last known status. 0 working.")
+  }
+
+  @Test func statusFromCacheWhileRefreshing() async throws {
+    let now = Mutex(Date())
+    let fake = FakeLauncher([try .init(0, fixture("t3-live-list.json")), .init(0, Data("[]".utf8))])
+    let cache = T3StatusCache(T3Runner(launcher: fake), now: { now.withLock { $0 } })
+    await cache.refresh([demo])
+    now.withLock { $0.addTimeInterval(30) }
+    #expect(try await !cache.status([demo]).stale)
+    now.withLock { $0.addTimeInterval(1) }
+    #expect(try await cache.status([demo]).stale)
+    now.withLock { $0.addTimeInterval(150) }
+    let saved = try await cache.status([demo])
+    #expect(saved.stale && !saved.partial)
+    #expect(saved.threads.count == 1)
+    for _ in 0..<100 {
+      if await cache.context().threads.isEmpty { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await fake.count == 2)
+    #expect(await cache.context().threads.isEmpty)
+  }
+
+  @Test func statusOmitsExpiredProjectAndRespectsBackgroundLock() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data("{\"pid\":\(getpid())}".utf8).write(to: file)
+    let now = Mutex(Date())
+    let fake = FakeLauncher([try .init(0, fixture("t3-live-list.json")), .init(0, Data("[]".utf8)),
+      .init(1, Data(), Data("server down".utf8))])
+    let cache = T3StatusCache(T3Runner(launcher: fake), now: { now.withLock { $0 } })
+    let other = Project("other", demo.path + "/Sources")
+    await cache.refresh([demo])
+    now.withLock { $0.addTimeInterval(301) }
+    await cache.refresh([other])
+    await cache.refresh([demo])
+    let saved = try await cache.status([demo, other], lockFiles: [file.path])
+    #expect(saved.partial && !saved.stale)
+    #expect(saved.threads.isEmpty)
+    await cache.refresh([demo, other], lockFiles: [file.path])
+    #expect(await fake.count == 3)
+  }
+
+  @Test func expiredStatusFailsWhenRefreshFails() async throws {
+    let now = Mutex(Date())
+    let fake = FakeLauncher([try .init(0, fixture("t3-live-list.json")),
+      .init(1, Data(), Data("server down".utf8))])
+    let cache = T3StatusCache(T3Runner(launcher: fake), now: { now.withLock { $0 } })
+    await cache.refresh([demo])
+    now.withLock { $0.addTimeInterval(301) }
+    await #expect(throws: ErrorCode.t3ServerDown) { try await cache.status([demo]) }
   }
 }

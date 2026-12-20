@@ -44,7 +44,7 @@ extension PendingAction {
       s = "New \(agent) thread in \(p.project.name): '\(format(p.message))'."
     case .t3Send(let p):
       s =
-        "Reply to '\(p.thread.title)'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
+        "Reply to '\(TextCleaner.oneLine(p.thread.title))'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
         + ": '\(format(p.message))'."
     case .ui(.openApp(let name), _, _, _):
       s = "Open \(name)? It wasn't part of your request."
@@ -67,6 +67,7 @@ extension PendingAction {
     case .control(let goal):
       s = goal == "continue" ? "Resume the paused Computer Use task."
         : "Start Computer Use: '\(format(goal))'."
+    case .agenda(let entry): s = Agenda.describe(entry, format: format)
     }
     return s
   }
@@ -99,8 +100,8 @@ extension PendingAction {
   }
   private static func isPayment(_ kind: Kind, goal: String) -> Bool {
     switch kind {
-    // Jarvis has no payment path through a coding agent. Its message is only text.
-    case .t3Start, .t3Send: return false
+    // Jarvis has no payment path through a coding agent or a reminder. Both are only text.
+    case .t3Start, .t3Send, .agenda: return false
     case .control(let task): return JarvisCore.isPayment(task) || JarvisCore.isPayment(goal)
     case .ui(let action, _, _, let target):
       return JarvisCore.isPayment(goal)

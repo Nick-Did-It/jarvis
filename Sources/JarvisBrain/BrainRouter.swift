@@ -111,13 +111,15 @@ public actor BrainRouter {
     if request.keep_alive == "0" || task.isCancelled { await stop() }
     return try result.get()
   }
+  private static let localPrefixes = [
+    "ask qwen ", "use qwen ", "ask ollama ", "use ollama ", "ask local model ",
+    "use local model ",
+  ]
+
   public static func explicitLocalPrompt(_ text: String) -> String? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     let normalized = TextCleaner.normalize(trimmed)
-    for prefix in [
-      "ask qwen ", "use qwen ", "ask ollama ", "use ollama ", "ask local model ",
-      "use local model ",
-    ] {
+    for prefix in localPrefixes {
       if normalized.hasPrefix(prefix) {
         let words = prefix.split(separator: " ").count
         let rest = trimmed.split(whereSeparator: \.isWhitespace).dropFirst(words)
@@ -168,6 +170,33 @@ public actor BrainRouter {
     return .local(sentences.isEmpty ? String(output.prefix(320)) : sentences.joined(separator: " "))
   }
 
+  private static let excludedWords = Set("""
+    zero oh one two three four five six seven eight nine ten eleven twelve thirteen fourteen
+    fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty
+    ninety hundred thousand million billion trillion dozen half quarter first second third fourth
+    fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth fifteenth
+    sixteenth seventeenth eighteenth nineteenth twentieth thirtieth fortieth fiftieth sixtieth
+    seventieth eightieth ninetieth hundredth thousandth millionth billionth trillionth quadrillion
+    math arithmetic calculate compute add addition plus subtract subtraction minus multiply
+    multiplied multiplication divide divided division quotient average median total
+    over sum product difference remainder percent percentage square squared root cubed power
+    factorial equals equation pi double triple
+    time times date dates day days weekday weekdays weekend weekends week weeks month months
+    year years seconds minute minutes hour hours today tomorrow yesterday tonight morning
+    afternoon evening dawn dusk sunrise sunset midnight midday noon am pm oclock clock calendar
+    timezone when until ago
+    monday tuesday wednesday thursday friday saturday sunday january february march april may
+    june july august september october november december christmas thanksgiving easter halloween
+    """.split(whereSeparator: \.isWhitespace))
+
+  static func quickSubject(_ text: String) -> Bool {
+    guard !text.contains(where: { $0.isNumber || "+−-*/×÷=^%√".contains($0) }) else { return false }
+    let normalized = TextCleaner.normalize(text)
+    return excludedWords.isDisjoint(with: normalized.split(separator: " "))
+      && !normalized.hasPrefix("how old ") && !normalized.contains("mean of ")
+      && !localPrefixes.contains { (normalized + " ").hasPrefix($0) }
+  }
+
   public static func simpleTurn(_ text: String, lastToolName: String? = nil) -> Bool {
     let normalized = TextCleaner.normalize(text)
     let words = normalized.split(separator: " ")
@@ -191,16 +220,36 @@ public actor BrainRouter {
     return true
   }
 
-  private func tryApple(_ text: String, context: BrainContext) async throws -> Route? {
+  private func tryApple(
+    _ text: String, context: BrainContext, quick: (any QuickLanguageBrain)?
+  ) async throws -> Route? {
     guard await brain.isAvailable else { return nil }
     // Keep speculative speech off the HUD and audio queue until the final answer is usable.
     var final: RouterDecisionSnapshot?
-    for try await item in brain.decide(text, context: context) {
+    if let quick {
+      let decision = try await quick.quickDecision(text)
       try Task.checkCancellation()
-      final = item
+      switch decision.kind {
+      case "reply":
+        let answer = TextCleaner.normalize(decision.spokenReply ?? "")
+        guard !answer.isEmpty, !answer.hasPrefix("i wont "), !answer.hasPrefix("i will not ")
+        else { return nil }
+      case "openApp":
+        // Only the full prompt lists the installed apps, so it gets any name that is not one of them.
+        let target = TextCleaner.normalize(decision.target ?? "")
+        guard !target.isEmpty, context.apps.contains(where: { TextCleaner.normalize($0) == target })
+        else { return nil }
+      default: return nil
+      }
+      final = decision
+    } else {
+      for try await item in brain.decide(text, context: context) {
+        try Task.checkCancellation()
+        final = item
+      }
     }
     guard let final else { return nil }
-    let route = try validate(final, text, context)
+    let route = try validate(final, text, context, recover: false)
     switch route {
     case .pending, .chooseProject, .computer: return nil
     case .reply(let reply):
@@ -244,20 +293,33 @@ public actor BrainRouter {
         return .reply("Local model is blocked because " + e.reason.message + ".")
       }
     }
-    if choice.provider != nil {
-      if localFirst, context.exchanges.isEmpty,
-        Self.simpleTurn(text, lastToolName: context.references.lastToolName)
-      {
-        do {
-          if let result = try await tryApple(text, context: context) {
-            try Task.checkCancellation()
-            await badge(.local)
-            return result
+    let simple = context.exchanges.isEmpty
+      && Self.simpleTurn(text, lastToolName: context.references.lastToolName)
+    let localFirstAttempt = choice.provider != nil && localFirst && simple
+    let quick = simple && (choice == .appleOnDevice || localFirstAttempt) && Self.quickSubject(text)
+      ? brain as? any QuickLanguageBrain : nil
+    // Preserve the existing full Apple attempt for local-first turns excluded from the short prompt.
+    if quick != nil || localFirstAttempt {
+      do {
+        if let result = try await tryApple(text, context: context, quick: quick) {
+          try Task.checkCancellation()
+          await badge(.local)
+          if choice == .appleOnDevice, case .reply(let reply) = result {
+            await preview(reply)
+            var chunks = SentenceChunker()
+            for part in chunks.delta(reply) + chunks.finish() {
+              try Task.checkCancellation()
+              await chunk(part)
+            }
           }
-        } catch is CancellationError { throw CancellationError() } catch
-        { /* A failed on-device attempt may fall through to the selected provider. */  }
+          return result
+        }
+      } catch is CancellationError { throw CancellationError() } catch {
+        // Keep speculative failures silent and continue on the selected route.
       }
-      try Task.checkCancellation()
+    }
+    try Task.checkCancellation()
+    if choice.provider != nil {
       await badge(.cloud)
       let live = await LiveReply()
       do {
@@ -330,32 +392,65 @@ public actor BrainRouter {
     return matched * 5 >= words.count * 3
   }
 
-  private func validate(_ d: RouterDecisionSnapshot, _ text: String, _ context: BrainContext) throws
-    -> Route
-  {
-    let kind = (d.kind ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+  private static func canonicalKind(_ raw: String?) -> String {
+    let compact = (raw ?? "").lowercased().filter { $0.isLetter || $0.isNumber }
+    switch compact {
+    case "reply": return "reply"
+    case "runtool": return "runTool"
+    case "t3read": return "t3Read"
+    case "t3open": return "t3Open"
+    case "t3status": return "t3Status"
+    case "t3start": return "t3Start"
+    case "t3reply": return "t3Reply"
+    case "openapp": return "openApp"
+    case "computertask", "needsvision": return "computerTask"
+    default: return (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+  }
+
+  private func validate(
+    _ d: RouterDecisionSnapshot, _ text: String, _ context: BrainContext, recover: Bool = true
+  ) throws -> Route {
+    let kind = recover
+      ? Self.canonicalKind(d.kind)
+      : (d.kind ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     switch kind {
     case "reply":
       guard let reply = d.spokenReply, !TextCleaner.clean(reply).isEmpty else {
-        throw ErrorCode.invalid
+        throw ErrorCode.emptyReply
       }
       return .reply(reply)
     case "runTool":
-      guard let name = d.tool, context.tools.contains(where: { $0.name == name }) else {
-        throw ErrorCode.invalid
+      let candidate: String
+      if recover {
+        let rawTool = (d.tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        candidate = rawTool.isEmpty
+          ? (d.target ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+          : rawTool
+      } else {
+        candidate = d.tool ?? ""
       }
-      return .tool(name: name, query: d.message ?? "")
+      guard let tool = context.tools.first(where: { $0.name == candidate }) else {
+        throw ErrorCode.unknownTool
+      }
+      return .tool(name: tool.name, query: d.message ?? "")
     case "t3Read", "t3Open":
-      guard let ref = d.threadRef, !TextCleaner.normalize(ref).isEmpty else {
-        throw ErrorCode.invalid
-      }
+      let candidates = recover ? [d.threadRef, d.project, d.target] : [d.threadRef]
+      let ref = candidates
+        .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+        .first { !TextCleaner.normalize($0).isEmpty }
+      guard let ref else { throw ErrorCode.missingThreadRef }
       return kind == "t3Open" ? .openThread(ref) : .read(ref)
     case "t3Status": return .status
     case "t3Start", "t3Reply":
-      guard let msg = d.message, !msg.isEmpty, msg.count <= 2000,
-        Self.matchesDictation(msg, text), !matches(text, ["api reviews"]),
-        !matches(msg, ["api reviews"])
-      else { throw ErrorCode.invalid }
+      guard !matches(text, ["api reviews"]) else { throw ErrorCode.dictationMismatch }
+      let msg = (d.message ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if msg.isEmpty {
+        guard recover else { throw ErrorCode.dictationMismatch }
+        return .reply("What should I send?")
+      }
+      guard msg.count <= 2000, Self.matchesDictation(msg, text), !matches(msg, ["api reviews"])
+      else { throw ErrorCode.dictationMismatch }
       if kind == "t3Start" {
         let name = (d.preset ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let preset: Preset
@@ -409,16 +504,20 @@ public actor BrainRouter {
       }
       return .pending(.t3Send(.init(t, msg)))
     case "openApp":
-      guard let app = d.target, !app.isEmpty else { throw ErrorCode.invalid }
+      let app = (d.target ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !app.isEmpty else {
+        guard recover else { throw ErrorCode.appNotFound }
+        return .reply("Which app?")
+      }
       return .open(app)
     case "computerTask", "needsVision": return .computer(text)
     default:
       if let spoken = d.spokenReply?.trimmingCharacters(in: .whitespacesAndNewlines),
-        !spoken.isEmpty
+        !TextCleaner.clean(spoken).isEmpty
       {
         return .reply(spoken)
       }
-      throw ErrorCode.invalid
+      throw ErrorCode.unknownKind
     }
   }
 }

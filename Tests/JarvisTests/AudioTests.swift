@@ -104,6 +104,60 @@ struct WakeMatcherTests {
   }
 }
 struct EnergyVADTests {
+  @Test func timeQuestionsShareTheExactLocalPhrases() {
+    let wake = AudioState.capturing(.wake, turn: 1)
+    for phrase in ["what time is it", "what's the time", "what time is it right now", "tell me the time"] {
+      for text in [phrase, "Hey Jarvis, " + phrase + "?"] {
+        #expect(RecognitionPolicy.isTimeQuestion(text))
+        #expect(RecognitionPolicy.captureHangMs(text, state: wake) == 1000)
+        #expect(RecognitionPolicy.captureHangMs(text, state: .capturing(.pushToTalk(hold: true), turn: 1)) == 2200)
+      }
+    }
+    for text in ["what time is it in Tokyo", "tell me the time tomorrow", "ask it what time is it"] {
+      #expect(!RecognitionPolicy.isTimeQuestion(text))
+      #expect(RecognitionPolicy.captureHangMs(text, state: wake) == 2200)
+    }
+  }
+
+  @Test func fastCaptureOnlyForCompleteLocalCommands() {
+    let wake = AudioState.capturing(.wake, turn: 1)
+    for text in ["Hey Jarvis, what's waiting?", "mute", "repeat", "Jarvis, please say that again",
+      "go quiet", "what's my spend", "which threads are working"] {
+      for state in [wake, .capturing(.followUp, turn: 2), .capturing(.pushToTalk(hold: false), turn: 3)] {
+        #expect(RecognitionPolicy.captureHangMs(text, state: state) == 1000)
+      }
+    }
+    for text in ["", "Hey Jarvis", "yes", "confirm", "cancel", "stop", "scroll down", "scroll down a lot",
+      "open Mail", "open example.com", "open the downloads folder", "read the blue thread",
+      "read the second one", "repeat after me", "what's waiting for the bus", "tell it to mute",
+      "start a task", "what do you think", "click repeat", "git status"] {
+      #expect(RecognitionPolicy.captureHangMs(text, state: wake) == 2200)
+    }
+    for state: AudioState in [.capturing(.pushToTalk(hold: true), turn: 4), .listening,
+      .confirming(UUID(), deadline: .now)] {
+      #expect(RecognitionPolicy.captureHangMs("repeat", state: state) == 2200)
+    }
+  }
+
+  @Test func commandSilenceTracksSpeechAndRevisedPartials() {
+    var vad = EnergyVAD()
+    var hang = RecognitionPolicy.captureHangMs("repeat", state: .capturing(.wake, turn: 1))
+    func feed(_ sample: Float) -> AudioEvent? {
+      [sample].withUnsafeBufferPointer { vad.feed($0, hang: hang, capturing: true) }
+    }
+    for _ in 0..<3 { _ = feed(0.1) }
+    for _ in 0..<49 { #expect(feed(0) == nil) }
+    for _ in 0..<90 { #expect(feed(0.1) == nil) }
+    for _ in 0..<49 { #expect(feed(0) == nil) }
+    #expect(feed(0) == .vadEnd)
+
+    for _ in 0..<3 { _ = feed(0.1) }
+    for _ in 0..<40 { #expect(feed(0) == nil) }
+    hang = RecognitionPolicy.captureHangMs("repeat after me", state: .capturing(.wake, turn: 1))
+    for _ in 0..<69 { #expect(feed(0) == nil) }
+    #expect(feed(0) == .vadEnd)
+  }
+
   @Test func tone() {
     var v = EnergyVAD()
     func feed(_ x: [Float]) -> AudioEvent? { x.withUnsafeBufferPointer { v.feed($0, hang: 600) } }
@@ -378,6 +432,14 @@ struct VoiceRecoveryTests {
     #expect(gate.accepts(t.advanced(by: .milliseconds(250))))
     gate.begin()
     #expect(!gate.accepts(t.advanced(by: .seconds(1))))
+    // Push-to-talk opens the gate immediately during playback or the 250 ms echo tail.
+    gate.end(at: t.advanced(by: .seconds(1)))
+    #expect(!gate.accepts(t.advanced(by: .milliseconds(1050))))
+    gate.open()
+    #expect(gate.accepts(t.advanced(by: .milliseconds(1050))))
+    gate.begin()
+    gate.open()
+    #expect(gate.accepts(t.advanced(by: .milliseconds(1050))))
   }
 
   @Test func statusQuestionsAndRepeatedSnapshots() {
@@ -641,17 +703,153 @@ extension WakeMatcherTests {
     var budget = WakeBudget()
     let initial = budget.admit(start)
     #expect(initial)
-    #expect(budget.window(start: start, now: start.advanced(by: .milliseconds(3499)), vadActive: true) == .keep)
-    #expect(budget.window(start: start, now: end, vadActive: false) == .cancel)
-    #expect(budget.window(start: start, now: end, vadActive: true) == .restart)
+    #expect(
+      budget.window(
+        start: start, now: start.advanced(by: .milliseconds(3499)), vadActive: true, partial: "talk"
+      ) == .keep)
+    #expect(budget.window(start: start, now: end, vadActive: false, partial: "talk") == .cancel)
+    #expect(
+      budget.window(start: start, now: end, vadActive: true, partial: "talk")
+        == .restart(preRollMs: 400))
     for _ in 0..<38 {
       let admitted = budget.admit(end)
       #expect(admitted)
     }
-    #expect(budget.window(start: start, now: end, vadActive: true) == .cancel)
+    #expect(budget.window(start: start, now: end, vadActive: true, partial: "talk") == .cancel)
     #expect(WakeBudget.quietUntil(after: start, end: end) == nil)
     let stop = start.advanced(by: .seconds(4))
     #expect(WakeBudget.quietUntil(after: start, end: stop) == stop.advanced(by: .milliseconds(250)))
+  }
+
+  @Test func wakeAcrossSeamOrdinaryTalkMusicAndBudgetTimelines() {
+    let t0 = Instant.now
+    func at(_ ms: Int) -> Instant { t0.advanced(by: .milliseconds(ms)) }
+
+    // 1. Wake across the seam during music: no 3.5 s seam when partial is empty;
+    //    rolls at 8.0 s with 900 ms pre-roll so a wake onset across the seam stays intact.
+    var musicBudget = WakeBudget()
+    let musicInit = musicBudget.admit(t0)
+    #expect(musicInit)
+    var windowStart = t0
+    var restarts = [(ms: Int, preRollMs: Int)]()
+    for ms in stride(from: 250, through: 60000, by: 250) {
+      let now = at(ms)
+      switch musicBudget.window(start: windowStart, now: now, vadActive: true, partial: "") {
+      case .keep: break
+      case .restart(let preRoll):
+        restarts.append((ms, preRoll))
+        windowStart = now
+      case .cancel:
+        Issue.record("Music timeline should stay well inside 40/min budget")
+      }
+    }
+    #expect(restarts.count == 7)
+    #expect(restarts.first?.ms == 8000)
+    #expect(restarts.allSatisfy { $0.preRollMs == 900 })
+
+    // 2. Wake prefix ("hey", "wake up") right before the seam holds the window open through grace.
+    var prefixBudget = WakeBudget()
+    let prefixInit = prefixBudget.admit(t0)
+    #expect(prefixInit)
+    #expect(prefixBudget.window(start: t0, now: at(7750), vadActive: true, partial: "hey") == .keep)
+    #expect(prefixBudget.window(start: t0, now: at(8000), vadActive: true, partial: "hey") == .keep)
+    #expect(prefixBudget.window(start: t0, now: at(9000), vadActive: true, partial: "hey") == .keep)
+    // Once 1500 ms grace expires without "Jarvis", rolls cleanly.
+    #expect(
+      prefixBudget.window(start: t0, now: at(9250), vadActive: true, partial: "hey")
+        == .restart(preRollMs: 400))
+    // If "hey" turns into non-wake "hey man" past 3.5 s, rolls immediately.
+    var falsePrefix = WakeBudget()
+    let falseInit = falsePrefix.admit(t0)
+    #expect(falseInit)
+    #expect(falsePrefix.window(start: t0, now: at(3250), vadActive: true, partial: "wake up") == .keep)
+    #expect(falsePrefix.window(start: t0, now: at(3500), vadActive: true, partial: "wake up") == .keep)
+    #expect(
+      falsePrefix.window(start: t0, now: at(3750), vadActive: true, partial: "wake up early")
+        == .restart(preRollMs: 400))
+
+    // 3. Ordinary talk with a brief pause flushes stale non-wake words at >= 2.0 s after 500 ms quiet
+    //    so a subsequent "Jarvis" lands at the start of a fresh window.
+    var pauseTalk = WakeBudget()
+    let pauseInit = pauseTalk.admit(t0)
+    #expect(pauseInit)
+    #expect(pauseTalk.window(start: t0, now: at(500), vadActive: true, partial: "check the") == .keep)
+    #expect(pauseTalk.window(start: t0, now: at(1500), vadActive: true, partial: "check the mix") == .keep)
+    #expect(pauseTalk.window(start: t0, now: at(1750), vadActive: true, partial: "check the mix") == .keep)
+    #expect(
+      pauseTalk.window(start: t0, now: at(2000), vadActive: true, partial: "check the mix")
+        == .restart(preRollMs: 400))
+    // Fresh window starts at 2000 ms; WakeMatcher still requires wake at the start.
+    #expect(WakeMatcher().match("check the mix Jarvis") == nil)
+    #expect(WakeMatcher().match("Jarvis open Blender")?.remainder == "open blender")
+
+    // 4. Worst-case bursty talk (restarting every 2.0 s) still stays under the 40/min budget.
+    var bursty = WakeBudget()
+    let burstInit = bursty.admit(t0)
+    #expect(burstInit)
+    var burstStart = t0
+    var burstRestarts = 0
+    for ms in stride(from: 250, through: 60000, by: 250) {
+      let now = at(ms)
+      let age = burstStart.duration(to: now)
+      let spoken = age < .milliseconds(1000) ? "talk \(ms)" : "talk done"
+      switch bursty.window(start: burstStart, now: now, vadActive: true, partial: spoken) {
+      case .keep: break
+      case .restart(let preRoll):
+        #expect(preRoll == 400)
+        burstRestarts += 1
+        burstStart = now
+      case .cancel:
+        Issue.record("Bursty talk should stay within 40/min budget")
+      }
+    }
+    #expect(burstRestarts <= 30 && burstRestarts >= 25)
+  }
+
+  @Test func finalActionIgnoresCorrectedFalseWakesWithoutBreakingBargeInOrFollowUp() {
+    // Wake-triggered capture requires the wake word in the final transcript.
+    #expect(WakeBudget.finalAction(for: "Jarvis, open Chrome", requiresWake: true) == .route("open Chrome"))
+    #expect(
+      WakeBudget.finalAction(for: "Hey Jarvis, go to github.com/Owner/Repo", requiresWake: true)
+        == .route("go to github.com/Owner/Repo"))
+    #expect(WakeBudget.finalAction(for: "Jarvis", requiresWake: true) == .bareWake)
+    #expect(WakeBudget.finalAction(for: "Hey Jarvis wake up", requiresWake: true) == .bareWake)
+
+    // Corrected false-positive partials (room speech where partials already lost the wake word)
+    // are silently ignored.
+    for roomSpeech in [
+      "Harvest is great", "Service the engine", "Jar of this", "Drivers are updated",
+      "I told Jarvis to wait", "Uh harvest is great", "So Jarvis, open Chrome",
+      "Well Jarvis, open Chrome", "And Jarvis, open Chrome",
+    ] {
+      #expect(
+        WakeBudget.finalAction(for: roomSpeech, partial: roomSpeech, requiresWake: true) == .ignore)
+    }
+
+    // If the final alone revised "Jarvis" away while the last partial still matched the wake word,
+    // rescue the stripped partial instead of dropping a real request.
+    #expect(
+      WakeBudget.finalAction(
+        for: "Travis, what's waiting", partial: "Jarvis, what's waiting", requiresWake: true)
+        == .route("what's waiting"))
+    #expect(
+      WakeBudget.finalAction(for: "Travis", partial: "Jarvis", requiresWake: true) == .bareWake)
+
+    // A single retro-inserted hesitation word (uh/um/ah/oh) from pre-roll before wake still passes.
+    #expect(
+      WakeBudget.finalAction(for: "Uh, Jarvis, open Chrome", requiresWake: true)
+        == .route("open Chrome"))
+    #expect(WakeBudget.finalAction(for: "Um hey Jarvis", requiresWake: true) == .bareWake)
+
+    // Voice barge-in, push-to-talk, and follow-up after bare "Jarvis" do not require the wake word.
+    #expect(
+      WakeBudget.finalAction(for: "open Chrome", partial: "open", requiresWake: false)
+        == .route("open Chrome"))
+    #expect(WakeBudget.finalAction(for: "stop talking", requiresWake: false) == .route("stop talking"))
+    #expect(WakeBudget.finalAction(for: "Jarvis", requiresWake: false) == .bareWake)
+    #expect(
+      WakeBudget.finalAction(for: "Jarvis open Chrome", requiresWake: false)
+        == .route("open Chrome"))
   }
 }
 
@@ -699,5 +897,199 @@ struct MicChannelTests {
     #expect(try decode("{}") == 0)
     #expect(try decode(#"{"micChannel":3}"#) == 3)
     for bad in ["-1", "65", "\"2\"", "1.5"] { #expect(try decode(#"{"micChannel":"# + bad + "}") == 0) }
+  }
+}
+
+struct EngineRecoveryTests {
+  @Test func stalledEngineAndStoppedEngineBackOffUntilFramesArrive() {
+    let t0 = Instant.now
+    func at(_ ms: Int) -> Instant { t0.advanced(by: .milliseconds(ms)) }
+    var recovery = EngineRecovery()
+    func check(
+      _ state: AudioState = .listening, running: Bool = true, studio: Bool = false,
+      lastFrame: Instant? = nil, startedAt: Instant? = nil, ms: Int
+    ) -> Bool {
+      recovery.shouldRestart(
+        state: state, engineRunning: running, studioBlocked: studio,
+        lastFrame: lastFrame, startedAt: startedAt, now: at(ms))
+    }
+
+    // Healthy engine delivering frames never restarts.
+    #expect(!check(lastFrame: at(1000), startedAt: t0, ms: 3900))
+    // No frames for 3 s triggers a restart.
+    #expect(check(lastFrame: at(1000), startedAt: t0, ms: 4000))
+    // Even if the restart "succeeds" (engineRunning == true, startedAt updated), backoff applies
+    // and counts the successful restart until real frames arrive.
+    #expect(!check(running: false, lastFrame: nil, startedAt: at(4000), ms: 4900))
+    #expect(check(running: false, lastFrame: nil, startedAt: at(4000), ms: 5000))  // 1 s
+    #expect(!check(running: false, lastFrame: nil, startedAt: at(5000), ms: 6900))
+    #expect(check(running: false, lastFrame: nil, startedAt: at(5000), ms: 7000))  // 2 s
+    #expect(!check(running: false, lastFrame: nil, startedAt: at(7000), ms: 10_900))
+    #expect(check(running: false, lastFrame: nil, startedAt: at(7000), ms: 11_000))  // 4 s
+    #expect(recovery.attempts == 4)
+
+    // Real frame arriving after the restart resets backoff.
+    #expect(!check(running: true, lastFrame: at(11_100), startedAt: at(11_000), ms: 11_200))
+    #expect(recovery.attempts == 0)
+    // Next stall restarts immediately (attempt 0).
+    #expect(check(running: true, lastFrame: at(11_100), startedAt: at(11_000), ms: 14_100))
+  }
+
+  @Test func wakeRestartsOnceAndMutedOrStudioNeverStarts() {
+    let t0 = Instant.now
+    func at(_ ms: Int) -> Instant { t0.advanced(by: .milliseconds(ms)) }
+    var recovery = EngineRecovery()
+    func check(
+      _ state: AudioState = .listening, running: Bool = true, studio: Bool = false,
+      lastFrame: Instant? = nil, ms: Int
+    ) -> Bool {
+      recovery.shouldRestart(
+        state: state, engineRunning: running, studioBlocked: studio,
+        lastFrame: lastFrame, startedAt: t0, now: at(ms))
+    }
+
+    // While asleep, never restart.
+    recovery.noteWillSleep()
+    #expect(!check(running: false, ms: 1000))
+    // After wake, wait ~1 s then restart once.
+    recovery.noteDidWake(at: at(2000))
+    // Alerts wait, because this restart would cut them off.
+    #expect(recovery.settling)
+    #expect(!check(running: true, lastFrame: at(2500), ms: 2900))
+    #expect(recovery.settling)
+    #expect(check(running: true, lastFrame: at(2500), ms: 3000))
+    #expect(!recovery.settling)
+    // Second check right after wake restart does not loop.
+    #expect(!check(running: true, lastFrame: at(3100), ms: 3500))
+
+    // Never starts while muted or in Studio mode, and clears pending wake so unmute doesn't double-restart.
+    for muted: AudioState in [
+      .muted(.manual), .muted(.studioManual), .muted(.studioAuto(.abletonInput)),
+      .muted(.permissionMissing),
+    ] {
+      recovery.noteDidWake(at: at(5000))
+      #expect(!check(muted, running: false, ms: 7000))
+      #expect(!recovery.settling)
+      #expect(!check(.listening, running: true, lastFrame: at(7100), ms: 7200))
+    }
+    recovery.noteDidWake(at: at(8000))
+    #expect(!check(.listening, running: false, studio: true, ms: 10_000))
+
+    // Never restart during confirming, thinking, or acting; restart once back in listening.
+    for busy: AudioState in [.confirming(UUID(), deadline: at(20_000)), .thinking(turn: 1), .acting(turn: 1)] {
+      var pending = EngineRecovery()
+      pending.noteDidWake(at: at(10_000))
+      let busyWake = pending.shouldRestart(
+        state: busy, engineRunning: false, studioBlocked: false,
+        lastFrame: nil, startedAt: t0, now: at(12_000))
+      #expect(!busyWake)
+      let busyStall = pending.shouldRestart(
+        state: busy, engineRunning: true, studioBlocked: false,
+        lastFrame: at(1000), startedAt: t0, now: at(15_000))
+      #expect(!busyStall)
+      let resumed = pending.shouldRestart(
+        state: .listening, engineRunning: true, studioBlocked: false,
+        lastFrame: at(1000), startedAt: t0, now: at(15_100))
+      #expect(resumed)
+    }
+  }
+}
+
+struct SpeechVoiceTests {
+  private final class Catalog: VoiceCatalog {
+    var scans = 0, best = "first"
+    func voices() -> [VoiceInfo] {
+      scans += 1
+      return [VoiceInfo(best, "Voice", 1)]
+    }
+  }
+
+  @Test @MainActor func fallbackVoiceTracksCatalogChangesAndExplicitSelection() {
+    let catalog = Catalog(), center = NotificationCenter()
+    let selection = SpeechVoiceSelection(catalog, center: center)
+    func resolve(_ id: String) -> String? { id == "missing" || id.isEmpty ? nil : id }
+    #expect(selection.voice("chosen", using: resolve) == "chosen")
+    #expect(catalog.scans == 0)
+    #expect(selection.voice("", using: resolve) == "first")
+    #expect(selection.voice("missing", using: resolve) == "first")
+    #expect(selection.voice("chosen", using: resolve) == "chosen")
+    #expect(catalog.scans == 1)
+    catalog.best = "second"
+    center.post(name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
+    #expect(selection.voice("", using: resolve) == "second")
+    #expect(catalog.scans == 2)
+    // Removal can race the notification. Retry the catalog when the cached ID fails.
+    catalog.best = "third"
+    #expect(selection.voice("") { $0 == "third" ? $0 : nil } == "third")
+    #expect(catalog.scans == 3)
+  }
+}
+
+struct SpeechLocaleTests {
+  @Test func configDecodingSanitizesUnknownAndNonEnglishLocales() throws {
+    let old = try JSONDecoder().decode(Config.self, from: Data("{}".utf8))
+    #expect(old.speechLocale == "en-US")
+
+    var gb = try JSONDecoder().decode(Config.self, from: Data(#"{"speechLocale":"en_gb"}"#.utf8))
+    #expect(gb.speechLocale == "en-GB")
+    let roundTrip = try JSONDecoder().decode(Config.self, from: JSONEncoder().encode(gb))
+    #expect(roundTrip.speechLocale == "en-GB")
+    gb.speechLocale = "fr-FR"
+    #expect(gb.speechLocale == "en-US")
+
+    for bad in [#"{"speechLocale":"fr-FR"}"#, #"{"speechLocale":"en-ZZ"}"#,
+                #"{"speechLocale":"en"}"#, #"{"speechLocale":""}"#, #"{"speechLocale":17}"#] {
+      let decoded = try JSONDecoder().decode(Config.self, from: Data(bad.utf8))
+      #expect(decoded.speechLocale == "en-US")
+    }
+  }
+
+  @Test func fallbackDisplayNamesAndSafeRebuildGate() {
+    let us = SpeechLocaleOption("en-US", SpeechLocale.displayName("en-US"))
+    let uk = SpeechLocaleOption("en-GB", SpeechLocale.displayName("en-GB"))
+    #expect(us.name == "English (United States)")
+    #expect(uk.name == "English (United Kingdom)")
+
+    let activeUK = SpeechLocale.resolve(saved: "en-GB", available: [us, uk])
+    #expect(activeUK.active == "en-GB" && !activeUK.fellBack)
+
+    // Missing saved locale falls back to en-US and flags fallback without mutating the saved value.
+    let missingUK = SpeechLocale.resolve(saved: "en-GB", available: [us])
+    #expect(missingUK.active == "en-US" && missingUK.fellBack)
+
+    // Empty list means "not loaded yet": never revert saved en-GB or warn before availability is known.
+    let unloaded = SpeechLocale.resolve(saved: "en-GB", available: [])
+    #expect(unloaded.active == "en-GB" && !unloaded.fellBack)
+    let unloadedAvailable = SpeechLocale.resolve(saved: "en-GB", available: [], isAvailable: { $0 == "en-GB" })
+    #expect(unloadedAvailable.active == "en-GB" && !unloadedAvailable.fellBack)
+    let unloadedMissing = SpeechLocale.resolve(saved: "en-GB", available: [], isAvailable: { $0 == "en-US" })
+    #expect(unloadedMissing.active == "en-US" && unloadedMissing.fellBack)
+
+    let defaultUS = SpeechLocale.resolve(saved: "en-US", available: [us])
+    #expect(defaultUS.active == "en-US" && !defaultUS.fellBack)
+
+    // Never rebuild mid-capture or during a pending approval.
+    let now = Instant.now
+    for blocked: AudioState in [
+      .capturing(.wake, turn: 1), .capturing(.pushToTalk(hold: true), turn: 1),
+      .capturing(.followUp, turn: 1), .confirming(UUID(), deadline: now),
+    ] {
+      #expect(!SpeechLocale.canRebuild(in: blocked))
+    }
+    for allowed: AudioState in [
+      .listening, .muted(.manual), .thinking(turn: 1), .speaking(turn: 1, followUpAfter: false),
+      .followUp(deadline: now), .acting(turn: 1),
+    ] {
+      #expect(SpeechLocale.canRebuild(in: allowed))
+    }
+
+    // Catalog offers only on-device English locales, en-US first, with readable names.
+    let filtered = SpeechLocale.options(
+      from: ["fr-FR", "en-GB", "en-AU", "en-US", "en-IN", "en-ZZ"],
+      onDevice: { ["fr-FR", "en-GB", "en-US", "en-IN"].contains($0) })
+    #expect(filtered.map(\.id) == ["en-US", "en-IN", "en-GB"])
+    #expect(filtered.map(\.name) == [
+      "English (United States)", "English (India)", "English (United Kingdom)",
+    ])
   }
 }

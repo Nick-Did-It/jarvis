@@ -61,6 +61,12 @@ extension AudioState {
     !tapActive && (hasActiveTurn || overlayVisible)
   }
 
+  /// A notice starts without anyone asking, so sound in the room must not turn it into a request.
+  public var takesVoiceInterruption: Bool {
+    if case .speaking(_, followUpAfter: true) = self { return true }
+    return false
+  }
+
   public func shouldReopenHUD(hasPendingAction: Bool) -> Bool {
     hasPendingAction || hasActiveTurn
   }
@@ -91,6 +97,7 @@ public enum AudioEvent: Equatable, Sendable {
   case pttDown, pttUp, vadStart, vadEnd
   case transcriptFinal(String, audioStart: ContinuousClock.Instant)
   case replyReady, ttsStarted, ttsFinished
+  case noticeReady  // Jarvis speaks first, with no follow-up window afterwards
   case bargeIn(BargeSource)
   case escape, doubleEscape
   case muteToggled

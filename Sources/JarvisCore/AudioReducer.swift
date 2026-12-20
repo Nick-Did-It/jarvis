@@ -47,7 +47,7 @@ public func reduce(_ s: AudioState, _ e: AudioEvent, now: Instant, config c: Aud
     default: break
     }
   case (_, .escape), (.speaking, .bargeIn(.escape)): return (.listening, [.stopSpeechNow] + idle.1)
-  case (.speaking, .bargeIn(.voice)):
+  case (.speaking(_, followUpAfter: true), .bargeIn(.voice)):
     return capture(.wake, [.stopSpeechNow, .startRecognition(preRollMs: 400)])
   case (_, .pttDown), (.speaking, .bargeIn(.hotkey)):
     return capture(.pushToTalk(hold: true), [.stopSpeechNow, .startRecognition(preRollMs: 0)])
@@ -66,6 +66,8 @@ public func reduce(_ s: AudioState, _ e: AudioEvent, now: Instant, config c: Aud
       .followUp(deadline: now.advanced(by: .seconds(20))),
       [.armEscape, .startRecognition(preRollMs: 0)]
     )
+  case (.listening, .noticeReady):
+    return (.speaking(turn: c.turn, followUpAfter: false), [.armEscape])
   case (_, .replyReady): return (.speaking(turn: c.turn, followUpAfter: true), [.armEscape])
   case (.speaking(_, true), .ttsFinished):
     return (

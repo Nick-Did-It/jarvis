@@ -26,9 +26,76 @@ public enum VoiceEngine: String, Codable, CaseIterable, Sendable {
   public static let voices = ["Charon", "Fenrir", "Puck", "Kore", "Aoede", "Zephyr"]
 }
 
+public struct SpeechLocaleOption: Identifiable, Equatable, Sendable {
+  public let id, name: String
+  public init(_ id: String, _ name: String) {
+    self.id = id
+    self.name = name
+  }
+}
+
+public enum SpeechLocale {
+  public static let defaultID = "en-US"
+  private static let knownEnglish: Set<String> = Set(
+    Locale.availableIdentifiers
+      .map { $0.replacingOccurrences(of: "_", with: "-") }
+      .filter { $0.hasPrefix("en-") })
+
+  private static func parse(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let parts = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+      .replacingOccurrences(of: "_", with: "-")
+      .split(separator: "-", omittingEmptySubsequences: false)
+    guard parts.count == 2, parts[0].lowercased() == "en",
+      parts[1].count == 2, parts[1].allSatisfy(\.isASCII), parts[1].allSatisfy(\.isLetter)
+    else { return nil }
+    let canonical = "en-" + parts[1].uppercased()
+    return knownEnglish.contains(canonical) ? canonical : nil
+  }
+
+  public static func sanitize(_ raw: String?) -> String { parse(raw) ?? defaultID }
+
+  public static func displayName(_ id: String) -> String {
+    Locale(identifier: defaultID).localizedString(forIdentifier: id) ?? id
+  }
+
+  public static func options(
+    from candidates: [String], onDevice: (String) -> Bool
+  ) -> [SpeechLocaleOption] {
+    var byID = [String: SpeechLocaleOption]()
+    for raw in candidates {
+      guard let id = parse(raw), onDevice(raw) else { continue }
+      byID[id] = SpeechLocaleOption(id, displayName(id))
+    }
+    return byID.values.sorted {
+      $0.id == defaultID ? true : ($1.id == defaultID ? false : $0.name < $1.name)
+    }
+  }
+
+  public static func resolve(
+    saved: String, available: [SpeechLocaleOption], isAvailable: ((String) -> Bool)? = nil
+  ) -> (active: String, fellBack: Bool) {
+    let clean = sanitize(saved)
+    if available.isEmpty {
+      if let isAvailable, !isAvailable(clean) { return (defaultID, clean != defaultID) }
+      return (clean, false)
+    }
+    if available.contains(where: { $0.id == clean }) { return (clean, false) }
+    return (defaultID, clean != defaultID)
+  }
+
+  public static func canRebuild(in state: AudioState) -> Bool {
+    switch state {
+    case .capturing, .confirming: false
+    default: true
+    }
+  }
+}
+
 public struct Config: Codable, Equatable, Sendable {
   public var localFirstRouting = false
   public var voiceConfirmOnWake = false
+  public var announceAgents = false  // speak when any agent finishes or needs an answer
   public var setupVersion = 0
   public var controlChecked = false  // double-Esc was seen working during setup
   public var micChannel = 0  // 0 mixes the first two, otherwise one channel counted from 1
@@ -57,6 +124,9 @@ public struct Config: Codable, Equatable, Sendable {
   }
   public var voiceEngine = VoiceEngine.system
   public var geminiVoice = "Charon"
+  public var speechLocale = SpeechLocale.defaultID {
+    didSet { speechLocale = SpeechLocale.sanitize(speechLocale) }
+  }
   public var voiceID = "", micUID = "", driveEnabled = false, mode: ComputerUseMode?,
     singleApp = true, timeout = 12, voiceProcessing = true, muteWhenOtherAppUsesMic = true
   public var hotkeys = HotkeyPolicy.defaults, t3Path = NSHomeDirectory() + "/.local/bin/t3"
@@ -70,8 +140,8 @@ public struct Config: Codable, Equatable, Sendable {
   enum CodingKeys: String, CodingKey {
     case checkUpdatesWeekly, lastUpdateCheck
     case harnessKind, harnessPath, customHarness
-    case localFirstRouting, voiceConfirmOnWake, micChannel, setupVersion, controlChecked, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
-    case brainChoice, dailyBudgetUSD, voiceEngine, geminiVoice, voiceID, micUID, driveEnabled, mode,
+    case localFirstRouting, voiceConfirmOnWake, announceAgents, micChannel, setupVersion, controlChecked, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
+    case brainChoice, dailyBudgetUSD, voiceEngine, geminiVoice, speechLocale, voiceID, micUID, driveEnabled, mode,
       singleApp, timeout,
       voiceProcessing,
       muteWhenOtherAppUsesMic, hotkeys, t3Path, projects, customFolders, lockFiles, tools
@@ -81,6 +151,7 @@ public struct Config: Codable, Equatable, Sendable {
     let def = Config()
     localFirstRouting = (try? c.decodeIfPresent(Bool.self, forKey: .localFirstRouting)) ?? false
     voiceConfirmOnWake = (try? c.decodeIfPresent(Bool.self, forKey: .voiceConfirmOnWake)) ?? false
+    announceAgents = (try? c.decodeIfPresent(Bool.self, forKey: .announceAgents)) ?? false
     // A damaged value must not switch cloud access back on. Only a missing key means off.
     strictLocalOnly = c.contains(.strictLocalOnly)
       ? (try? c.decode(Bool.self, forKey: .strictLocalOnly)) ?? true : false
@@ -97,6 +168,7 @@ public struct Config: Codable, Equatable, Sendable {
     {
       geminiVoice = voice
     }
+    speechLocale = SpeechLocale.sanitize(try? c.decodeIfPresent(String.self, forKey: .speechLocale))
     voiceID = (try? c.decodeIfPresent(String.self, forKey: .voiceID)) ?? def.voiceID
     setupVersion = (try? c.decodeIfPresent(Int.self, forKey: .setupVersion)) ?? 0
     controlChecked = (try? c.decodeIfPresent(Bool.self, forKey: .controlChecked)) ?? false

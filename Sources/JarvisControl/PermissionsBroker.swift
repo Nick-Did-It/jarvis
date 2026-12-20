@@ -1,5 +1,6 @@
 import AVFoundation
 import AppKit
+import EventKit
 import JarvisCore
 import ScreenCaptureKit
 import Speech
@@ -17,14 +18,17 @@ import Speech
     return try await SCShareableContent.current
   }
   public init() {}
+  public var accessibilityGranted: Bool { AXIsProcessTrusted() }
   public func status(_ mode: ComputerUseMode?) -> Set<Permission> {
     var p = Set<Permission>()
     if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized { p.insert(.microphone) }
     if SFSpeechRecognizer.authorizationStatus() == .authorized { p.insert(.speechRecognition) }
+    if EKEventStore.authorizationStatus(for: .event) == .fullAccess { p.insert(.calendar) }
+    if EKEventStore.authorizationStatus(for: .reminder) == .fullAccess { p.insert(.reminders) }
     if mode != nil {
       if CGPreflightScreenCaptureAccess() { p.insert(.screenRecording) }
       if CGPreflightListenEventAccess() { p.insert(.inputMonitoring) }
-      if AXIsProcessTrusted() { p.insert(.accessibility) }
+      if accessibilityGranted { p.insert(.accessibility) }
     }
     return p
   }
@@ -72,6 +76,18 @@ import Speech
         return
       }
       anchor = "Accessibility"
+    case .calendar:
+      if EKEventStore.authorizationStatus(for: .event) == .notDetermined {
+        Task { _ = try? await EKEventStore().requestFullAccessToEvents() }
+        return
+      }
+      anchor = "Calendars"
+    case .reminders:
+      if EKEventStore.authorizationStatus(for: .reminder) == .notDetermined {
+        Task { _ = try? await EKEventStore().requestFullAccessToReminders() }
+        return
+      }
+      anchor = "Reminders"
     }
     let base = "x-apple.systempreferences:com.apple.preference.security"
     if !NSWorkspace.shared.open(URL(string: base + "?Privacy_" + anchor)!) {

@@ -21,7 +21,7 @@ struct SetupPolicyTests {
     let fresh = Config()
     #expect(fresh.needsSetup && fresh.mode == nil && fresh.activeMode == nil)
     #expect(!fresh.driveEnabled && !fresh.cloudVisionEnabled && !fresh.voiceConfirmOnWake)
-    #expect(SetupPolicy.steps(fresh) == [.permissions, .voice, .computerUse, .finish])
+    #expect(SetupPolicy.steps(fresh) == [.permissions, .voice, .agenda, .computerUse, .finish])
   }
 
   @Test func savedDriveWaitsForTheReviewAndKeepsItsSettings() throws {
@@ -61,7 +61,8 @@ struct SetupPolicyTests {
   @Test func controlNeedsAWorkingStop() {
     for mode: ComputerUseMode in [.background, .drive] {
       let c = config(mode)
-      #expect(SetupPolicy.steps(c) == [.permissions, .voice, .computerUse, .control, .finish])
+      #expect(SetupPolicy.steps(c)
+        == [.permissions, .voice, .agenda, .computerUse, .control, .finish])
       var progress = SetupProgress()
       progress.grants = everything
       #expect(!SetupPolicy.canContinue(.control, c, progress))

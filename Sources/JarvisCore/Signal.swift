@@ -52,6 +52,10 @@ public struct EchoGate {
     muted = false
     resumeAt = time.advanced(by: .milliseconds(250))
   }
+  public mutating func open() {
+    muted = false
+    resumeAt = nil
+  }
   public func accepts(_ time: Instant) -> Bool {
     !muted && (resumeAt.map { time >= $0 } ?? true)
   }
@@ -76,6 +80,30 @@ public enum RecognitionPolicy {
 
   public static let captureLimit: Duration = .seconds(30)
   static let captureQuietMs = 2200
+
+  fileprivate static let commandQuietMs = 1000
+
+  public static func isTimeQuestion(_ text: String) -> Bool {
+    let normalized = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
+    return [
+      "what time is it", "whats the time", "what time is it right now", "tell me the time",
+    ].contains(normalized)
+  }
+
+  // Shorten only measured silence. A stalled recognizer can still be hearing speech.
+  public static func captureHangMs(_ partial: String, state: AudioState) -> Int {
+    guard case .capturing(let trigger, _) = state, trigger != .pushToTalk(hold: true),
+      !partial.isEmpty, partial.utf8.count <= 100
+    else { return captureQuietMs }
+    if isTimeQuestion(partial) { return commandQuietMs }
+    switch parseTier0(partial) {
+    case .command(.t3Status), .command(.repeatLast), .command(.usageSummary),
+      .command(.mute), .command(.goQuiet):
+      return commandQuietMs
+    // "Stop" and "scroll down" can still become different commands.
+    default: return captureQuietMs
+    }
+  }
 
   public static func partialTimeout(bareWake: Bool = false) -> Duration {
     .milliseconds(bareWake ? 1800 : captureQuietMs)
@@ -114,7 +142,9 @@ public struct EnergyVAD {
     if speaking {
       speakingFrames += 1
       frames = rms < floor * 2 ? frames + 1 : 0
-      if frames * 20 >= (capturing ? RecognitionPolicy.captureQuietMs : hang) {
+      // Ignore the listening and confirmation hang times during dictation.
+      let dictating = capturing && hang != RecognitionPolicy.commandQuietMs
+      if frames * 20 >= (dictating ? RecognitionPolicy.captureQuietMs : hang) {
         frames = 0
         speakingFrames = 0
         speaking = false
@@ -143,17 +173,87 @@ public struct EnergyVAD {
     return nil
   }
 }
-public struct WakeBudget {
+public struct WakeBudget: Sendable {
   private var attempts = [Instant](), pause: Instant?
+  private var trackedStart: Instant?, lastPartial = "", lastPartialAt: Instant?
   public init() {}
   public static func quietUntil(after soundStart: Instant, end: Instant) -> Instant? {
     soundStart.duration(to: end) >= .seconds(4) ? end.advanced(by: .milliseconds(250)) : nil
   }
 
-  public enum Window: Equatable { case keep, restart, cancel }
-  public mutating func window(start: Instant, now: Instant, vadActive: Bool) -> Window {
-    guard start.duration(to: now) >= .milliseconds(3500) else { return .keep }
-    return vadActive && admit(now) ? .restart : .cancel
+  public enum Window: Equatable, Sendable {
+    case keep
+    case restart(preRollMs: Int)
+    case cancel
+  }
+
+  public static func isWakePrefix(_ text: String) -> Bool {
+    let words = TextCleaner.normalize(text).split(separator: " ")
+    switch words {
+    case ["hey"], ["hi"], ["ok"], ["okay"], ["yo"], ["alright"], ["wake"], ["wake", "up"]:
+      return true
+    default:
+      return false
+    }
+  }
+
+  public mutating func window(
+    start: Instant, now: Instant, vadActive: Bool, partial: String = ""
+  ) -> Window {
+    if trackedStart != start {
+      trackedStart = start
+      lastPartial = ""
+      lastPartialAt = nil
+    }
+    let normalized = TextCleaner.normalize(partial)
+    if normalized != lastPartial {
+      lastPartial = normalized
+      lastPartialAt = normalized.isEmpty ? nil : now
+    }
+    let elapsed = start.duration(to: now)
+    let rollPreRollMs: Int?
+    if normalized.isEmpty {
+      rollPreRollMs = elapsed >= .milliseconds(8000) ? 900 : nil
+    } else if Self.isWakePrefix(normalized) {
+      let quiet = lastPartialAt.map { $0.duration(to: now) >= .milliseconds(1500) } ?? true
+      rollPreRollMs =
+        (elapsed >= .milliseconds(3500) && (quiet || elapsed >= .milliseconds(10000))) ? 400 : nil
+    } else {
+      let quiet = lastPartialAt.map { $0.duration(to: now) >= .milliseconds(500) } ?? false
+      let due = elapsed >= .milliseconds(3500) || (elapsed >= .milliseconds(2000) && quiet)
+      rollPreRollMs = due ? 400 : nil
+    }
+    guard let preRollMs = rollPreRollMs else { return .keep }
+    return vadActive && admit(now) ? .restart(preRollMs: preRollMs) : .cancel
+  }
+
+  public enum FinalCaptureAction: Equatable, Sendable {
+    case route(String)
+    case bareWake
+    case ignore
+  }
+
+  public static func finalAction(
+    for text: String, partial: String = "", requiresWake: Bool
+  ) -> FinalCaptureAction {
+    let matcher = WakeMatcher()
+    if let wake = matcher.match(text) {
+      return wake.remainder == nil ? .bareWake : .route(WakeMatcher.stripPrefix(text))
+    }
+    guard requiresWake else { return .route(text) }
+    // Allow one retro-inserted hesitation word from pre-roll only after a partial already matched.
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let fillerPattern = #"^(?:uh|um|ah|oh)[\s,.:;!?]+"#
+    if let range = trimmed.range(of: fillerPattern, options: [.regularExpression, .caseInsensitive]) {
+      let rest = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+      if let wake = matcher.match(rest) {
+        return wake.remainder == nil ? .bareWake : .route(WakeMatcher.stripPrefix(rest))
+      }
+    }
+    if let wake = matcher.match(partial) {
+      return wake.remainder == nil ? .bareWake : .route(WakeMatcher.stripPrefix(partial))
+    }
+    return .ignore
   }
 
   public mutating func admit(_ t: Instant) -> Bool {
@@ -187,5 +287,60 @@ public struct BargeInDetector {
       bleedFloor += (rms - bleedFloor) * 0.01
     }
     return false
+  }
+}
+
+public struct EngineRecovery: Sendable {
+  public private(set) var sleeping = false
+  public private(set) var attempts = 0
+  private var lastRestartAt: Instant?, lastSeenFrame: Instant?, wokeAt: Instant?
+  public init() {}
+  /// Asleep, or just awake with a restart still to come.
+  public var settling: Bool { sleeping || wokeAt != nil }
+
+  public mutating func noteWillSleep() {
+    sleeping = true
+    wokeAt = nil
+  }
+
+  public mutating func noteDidWake(at now: Instant) {
+    sleeping = false
+    wokeAt = now
+    attempts = 0
+    lastRestartAt = nil
+  }
+
+  public mutating func shouldRestart(
+    state: AudioState, engineRunning: Bool, studioBlocked: Bool,
+    lastFrame: Instant?, startedAt: Instant?, now: Instant
+  ) -> Bool {
+    if let lastFrame, lastFrame != lastSeenFrame {
+      lastSeenFrame = lastFrame
+      if let lastRestartAt, lastFrame > lastRestartAt { attempts = 0 }
+    }
+    guard !sleeping else { return false }
+    guard !state.isMuted, !studioBlocked else {
+      wokeAt = nil
+      return false
+    }
+    switch state {
+    case .confirming, .thinking, .acting: return false
+    default: break
+    }
+    let waitSeconds = attempts == 0 ? 0 : min(30, 1 << min(attempts - 1, 5))
+    if let lastRestartAt, lastRestartAt.duration(to: now) < .seconds(waitSeconds) { return false }
+    if let wokeAt {
+      guard wokeAt.duration(to: now) >= .seconds(1) else { return false }
+      self.wokeAt = nil
+      attempts = min(attempts + 1, 6)
+      lastRestartAt = now
+      return true
+    }
+    let stalled =
+      engineRunning && (lastFrame ?? startedAt).map { $0.duration(to: now) >= .seconds(3) } ?? true
+    guard !engineRunning || stalled else { return false }
+    attempts = min(attempts + 1, 6)
+    lastRestartAt = now
+    return true
   }
 }

@@ -6,8 +6,10 @@ public struct Conversation: Sendable {
   public struct Exchange: Sendable, Equatable {
     public let user, assistant: String
   }
-  public var lastThreads: [ThreadSummary] = []
-  public var activeThread: ThreadSummary?
+  public var lastThreads: [ThreadSummary] = [] { didSet { announcedThread = nil } }
+  public var activeThread: ThreadSummary? { didSet { announcedThread = nil } }
+  /// The thread Jarvis just spoke up about. Only reads use it, so "tell it to" keeps its target.
+  public var announcedThread: ThreadSummary?
   public var activeProject: Project?
   public var lastToolName: String?
 
@@ -59,6 +61,9 @@ public struct Conversation: Sendable {
   /// "Read the question" without a number means a thread that is waiting, heard most recently if possible.
   public func waitingQuestion(in threads: [ThreadSummary]) -> ThreadSummary? {
     let waiting = threads.filter { $0.waitingForInput }
+    if let announcedThread, let asked = waiting.first(where: {
+      $0.threadId == announcedThread.threadId && $0.projectId == announcedThread.projectId
+    }) { return asked }
     return waiting.first { thread in
       lastThreads.contains {
         $0.threadId == thread.threadId && $0.projectId == thread.projectId
@@ -81,14 +86,16 @@ public struct Conversation: Sendable {
     let name = TextCleaner.normalize(reference)
     if read, Self.recentReferences.contains(name) {
       let available = threads.filter { !$0.settled && $0.parentThreadId == nil }
+      let recent = announcedThread ?? activeThread
       return available.first {
-        $0.threadId == activeThread?.threadId && $0.projectId == activeThread?.projectId
+        $0.threadId == recent?.threadId && $0.projectId == recent?.projectId
       } ?? available.max { $0.updatedAt < $1.updatedAt }
     }
     let target: ThreadSummary?
     switch name {
     case "it", "that", "that session", "this session", "that thread", "that one", "this thread", "this one":
-      target = activeThread ?? (lastThreads.count == 1 ? lastThreads.first : nil)
+      target = (read ? announcedThread : nil) ?? activeThread
+        ?? (lastThreads.count == 1 ? lastThreads.first : nil)
     case "first", "first one", "the first one", "1": target = listed(0, fallback: threads)
     case "second", "second one", "the second one", "2": target = listed(1, fallback: threads)
     case "third", "third one", "the third one", "3": target = listed(2, fallback: threads)
@@ -122,22 +129,35 @@ public struct Conversation: Sendable {
   }
 
   // Call only after dispatch succeeds. Neither the dictation nor the agent's reply belongs here.
-  public mutating func recordDelivery(_ action: PendingAction) -> String {
+  public mutating func recordDelivery(
+    _ action: PendingAction, startedThreadID: String? = nil
+  ) -> String {
     switch action.kind {
     case .t3Start(let plan):
       let agent = action.harnessKind == .t3 ? plan.preset.rawValue.capitalized : action.harnessKind.label
       let target = "\(agent) thread in \(plan.project.name)"
       append("Start " + target, "Started " + target + ".")
+      pendingThreadID = action.harnessKind == .t3 ? startedThreadID : nil
       activeProject = plan.project
       activeThread = nil
       lastThreads = []
       return "Started in \(plan.project.name)."
     case .t3Send(let plan):
+      pendingThreadID = nil
       append("Reply to " + plan.thread.title, "Sent reply to " + plan.thread.title + ".")
       activeThread = plan.thread
       return "Sent."
-    case .ui, .control: return ""
+    case .ui, .control, .agenda: return ""
     }
+  }
+
+  // A follow-up may arrive before this lookup. A new delivery or reset supersedes it.
+  private var pendingThreadID: String?
+  public mutating func attachStartedThread(_ thread: ThreadSummary) {
+    guard activeThread == nil, thread.parentThreadId == nil, pendingThreadID == thread.threadId
+    else { return }
+    pendingThreadID = nil
+    activeThread = thread
   }
 
   private var turns = [Exchange]()

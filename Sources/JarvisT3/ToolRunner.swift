@@ -16,10 +16,9 @@ public struct ToolRunner: Sendable {
     defer { free(real) }
     let path = String(cString: real)
     let url = URL(filePath: path)
-    guard
-      !["sh", "zsh", "bash", "dash", "ksh", "csh", "tcsh", "fish", "env"]
-        .contains(url.lastPathComponent)
-    else { throw ErrorCode.invalid }
+    guard !CustomHarnessConfig.shells.contains(url.lastPathComponent.lowercased()) else {
+      throw ErrorCode.invalid
+    }
     guard FileManager.default.isExecutableFile(atPath: path),
       (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
     else { throw ErrorCode.unavailable }

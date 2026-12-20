@@ -110,6 +110,13 @@ struct ClickApprovalTests {
     #expect(long.readback.hasSuffix("Review the full message and click Confirm, or say cancel."))
   }
 
+  @Test func aThreadTitleCannotHideTheMessage() {
+    let thread = ThreadSummary(
+      id: "1", project: demo, title: "Build\n\n\n\u{202E}check\r\u{0007}now", harness: .t3)
+    let action = PendingAction(.t3Send(.init(thread, "run it")), origin: .roomAudio)
+    #expect(action.confirmationText.hasPrefix("Reply to 'Build check now': 'run it'."))
+  }
+
   @Test func theStartPromptShowsTheWholeGoal() {
     let start = PendingAction(.control(goal: "open Notes and confirm the list"), origin: .roomAudio)
     #expect(start.confirmationText.contains("Start Computer Use: 'open Notes and confirm the list'."))

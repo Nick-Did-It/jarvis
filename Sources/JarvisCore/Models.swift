@@ -60,6 +60,10 @@ public enum Command: Equatable, Sendable {
   case t3Open(String)
   case t3Status(T3StatusQuery)
   case readWaitingQuestion(index: Int?)
+  case followAgent(String?)  // nil = every agent working now
+  case unfollowAgents
+  case agenda(AgendaRequest)
+  case timer(TimerRequest), volume(VolumeRequest), music(MediaKey)
   case confirm, cancel
   case computerUse(ComputerUseMode?)  // nil = off
 }
@@ -120,12 +124,12 @@ public struct ThreadSummary: Decodable, Equatable, Sendable {
 }
 
 public enum Preset: String, CaseIterable, Sendable {
-  case opus, sonnet, astra, neon, hydrogen
+  case opus, sonnet, fable, haiku, astra, neon, hydrogen, helium, carbon
   public var provider: String {
     switch self {
-    case .opus, .sonnet: "claudeAgent"
+    case .opus, .sonnet, .fable, .haiku: "claudeAgent"
     case .astra: "codex"
-    case .neon, .hydrogen: "antigravity"
+    case .neon, .hydrogen, .helium, .carbon: "antigravity"
     }
   }
   public var model: String {
@@ -135,15 +139,19 @@ public enum Preset: String, CaseIterable, Sendable {
     case .astra: "gpt-6.3-astra"
     case .neon: "gemini-4-neon"
     case .hydrogen: "gemini-4-hydrogen"
+    case .helium: "gemini-helium"
+    case .carbon: "gemini-4-carbon"
+    case .fable: "claude-fable-5-2"
+    case .haiku: "claude-haiku-5-5"
     }
   }
   public var option: String {
     switch self {
-    case .opus: "effort=high"
-    case .sonnet: "effort=medium"
+    case .opus, .fable: "effort=high"
+    case .sonnet, .haiku: "effort=medium"
     case .astra: "reasoningEffort=high"
-    case .neon: "thought_level=high"
-    case .hydrogen: "thought_level=medium"
+    case .neon, .carbon: "thought_level=high"
+    case .hydrogen, .helium: "thought_level=medium"
     }
   }
   public var spokenAliases: [String] {
@@ -169,6 +177,7 @@ public struct PendingAction: Identifiable, Equatable, Sendable {
     case t3Send(T3SendPlan)
     case ui(UIAction, RiskReason, app: String, target: TargetFacts?)
     case control(goal: String)  // start a planned Computer Use task
+    case agenda(AgendaEntry)  // save a reminder or calendar event
   }
   public let id: UUID
   public let kind: Kind
@@ -189,6 +198,7 @@ public enum ConfirmOutcome: Equatable, Sendable { case confirmed, cancelled, rep
 public enum ComputerUseMode: String, Codable, Sendable { case dryRun, guide, background, drive }
 public enum Permission: Sendable {
   case microphone, speechRecognition, screenRecording, accessibility, inputMonitoring
+  case calendar, reminders  // optional, for reading and adding on request
 }
 
 public struct TargetSpec: Codable, Equatable, Sendable {

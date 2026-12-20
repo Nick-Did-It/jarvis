@@ -4,6 +4,7 @@ public enum ErrorCode: Int, Error, Sendable {
   case asrOnDeviceUnavailable = 1
   case ollamaUnreachable, t3ProjectUnknown, t3ServerDown, timeout, invalid, guardrail, overflow,
     unavailable, denied, audio, permission, ambiguous
+  case emptyReply, unknownKind, appNotFound, unknownTool, missingThreadRef, dictationMismatch
 }
 public enum Earcon: Sendable { case listen, done, cancel, error }
 public struct VoiceInfo: Sendable, Identifiable {

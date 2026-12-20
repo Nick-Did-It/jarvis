@@ -1,7 +1,7 @@
 import Foundation
 
 public enum SetupStep: Int, CaseIterable, Sendable {
-  case permissions, voice, computerUse, control, finish
+  case permissions, voice, agenda, computerUse, control, finish
 }
 
 /// What the setup window has seen working on this Mac. Nothing here is saved.
@@ -38,7 +38,7 @@ public enum SetupPolicy {
     switch step {
     case .permissions:
       return progress.onDeviceSpeech && requiredPermissions(nil).isSubset(of: progress.grants)
-    case .voice, .finish: return true
+    case .voice, .agenda, .finish: return true
     case .computerUse:
       // Background and Drive ask for the rest on their own step.
       return config.mode == nil || progress.grants.contains(.screenRecording)
@@ -63,7 +63,7 @@ public enum SetupPolicy {
       return missing([
         .accessibility, .inputMonitoring, .screenRecording, .microphone, .speechRecognition,
       ]) ?? (!progress.monitorActive ? .waitForMonitor : !progress.sawDoubleEsc ? .pressEsc : nil)
-    case .finish: return nil
+    case .agenda, .finish: return nil
     }
   }
   /// Jarvis may click or type only after the person has seen double-Esc stop it.

@@ -1,5 +1,6 @@
 import AppKit
 import JarvisBrain
+import JarvisControl
 import JarvisCore
 import JarvisT3
 
@@ -84,7 +85,7 @@ struct AppIndex: Sendable {
   }
   @discardableResult func open(_ name: String, controlled: Bool = false) async throws -> pid_t {
     guard let url = AppResolver.resolve(name, in: apps, controlled: controlled) else {
-      throw ErrorCode.invalid
+      throw ErrorCode.appNotFound
     }
     if controlled {
       guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else { throw ErrorCode.denied }
@@ -159,10 +160,7 @@ extension Orchestrator {
             say(rest.joined(separator: " "), localOnly: true)
             return
           }
-          let cleanText = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
-          if [
-            "what time is it", "whats the time", "what time is it right now", "tell me the time",
-          ].contains(cleanText) {
+          if RecognitionPolicy.isTimeQuestion(text) {
             say("It's " + Date().formatted(date: .omitted, time: .shortened) + ".")
             return
           }
@@ -240,7 +238,12 @@ extension Orchestrator {
         case ErrorCode.t3ProjectUnknown: explanation = "I couldn't match that project or preset."
         case ErrorCode.ollamaUnreachable: explanation = "The local model isn't available."
         case ErrorCode.timeout: explanation = "That took too long. Try again in a few seconds."
-        case ErrorCode.invalid:
+        case ErrorCode.appNotFound:
+          explanation = "I couldn't find that app in Applications."
+        case ErrorCode.missingThreadRef:
+          explanation = "Which thread?"
+        case ErrorCode.invalid, ErrorCode.emptyReply, ErrorCode.unknownKind,
+          ErrorCode.unknownTool, ErrorCode.dictationMismatch:
           if attemptedAppLaunch {
             explanation = "I couldn't find that app in Applications."
           } else {
@@ -267,7 +270,7 @@ extension Orchestrator {
   private func allowsModelLaunch(_ name: String, request: String) async throws -> Bool {
     let index = await index.value
     try Task.checkCancellation()
-    guard let url = index.resolveURL(name) else { throw ErrorCode.invalid }
+    guard let url = index.resolveURL(name) else { throw ErrorCode.appNotFound }
     let label = url.deletingPathExtension().lastPathComponent
     guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else {
       say("I only open \(label) when you ask for it by name. Say open \(label).", localOnly: true)
@@ -281,9 +284,7 @@ extension Orchestrator {
       audio.play(.cancel)
       return false
     }
-    // Stay in this turn while the app opens, so new sound cannot start another one.
-    m.state = .thinking(turn: cfg.turn)
-    updateEscape()
+    resumeTurn()
     return true
   }
 
@@ -309,7 +310,7 @@ extension Orchestrator {
 
   private func runTool(_ name: String, query: String, request: String) async throws {
     guard let tool = m.config.effectiveTools.first(where: { $0.name == name }) else {
-      throw ErrorCode.invalid
+      throw ErrorCode.unknownTool
     }
     let turn = cfg.turn
     let choice = routeUsed == .qwen && !m.config.strictLocalOnly ? .ollamaQwen : m.config.effectiveBrain
@@ -426,12 +427,13 @@ extension Orchestrator {
       await control(
         plus ? "zoom in" : "zoom out", .keyCombo(key: plus ? .plus : .minus, modifiers: [.command]))
     case .t3Status(let query):
-      let (ctx, stale) = try await cache.read(m.config.projects)
+      let result = try await cache.status(m.config.projects, lockFiles: m.config.lockFiles)
       try Task.checkCancellation()
       clock.record(.t3CacheRead)
-      let report = Status.report(ctx.threads, query: query)
+      let report = Status.report(
+        result.threads, query: query, stale: result.stale, partial: result.partial)
       conversation.lastThreads = report.listed
-      acknowledge((stale ? "Last known status. " : "") + report.summary)
+      acknowledge(report.summary)
     case .readWaitingQuestion(let index):
       let (ctx, _) = try await cache.read(m.config.projects)
       try Task.checkCancellation()
@@ -442,6 +444,16 @@ extension Orchestrator {
         return
       }
       try await readThread(t)
+    case .followAgent(let ref): try await followAgent(ref)
+    case .unfollowAgents: unfollowAgents()
+    case .agenda(let request): try await agenda(request)
+    case .timer(let request): timerCommand(request)
+    case .volume(let request):
+      guard !m.state.isMuted else { return }
+      say(request.perform(origin: turnOrigin, state: m.state, kill: kill), localOnly: true)
+    case .music(let key):
+      guard !m.state.isMuted else { return }
+      say(key.send(allowed: broker.accessibilityGranted, state: m.state, kill: kill), localOnly: true)
     case .t3Open(let ref): try await openThread(ref)
     case .t3Read(let ref):
       let (ctx, _) = try await cache.read(m.config.projects)

@@ -131,11 +131,12 @@ Pipeline:
 3. `EnergyVAD`: 20 ms frames, adaptive noise floor (EMA, α 0.05 on non-speech frames), start when RMS > floor × 3.2 for 3 consecutive frames, end after 1000 ms (follow-up, PTT tap) or 600 ms (wake spotting) below floor × 2.0.
 4. On `vadStart` in `.listening`: `SpeechRecognizerLoop.begin(preRoll: last 400 ms)` with `contextualStrings: ["Jarvis", "Hey Jarvis"]`.
 5. `WakeMatcher` checks each partial. Match if the normalized first one or two tokens are in `{jarvis, jervis, jarvus, hey jarvis, hi jarvis, ok jarvis}`. Words after the wake word in the same utterance become the command (`"Jarvis, open Blender"` is one turn).
-6. No match within 1.5 s of segment start, or by `vadEnd` → `cancel()`. A segment is capped at 10 s.
-7. Duty-cycle cap for music or room noise: after a 4 s segment with no wake match, require 1 s of non-speech before the next `begin`, and allow at most 12 `begin` calls per minute while `.listening`. Over the cap, recognition pauses 30 s (VAD keeps running).
+6. `WakeBudget.window` rolls a segment that has no match, keeping 400 to 900 ms of pre-roll so a wake word across the seam is not lost: after 2 to 3.5 s when it heard other words, after 8 s when it heard nothing, and later (10 s at most) after a lone "hey" or "okay". No sound → `cancel()`. A final transcript that lost the wake word uses the partial that had it. A final with no wake word in either is dropped.
+7. Duty-cycle cap for music or room noise: after a 4 s segment with no wake match, wait 250 ms before the next `begin`, and allow at most 40 `begin` calls per minute while `.listening`. Over the cap, recognition pauses 3 s (VAD keeps running).
+8. `EngineRecovery` restarts the engine one second after wake from sleep, or when it stops or sends no frames for 3 s, waiting 1 to 30 s between tries until frames arrive. Never while muted, in Studio mode, `.thinking`, `.acting` or `.confirming`.
 
-`SpeechRecognizerLoop` (SFSpeechRecognizer, `en-US`):
-- `request.requiresOnDeviceRecognition = true` always. If `recognizer.supportsOnDeviceRecognition == false`, wake and voice input are disabled (`ErrorCode.asrOnDeviceUnavailable`), PTT shows "on-device speech unavailable". Never fall back to server recognition.
+`SpeechRecognizerLoop` (SFSpeechRecognizer, saved English locale, default `en-US`):
+- `request.requiresOnDeviceRecognition = true` always for every locale. Only English locales with `supportsOnDeviceRecognition == true` on this Mac are offered; if a saved locale stops being available, Jarvis falls back to `en-US` without overwriting the saved choice. If on-device recognition is unavailable, wake and voice input are disabled (`ErrorCode.asrOnDeviceUnavailable`), PTT shows "on-device speech unavailable". Never fall back to server recognition.
 - `shouldReportPartialResults = true`, `addsPunctuation = false`, `taskHint = .dictation`.
 - One `SFSpeechRecognitionTask` per segment. Finish with `endAudio()`, cancel with `task.cancel()`.
 
@@ -183,7 +184,8 @@ public enum Command: Equatable, Sendable {
   case stop, mute, repeatLast, goQuiet, studio(on: Bool)
   case openApp(String), openFolder(String)
   case scroll(Direction, amount: Int), zoom(in: Bool), tab(TabOp), shortcut(String)
-  case t3Status(T3StatusQuery), readWaitingQuestion(index: Int?)
+  case timer(TimerRequest), volume(VolumeRequest), music(MediaKey)
+  case t3Status(T3StatusQuery), readWaitingQuestion(index: Int?), followAgent(String?), unfollowAgents, agenda(AgendaRequest)
   case confirm, cancel
   case computerUse(ComputerUseMode?)               // nil = off
 }
@@ -207,11 +209,18 @@ Grammar (case-insensitive, after `TextCleaner.normalize`: lowercase, strip punct
 | `close tab` · `close window` | `.tab(.close)` | Drive **and** hard confirm |
 | `t3 status` · `what's working` · `what's running` · `what's waiting (on me)` · `anything finished` | `.t3Status` | – |
 | “read the latest from Demo” or “what did Codex say in the Jarvis thread?” | `.t3Read` | Read the latest assistant message locally and offer to continue. |
+| `tell me when (it's / <title> is / anything is) done` · `stop agent alerts` | `.followAgent` · `.unfollowAgents` | – |
+| `set/start a [name] timer for <duration>` · `set a <duration> timer [called name]` · `timer for <duration>` · `check the timer` · `how long is left` · `cancel/stop [name] timer` · `cancel all timers` | `.timer` | In memory, 8 maximum, 1 second to 24 hours each. Ask which before cancelling an ambiguous timer. |
+| `volume up/down` · `turn it up/down` · `volume 30` · `mute/unmute the sound` · `what's the volume` | `.volume` | Default output only, 5 percentage points per step. Room audio cannot raise or unmute above 75%. |
+| `play music` · `pause/resume the music` · `next/previous song` · `skip this song` | `.music` | Existing Accessibility grant. Send a tagged media key pair. Pause needs active output from a known player or browser. Skip play or resume if Music or Spotify has active output. |
+| `remind me …` · `add … to my calendar …` · `what's on my calendar` · `what are my reminders` | `.agenda` | Reminders or Calendar permission; adding needs approval |
 | `read (the) question` · `read the (first/second) one` | `.readWaitingQuestion` | – |
 | `yes` · `send it` · `confirm` · `no` · `cancel` · `don't` | `.confirm` / `.cancel` | only when a pending action exists; otherwise pass through |
 | `computer use off` · `stop computer use` | `.computerUse(nil)` | – |
 
 Anything else → `.passThrough`.
+
+Set and start ask for a duration locally when one is missing or unclear. Create, make and give me require a duration to match. Dismiss removes only finished timers from the notice queue. Timers use `ContinuousClock` deadlines and survive sleep, Stop, End and New chat. Quitting drops them. On expiry the HUD and menu show the timer immediately. Mute and Studio mode hide names and agent titles. `NoticeQueue` speaks when idle, including lateness over a minute at delivery. Timer and sound replies always use the Mac voice.
 
 ### 4.2 Brain selection
 
@@ -236,6 +245,7 @@ The on-device router in `JarvisBrain/FoundationModelBrain.swift` uses `DynamicGe
 
 - Jarvis supplies fresh context on every turn and retries once without history on overflow. It keeps ten exchanges in RAM for up to five idle minutes.
 - Local instructions include capped app names, project aliases and current T3 title summaries.
+- A simple request with no dialogue history first gets a short fixed prompt (`quickDecision`) that may only reply, open an installed app by its exact name or say it is unsure. Requests with numbers, dates or arithmetic skip it. An unsure or failed answer is discarded unheard and the request takes the full route.
 - Streaming: `session.streamResponse(to:schema:)`. When `kind == "reply"`, feed `spokenReply` snapshots to `SentenceChunker`.
 - Validation is code, not the model: `project` must resolve in `ProjectRegistry`, `preset` must be in `Preset.allCases`, `threadRef` must resolve in `ThreadMatcher`. Any failure → spoken "I couldn't match that project/thread" and no action.
 - Errors: `exceededContextWindowSize` → reset session, retry once. `guardrailViolation` → "I can't do that one locally", no Tier 2 escalation. Model unavailable (`availability != .available`, checked per request) → spoken notice with an explicit Qwen option.
@@ -337,7 +347,7 @@ Refresh policy (`T3StatusCache` actor):
 - Background refresh every 60 s across registered projects, up to four CLI processes at a time. Single-flight: a refresh in progress is joined, never doubled.
 - Prefetch on `wakeMatched` and `pttDown`, so the data is fresh by the time the sentence ends.
 - Pause background refresh in Studio mode, while muted, and while `heavyLockHeld`.
-- Answer from cache at once (target ≤ 30 ms to text). Age > 30 s → say "as of a minute ago". Age > 180 s or empty → wait for the in-flight refresh up to 5 s.
+- Spoken status answers from lists up to 5 minutes old while a refresh runs. Over 30 s old → "Last known status." A missing project → "Some projects haven't reported." An empty cache waits 2 s for a partial list and 5 s for the first one. Reading, opening and following a thread wait up to 5 s for a full list when the oldest is over 3 minutes old. Starting and replying use the last list at once; their approval prompt names the project or thread.
 - "Read the question": `thread show --messages 1 --json <id>`, take the last `role == "assistant"` text, run `TextCleaner`, speak the first 2 sentences and offer "want the rest?".
 - Spoken summary: "2 working, 1 waiting on you: Demo Setup. 3 finished in the last hours." Titles only, never message bodies, unless asked.
 
@@ -359,6 +369,7 @@ public enum Preset: String, CaseIterable, Sendable {
   public var option: String { switch self {
     case .opus: "effort=high"; case .sonnet: "effort=medium"; case .astra: "reasoningEffort=high"
     case .neon: "thought_level=high"; case .hydrogen: "thought_level=medium" } }
+  // v0.2.8 adds fable, haiku, helium and carbon. Models.swift has the current list.
   public var spokenAliases: [String] { … }        // "opus", "sonnet", "astra"/"codex", "neon"/"gemini", "hydrogen"
 }
 public let allowedProviders: Set<String> = ["claudeAgent", "codex", "antigravity"]
