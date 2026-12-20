@@ -13,6 +13,12 @@ public struct SetupProgress: Equatable, Sendable {
   public init() {}
 }
 
+/// The one thing a person should do next on a setup page.
+public enum SetupTask: Equatable, Sendable {
+  case allow(Permission)
+  case waitForSpeech, sayWake, pushToTalk, waitForMonitor, pressEsc
+}
+
 public enum SetupPolicy {
   /// Raise this only when people must review a new permission or approval rule.
   public static let version = 1
@@ -37,6 +43,27 @@ public enum SetupPolicy {
       // Background and Drive ask for the rest on their own step.
       return config.mode == nil || progress.grants.contains(.screenRecording)
     case .control: return controlReady(config, progress)
+    }
+  }
+  /// Nil means the page is done. Every page except the optional sound check stays locked until then.
+  public static func task(_ step: SetupStep, _ config: Config, _ progress: SetupProgress)
+    -> SetupTask?
+  {
+    func missing(_ permissions: [Permission]) -> SetupTask? {
+      permissions.first { !progress.grants.contains($0) }.map(SetupTask.allow)
+    }
+    switch step {
+    case .permissions:
+      return missing([.microphone, .speechRecognition])
+        ?? (progress.onDeviceSpeech ? nil : .waitForSpeech)
+    case .voice:
+      return !progress.heardWake ? .sayWake : !progress.usedPushToTalk ? .pushToTalk : nil
+    case .computerUse: return config.mode == nil ? nil : missing([.screenRecording])
+    case .control:
+      return missing([
+        .accessibility, .inputMonitoring, .screenRecording, .microphone, .speechRecognition,
+      ]) ?? (!progress.monitorActive ? .waitForMonitor : !progress.sawDoubleEsc ? .pressEsc : nil)
+    case .finish: return nil
     }
   }
   /// Jarvis may click or type only after the person has seen double-Esc stop it.

@@ -130,6 +130,59 @@ struct SetupPolicyTests {
     #expect(SetupPolicy.previous(before: .control, off) == .computerUse)
   }
 
+  @Test func everyStepNamesOneThingToDoNext() {
+    var progress = SetupProgress()
+    func next(_ step: SetupStep, _ c: Config) -> SetupTask? { SetupPolicy.task(step, c, progress) }
+    let off = config(nil), drive = config(.drive)
+    #expect(next(.permissions, off) == .allow(.microphone))
+    progress.grants = [.microphone]
+    #expect(next(.permissions, off) == .allow(.speechRecognition))
+    progress.grants = voice
+    progress.onDeviceSpeech = false
+    #expect(next(.permissions, off) == .waitForSpeech)
+    progress.onDeviceSpeech = true
+    #expect(next(.permissions, off) == nil)
+    #expect(next(.voice, off) == .sayWake)
+    progress.heardWake = true
+    #expect(next(.voice, off) == .pushToTalk)
+    progress.usedPushToTalk = true
+    #expect(next(.voice, off) == nil)
+    #expect(next(.computerUse, off) == nil)
+    #expect(next(.computerUse, drive) == .allow(.screenRecording))
+    progress.grants.insert(.screenRecording)
+    #expect(next(.computerUse, drive) == nil)
+    #expect(next(.control, drive) == .allow(.accessibility))
+    progress.grants.insert(.accessibility)
+    #expect(next(.control, drive) == .allow(.inputMonitoring))
+    progress.grants.insert(.inputMonitoring)
+    #expect(next(.control, drive) == .waitForMonitor)
+    progress.monitorActive = true
+    #expect(next(.control, drive) == .pressEsc)
+    progress.sawDoubleEsc = true
+    #expect(next(.control, drive) == nil)
+    #expect(next(.finish, drive) == nil)
+  }
+
+  // Continue and the prompt must never disagree, or someone gets stuck without knowing why.
+  @Test func aLockedContinueAlwaysSaysWhatIsMissing() {
+    let permissions: [Permission] = [.microphone, .speechRecognition, .screenRecording,
+      .accessibility, .inputMonitoring]
+    for mode: ComputerUseMode? in [nil, .dryRun, .guide, .background, .drive] {
+      let c = config(mode)
+      for bits in 0..<(1 << 8) {
+        var progress = SetupProgress()
+        progress.grants = Set(permissions.indices.filter { bits & (1 << $0) != 0 }.map { permissions[$0] })
+        progress.onDeviceSpeech = bits & 32 != 0
+        progress.monitorActive = bits & 64 != 0
+        progress.sawDoubleEsc = bits & 128 != 0
+        for step in SetupPolicy.steps(c) where step != .voice {
+          let locked = !SetupPolicy.canContinue(step, c, progress)
+          #expect(locked == (SetupPolicy.task(step, c, progress) != nil))
+        }
+      }
+    }
+  }
+
   @Test func theReviewIsRememberedAndADamagedValueAsksAgain() throws {
     func decode(_ json: String) throws -> Config {
       try JSONDecoder().decode(Config.self, from: Data(json.utf8))

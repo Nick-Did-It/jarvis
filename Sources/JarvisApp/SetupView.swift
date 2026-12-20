@@ -62,7 +62,7 @@ struct SetupView: View {
         }
         content
       }.formStyle(.grouped)
-      Divider()
+      prompt
       HStack {
         Button("Finish later") { m.closeSettings?() }
         Spacer()
@@ -77,6 +77,68 @@ struct SetupView: View {
           Button("Finish") { m.finishSetup() }.buttonStyle(.borderedProminent)
         }
       }.padding()
+    }
+  }
+
+  private var task: SetupTask? { SetupPolicy.task(step, m.config, m.setupProgress) }
+
+  /// Always on screen above Continue, so nobody has to work out why it is locked.
+  private var prompt: some View {
+    let tint: Color = task == nil ? .green : .accentColor
+    return HStack(spacing: 12) {
+      Image(systemName: task == nil ? "checkmark.circle.fill" : "hand.point.right.fill")
+        .font(.title2).foregroundStyle(tint)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(task == nil ? "NEXT" : "DO THIS NOW").font(.caption.bold()).foregroundStyle(tint)
+        Text(promptText).font(.headline).fixedSize(horizontal: false, vertical: true)
+      }
+      Spacer(minLength: 0)
+      if step == .voice && task != nil {
+        Text("Optional").font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .padding(.horizontal, 20).padding(.vertical, 12)
+    .background(tint.opacity(0.16))
+    .overlay(alignment: .leading) { Rectangle().fill(tint).frame(width: 5) }
+    .accessibilityElement(children: .combine)
+  }
+  private var promptText: String {
+    switch task {
+    case .allow(let permission):
+      let name = permissionName(permission)
+      return pagePermissions.contains(permission)
+        ? "Click Allow next to \(name)." : "Click Back and allow \(name)."
+    case .waitForSpeech: return "Turn on Dictation in System Settings → Keyboard, then wait for the download."
+    case .sayWake: return "Say “Hey Jarvis” out loud."
+    case .pushToTalk: return "Click Talk now and say hello."
+    case .waitForMonitor: return "Starting the Esc monitor. If this does not change, quit and reopen Jarvis."
+    case .pressEsc:
+      return m.setup.sawEsc
+        ? "Jarvis saw one press. Press Esc twice within a second."
+        : "Press the Esc key on your keyboard twice, quickly."
+    case nil:
+      if step == .finish { return "You are set up. Click Finish." }
+      if step == .computerUse && m.config.mode == nil {
+        return "Pick what Jarvis may do, or leave it off. Then click Continue."
+      }
+      return "Done. Click Continue."
+    }
+  }
+  private var pagePermissions: [Permission] {
+    switch step {
+    case .permissions: [.microphone, .speechRecognition]
+    case .computerUse: [.screenRecording]
+    case .control: [.accessibility, .inputMonitoring]
+    default: []
+    }
+  }
+  private func permissionName(_ permission: Permission) -> String {
+    switch permission {
+    case .microphone: "Microphone"
+    case .speechRecognition: "Speech Recognition"
+    case .screenRecording: "Screen & System Audio Recording"
+    case .accessibility: "Accessibility"
+    case .inputMonitoring: "Input Monitoring"
     }
   }
 
@@ -116,9 +178,9 @@ struct SetupView: View {
 
   @ViewBuilder private var permissions: some View {
     Section {
-      grant(.microphone, "Microphone",
+      grant(.microphone,
         "Hears the wake word and your requests. Audio stays in memory on this Mac. Jarvis never saves or uploads it.")
-      grant(.speechRecognition, "Speech Recognition",
+      grant(.speechRecognition,
         "Turns your words into text with Apple's on-device model.")
     } footer: {
       Text("If macOS does not ask, Jarvis opens System Settings. Turn Jarvis on there and come back.")
@@ -139,11 +201,12 @@ struct SetupView: View {
       }
     }
     Section("Try both ways to talk") {
-      check("Say “Hey Jarvis”", m.setup.heardWake)
-      HStack {
-        check("Use push-to-talk", m.setup.usedPushToTalk)
-        Button("Talk now") { m.talk?() }.disabled(m.state.isMuted)
-      }
+      point(check("Say “Hey Jarvis”", m.setup.heardWake), at: .sayWake)
+      point(
+        HStack {
+          check("Use push-to-talk", m.setup.usedPushToTalk)
+          Button("Talk now") { m.talk?() }.disabled(m.state.isMuted)
+        }, at: .pushToTalk)
       caption(m.activePTT)
       if m.state.isMuted { warning(m.caption) }
     }
@@ -174,7 +237,7 @@ struct SetupView: View {
     }
     if m.config.mode != nil {
       Section {
-        grant(.screenRecording, "Screen & System Audio Recording",
+        grant(.screenRecording,
           "Lets Jarvis see the window you ask about. macOS asks you to quit and reopen Jarvis after you allow it. Setup opens again on its own.")
       }
       if let provider = m.config.effectiveBrain.provider {
@@ -197,8 +260,8 @@ struct SetupView: View {
 
   @ViewBuilder private var control: some View {
     Section {
-      grant(.accessibility, "Accessibility", "Finds buttons and password fields, and presses the ones you approve.")
-      grant(.inputMonitoring, "Input Monitoring", "Notices your mouse, keys and Esc, so you can always stop Jarvis.")
+      grant(.accessibility, "Finds buttons and password fields, and presses the ones you approve.")
+      grant(.inputMonitoring, "Notices your mouse, keys and Esc, so you can always stop Jarvis.")
     } footer: {
       if m.canEnableDrive && !m.inputMonitorActive {
         Text("Both are allowed, but the Esc monitor is not running yet. Quit and reopen Jarvis. Setup opens again on its own.")
@@ -208,18 +271,17 @@ struct SetupView: View {
       if m.setup.sawDoubleEsc && m.inputMonitorActive {
         check("It works. Pressing Esc twice always stops Jarvis.", true)
       } else if m.canEnableDrive {
-        HStack(spacing: 14) {
+        point(HStack(spacing: 14) {
           Text("esc").font(.title3.weight(.semibold)).frame(width: 58, height: 44)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             .overlay(RoundedRectangle(cornerRadius: 8).stroke(.tertiary))
           VStack(alignment: .leading, spacing: 3) {
             Text("Press the Esc key on your keyboard twice, quickly").font(.headline)
               .fixedSize(horizontal: false, vertical: true)
-            caption(!m.inputMonitorActive ? "Starting the Esc monitor…"
-              : m.setup.sawEsc ? "Jarvis saw one press. Try two within a second."
-              : "Continue unlocks as soon as Jarvis sees it.")
+            caption(m.inputMonitorActive
+              ? "Continue unlocks as soon as Jarvis sees it." : "Starting the Esc monitor…")
           }
-        }
+        }, at: .pressEsc)
       } else {
         caption("Allow both permissions above first.")
       }
@@ -266,10 +328,22 @@ struct SetupView: View {
       .accessibilityValue(done ? "Done" : "Not done")
       .frame(maxWidth: .infinity, alignment: .leading)
   }
-  private func grant(_ permission: Permission, _ label: String, _ reason: String) -> some View {
-    HStack(alignment: .top) {
+  /// Tints the row the prompt is talking about and puts a pointer in front of it.
+  private func point(_ row: some View, at target: SetupTask) -> some View {
+    let active = task == target
+    return HStack(spacing: 10) {
+      if active { Image(systemName: "arrow.right").bold().foregroundStyle(Color.accentColor) }
+      row
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .padding(8)
+    .background(Color.accentColor.opacity(active ? 0.16 : 0), in: RoundedRectangle(cornerRadius: 8))
+    .padding(-8)
+  }
+  private func grant(_ permission: Permission, _ reason: String) -> some View {
+    point(HStack(alignment: .top) {
       VStack(alignment: .leading, spacing: 3) {
-        Text(label)
+        Text(permissionName(permission))
         caption(reason)
       }
       Spacer()
@@ -278,6 +352,6 @@ struct SetupView: View {
       } else {
         Button("Allow…") { m.grant?(permission) }
       }
-    }
+    }, at: .allow(permission))
   }
 }
