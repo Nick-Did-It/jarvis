@@ -745,6 +745,7 @@ import JarvisT3
     }
     let time = started ?? soundStart ?? .now
     let needsWake = captureNeedsWake
+    let lastPartial = partial
     cancelRecognition()
     clock.record(.asrFinal)
     if case .confirming = m.state {
@@ -760,7 +761,7 @@ import JarvisT3
       return
     }
     guard case .capturing = m.state else { return }
-    switch WakeBudget.finalAction(for: text, requiresWake: needsWake) {
+    switch WakeBudget.finalAction(for: text, partial: lastPartial, requiresWake: needsWake) {
     case .bareWake:
       event(.bareWake)
     case .route(let routed):

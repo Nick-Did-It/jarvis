@@ -207,7 +207,9 @@ public struct WakeBudget: Sendable {
     case ignore
   }
 
-  public static func finalAction(for text: String, requiresWake: Bool) -> FinalCaptureAction {
+  public static func finalAction(
+    for text: String, partial: String = "", requiresWake: Bool
+  ) -> FinalCaptureAction {
     let matcher = WakeMatcher()
     if let wake = matcher.match(text) {
       return wake.remainder == nil ? .bareWake : .route(WakeMatcher.stripPrefix(text))
@@ -215,12 +217,15 @@ public struct WakeBudget: Sendable {
     guard requiresWake else { return .route(text) }
     // Allow one retro-inserted hesitation word from pre-roll only after a partial already matched.
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    let fillerPattern = #"^(?:uh|um|ah|oh|well|so|and)[\s,.:;!?]+"#
+    let fillerPattern = #"^(?:uh|um|ah|oh)[\s,.:;!?]+"#
     if let range = trimmed.range(of: fillerPattern, options: [.regularExpression, .caseInsensitive]) {
       let rest = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
       if let wake = matcher.match(rest) {
         return wake.remainder == nil ? .bareWake : .route(WakeMatcher.stripPrefix(rest))
       }
+    }
+    if let wake = matcher.match(partial) {
+      return wake.remainder == nil ? .bareWake : .route(WakeMatcher.stripPrefix(partial))
     }
     return .ignore
   }

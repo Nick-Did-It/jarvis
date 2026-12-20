@@ -761,22 +761,36 @@ extension WakeMatcherTests {
     #expect(WakeBudget.finalAction(for: "Jarvis", requiresWake: true) == .bareWake)
     #expect(WakeBudget.finalAction(for: "Hey Jarvis wake up", requiresWake: true) == .bareWake)
 
-    // Corrected false-positive partials (room speech not addressed to Jarvis) are silently ignored.
+    // Corrected false-positive partials (room speech where partials already lost the wake word)
+    // are silently ignored.
     for roomSpeech in [
       "Harvest is great", "Service the engine", "Jar of this", "Drivers are updated",
-      "I told Jarvis to wait", "Uh harvest is great", "So I told Jarvis to wait",
+      "I told Jarvis to wait", "Uh harvest is great", "So Jarvis, open Chrome",
+      "Well Jarvis, open Chrome", "And Jarvis, open Chrome",
     ] {
-      #expect(WakeBudget.finalAction(for: roomSpeech, requiresWake: true) == .ignore)
+      #expect(
+        WakeBudget.finalAction(for: roomSpeech, partial: roomSpeech, requiresWake: true) == .ignore)
     }
 
-    // A single retro-inserted hesitation word from pre-roll before a real wake phrase still passes.
+    // If the final alone revised "Jarvis" away while the last partial still matched the wake word,
+    // rescue the stripped partial instead of dropping a real request.
+    #expect(
+      WakeBudget.finalAction(
+        for: "Travis, what's waiting", partial: "Jarvis, what's waiting", requiresWake: true)
+        == .route("what's waiting"))
+    #expect(
+      WakeBudget.finalAction(for: "Travis", partial: "Jarvis", requiresWake: true) == .bareWake)
+
+    // A single retro-inserted hesitation word (uh/um/ah/oh) from pre-roll before wake still passes.
     #expect(
       WakeBudget.finalAction(for: "Uh, Jarvis, open Chrome", requiresWake: true)
         == .route("open Chrome"))
     #expect(WakeBudget.finalAction(for: "Um hey Jarvis", requiresWake: true) == .bareWake)
 
     // Voice barge-in, push-to-talk, and follow-up after bare "Jarvis" do not require the wake word.
-    #expect(WakeBudget.finalAction(for: "open Chrome", requiresWake: false) == .route("open Chrome"))
+    #expect(
+      WakeBudget.finalAction(for: "open Chrome", partial: "open", requiresWake: false)
+        == .route("open Chrome"))
     #expect(WakeBudget.finalAction(for: "stop talking", requiresWake: false) == .route("stop talking"))
     #expect(WakeBudget.finalAction(for: "Jarvis", requiresWake: false) == .bareWake)
     #expect(
