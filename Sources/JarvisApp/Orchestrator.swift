@@ -439,6 +439,7 @@ import JarvisT3
     }
     if case .capturing = new {
       audio.capturing = true
+      if old != new { audio.hang = RecognitionPolicy.captureHangMs(partial, state: new) }
     } else {
       audio.capturing = false
       audio.hang = new == .listening ? 750 : 1100
@@ -686,7 +687,10 @@ import JarvisT3
     }
     if case .capturing = m.state {
       m.heard = trimmed
-      if changed { partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout()) }
+      if changed {
+        audio.hang = RecognitionPolicy.captureHangMs(trimmed, state: m.state)
+        partialQuietDeadline = Instant.now.advanced(by: RecognitionPolicy.partialTimeout())
+      }
       return
     }
     if case .confirming = m.state {
