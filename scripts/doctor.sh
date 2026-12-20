@@ -105,7 +105,7 @@ if AudioObjectGetPropertyDataSize(system, &a, 0, nil, &size) == noErr, size > 0 
   }
 }
 if !hasInput || !hasOutput { print("[WARN] Check input and output devices with open -a 'Audio MIDI Setup'") }
-print("[OK] Multi-channel USB inputs automatically bypass voice processing. Jarvis mixes channels 1 and 2.")
+print("[OK] Multi-channel USB inputs automatically bypass voice processing. Jarvis mixes channels 1 and 2 unless you pick one in Settings.")
 SWIFT
   then fix "Check the selected SDK with xcrun --show-sdk-version. Install macOS SDK 26+ and retry make doctor"; fi
 fi

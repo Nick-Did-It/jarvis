@@ -2,10 +2,6 @@
 
 Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-free from anywhere on your Mac. Jarvis lives in the menu bar, listens on-device, and connects your voice to local tools, your coding agents, and your screen once you turn them on. Common commands skip the language model.
 
-[![Watch the Jarvis v0.2.5 voice demo](docs/demo-poster.jpg)](https://port.nickdidit.net/demo/jarvis/)
-
-<sub><a href="https://port.nickdidit.net/demo/jarvis/">Watch the 80-second voice demo</a> · <a href="https://github.com/Nick-Did-It/jarvis/releases/download/v0.2.5/jarvis-release-film-v4-github.mp4">Direct MP4 download</a></sub>
-
 | | What runs |
 |---|---|
 | Idle | Zero idle API cost. A voice activity detector listens locally. Mute stops the audio engine. |
@@ -20,7 +16,30 @@ Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-
 
 ## Quick start
 
-Use an Apple Silicon Mac running macOS 26 or later. If you need Command Line Tools, run `xcode-select --install` first. Enable Apple Intelligence for on-device model replies.
+You need an Apple Silicon Mac running macOS 26 or later. Turn on Apple Intelligence for on-device replies.
+
+### Let your coding agent install it
+
+Paste this into Claude Code, Codex, Cursor, Gemini CLI or any agent that can run commands on your Mac.
+
+```text
+Install Jarvis on this Mac from https://github.com/Nick-Did-It/jarvis
+
+1. If git or make is missing, run xcode-select --install and wait until I say it finished.
+2. Clone the repo to ~/jarvis. If it is already there, run git pull --ff-only in it.
+3. In ~/jarvis, run make doctor. Explain any [FIX] line in plain words, help me
+   fix it and run it again. [WARN] lines are optional.
+4. Run make install. If Jarvis is open, ask me to quit it first.
+5. Run open /Applications/Jarvis.app and stop. I will finish setup and allow
+   permissions myself.
+
+Use only the commands in this repo. Do not use sudo, change security settings
+or ask me for passwords or API keys. If a step fails, show me the error and stop.
+```
+
+### Install it yourself
+
+If you need Command Line Tools, run `xcode-select --install` first.
 
 ```sh
 git clone https://github.com/Nick-Did-It/jarvis.git && cd jarvis
@@ -79,7 +98,7 @@ The build uses `JARVIS_SIGN_ID` if set, then the first valid Apple Development i
 
 For a fork, run `JARVIS_BUNDLE_ID=org.example.jarvis make app` on every build. The bundle ID selects the Keychain service. Forks still share the same settings file. Changing identity or bundle ID can prompt for permissions again. See [signing and removal](SECURITY.md#local-signing) before using `make forget-signing`.
 
-## Install and customize with your AI coding agent
+## Customize with your AI coding agent
 
 Open the clone in Claude Code, Codex, Cursor, Antigravity, Hermes or Gemini CLI. Paste this prompt and replace the last line with your change.
 
