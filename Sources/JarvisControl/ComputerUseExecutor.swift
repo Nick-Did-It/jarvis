@@ -97,12 +97,12 @@ import JarvisCore
       var info = try await inspect(pid, ax)
       try check(pid, mode)
       func gate(_ a: UIAction, _ n: Node?) -> GateDecision {
-        evaluate(
-          a,
-          .init(
-            mode: mode, killEngaged: kill.isEngaged, frontmostBundleID: id, windowTitle: info.title,
-            target: n?.facts, secureInputActive: IsSecureEventInputEnabled(),
-            actionsInLastSecond: posts.count), goal: goal)
+        var context = GateContext(
+          mode: mode, killEngaged: kill.isEngaged, frontmostBundleID: id, windowTitle: info.title,
+          target: n?.facts, secureInputActive: IsSecureEventInputEnabled(),
+          actionsInLastSecond: posts.count)
+        context.pageHosts = info.pageHosts
+        return evaluate(a, context, goal: goal)
       }
       guard gate(.say(""), info.focused) == .allow else { throw ErrorCode.denied }
       let action: UIAction

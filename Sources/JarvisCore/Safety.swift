@@ -173,6 +173,26 @@ private let banks = [
 public func isMoneyPage(_ text: String) -> Bool {
   matches(text, money) || containsPhrase(text, banks)
 }
+private let moneyHosts = [
+  "chase.com", "wellsfargo.com", "bankofamerica.com", "citi.com", "citibankonline.com",
+  "capitalone.com", "usbank.com", "pnc.com", "truist.com", "tdbank.com", "td.com", "ally.com",
+  "huntington.com", "53.com", "key.com", "regions.com", "citizensbank.com", "mtb.com",
+  "americanexpress.com", "discover.com", "navyfederal.org", "usaa.com", "chime.com", "sofi.com",
+  "schwab.com", "fidelity.com", "vanguard.com", "etrade.com", "merrilledge.com", "ml.com",
+  "robinhood.com", "webull.com", "public.com", "interactivebrokers.com", "ibkr.com",
+  "coinbase.com", "kraken.com", "binance.com", "binance.us", "gemini.com", "crypto.com",
+  "paypal.com", "venmo.com", "cash.app", "zellepay.com", "wise.com", "revolut.com",
+  "mercury.com", "barclays.co.uk", "hsbc.com", "monzo.com", "pay.google.com",
+  "dashboard.stripe.com", "checkout.stripe.com", "buy.stripe.com",
+]
+/// Exact domains and their subdomains, the .bank suffix, and common online banking hosts.
+public func isMoneyHost(_ host: String) -> Bool {
+  let name = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+  let labels = name.split(separator: ".")
+  return moneyHosts.contains { name == $0 || name.hasSuffix("." + $0) }
+    || (labels.count > 1 && labels.last == "bank")
+    || labels.contains { ["onlinebanking", "ebanking", "netbanking"].contains($0) }
+}
 public let secrets = ["password", "passcode", "cvv", "card number", "ssn", "one-time code", "2fa"]
 public let risks = [
   "run", "execute", "install", "approve", "authorize", "allow", "grant", "accept",
@@ -327,7 +347,8 @@ public func evaluate(_ a: UIAction, _ c: GateContext, goal: String = "") -> Gate
   guard (try? a.validate(bundle: id)) != nil else { return .deny(.invalid) }
   if denied(id)
     || (isBrowser(id)
-      && ((c.windowTitle ?? "").isEmpty || isMoneyPage(c.windowTitle ?? "")))
+      && ((c.windowTitle ?? "").isEmpty || isMoneyPage(c.windowTitle ?? "")
+        || c.pageHosts.contains(where: isMoneyHost)))
   {
     return .deny(.blocked)
   }

@@ -421,3 +421,24 @@ struct TakeoverMovementTests {
     #expect(moved(820, 2001))
   }
 }
+
+struct PageAddressTests {
+  @Test func addressesReduceToAHost() {
+    #expect(AXInspector.host(URL(string: "https://Secure.Chase.com/a?token=1") as CFTypeRef?) == "secure.chase.com")
+    #expect(AXInspector.host("https://example.com:8443/path" as CFString) == "example.com")
+    for value: CFTypeRef? in [nil, "about:blank" as CFString, "" as CFString, 4 as CFNumber,
+      URL(filePath: "/tmp/a.html") as CFTypeRef] {
+      #expect(AXInspector.host(value) == nil)
+    }
+  }
+
+  @Test func captureStopsOnABankAddress() {
+    let id = "com.google.Chrome"
+    #expect(ScreenCapturer.pageAllowsCapture(id: id, title: "Docs", hosts: []))
+    #expect(ScreenCapturer.pageAllowsCapture(id: id, title: "Docs", hosts: ["example.com"]))
+    #expect(!ScreenCapturer.pageAllowsCapture(id: id, title: "Docs", hosts: ["www.chase.com"]))
+    #expect(!ScreenCapturer.pageAllowsCapture(id: id, title: "Chase", hosts: []))
+    #expect(!ScreenCapturer.pageAllowsCapture(id: id, title: nil, hosts: ["example.com"]))
+    #expect(ScreenCapturer.pageAllowsCapture(id: "com.apple.Notes", title: nil, hosts: []))
+  }
+}
