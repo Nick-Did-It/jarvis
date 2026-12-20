@@ -85,6 +85,37 @@ public func requiredPermissions(_ mode: ComputerUseMode?) -> Set<Permission> {
   }
   return p
 }
+public enum InputReading: Equatable, Sendable {
+  case active(pid: Int32, bundle: String?)
+  case idle
+  case gone  // the process object no longer exists
+  case failed  // Core Audio did not answer
+}
+/// Which processes are using a microphone. A failed read keeps the last known answer, so an
+/// error during a recording never looks like the recording stopped.
+public struct InputActivity {
+  private var known = [UInt32: (pid: Int32, bundle: String)]()
+  public private(set) var needsRetry = false
+  public init() {}
+  public mutating func update(_ readings: [UInt32: InputReading]) -> [Int32: String] {
+    needsRetry = false
+    var next = [UInt32: (pid: Int32, bundle: String)]()
+    for (id, reading) in readings {
+      switch reading {
+      case .active(let pid, let bundle):
+        // A missing name is also just a failed read if this process had one before.
+        let old = known[id].flatMap { $0.pid == pid ? $0.bundle : nil }
+        next[id] = (pid, bundle ?? old ?? "unknown")
+      case .idle, .gone: break
+      case .failed:
+        needsRetry = true
+        next[id] = known[id]
+      }
+    }
+    known = next
+    return Dictionary(next.values.map { ($0.pid, $0.bundle) }, uniquingKeysWith: { first, _ in first })
+  }
+}
 public struct StudioPolicy {
   public static let calls: Set<String> = [
     "com.apple.FaceTime", "us.zoom.xos", "com.microsoft.teams2", "com.tinyspeck.slackmacgap",

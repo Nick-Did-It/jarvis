@@ -613,3 +613,56 @@ struct WaitingQuestionTests {
     #expect(chat.waitingQuestion(in: [list[0], list[1]]) == nil)
   }
 }
+
+struct InputActivityTests {
+  private let live = "com.ableton.live"
+
+  @Test func aFailedReadKeepsTheLastKnownState() {
+    var activity = InputActivity()
+    #expect(activity.update([7: .active(pid: 40, bundle: live), 8: .idle]) == [40: live])
+    #expect(!activity.needsRetry)
+    // Core Audio could not answer for the recording app. That is not silence.
+    #expect(activity.update([7: .failed, 8: .idle]) == [40: live])
+    #expect(activity.needsRetry)
+    #expect(activity.update([7: .idle, 8: .idle]).isEmpty)
+    #expect(!activity.needsRetry)
+  }
+
+  @Test func anAppThatQuitStopsCounting() {
+    var activity = InputActivity()
+    _ = activity.update([7: .active(pid: 40, bundle: live)])
+    #expect(activity.update([7: .gone]).isEmpty)
+    #expect(activity.update([7: .failed]).isEmpty)
+    _ = activity.update([9: .active(pid: 41, bundle: live)])
+    #expect(activity.update([:]).isEmpty)
+    #expect(activity.update([9: .failed]).isEmpty)
+  }
+
+  @Test func aMissingNameKeepsTheNameItHad() {
+    var activity = InputActivity()
+    #expect(activity.update([7: .active(pid: 40, bundle: nil)]) == [40: "unknown"])
+    _ = activity.update([7: .active(pid: 40, bundle: live)])
+    #expect(activity.update([7: .active(pid: 40, bundle: nil)]) == [40: live])
+    #expect(activity.update([7: .active(pid: 41, bundle: nil)]) == [41: "unknown"])
+  }
+
+  @Test func aFailureWithNoHistoryRetriesWithoutMuting() {
+    var activity = InputActivity()
+    #expect(activity.update([7: .failed]).isEmpty)
+    #expect(activity.needsRetry)
+  }
+
+  @Test func aReadErrorDuringRecordingDoesNotUnmute() {
+    let t = Instant.now
+    var activity = InputActivity()
+    var policy = StudioPolicy()
+    func step(_ reading: InputReading, _ ms: Int) -> StudioCause? {
+      policy.update(front: "", inputs: activity.update([7: reading]), own: 1, other: true,
+        now: t.advanced(by: .milliseconds(ms)))
+    }
+    #expect(step(.active(pid: 40, bundle: live), 0) == .abletonInput)
+    for ms in [100, 1700, 9000] { #expect(step(.failed, ms) == .abletonInput) }
+    #expect(step(.idle, 9100) == .abletonInput)
+    #expect(step(.idle, 10700) == nil)
+  }
+}
