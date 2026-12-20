@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import JarvisCore
@@ -249,5 +250,58 @@ extension T3RunnerTests {
           args: ["-c", "/usr/bin/head -c 4194305 /dev/zero" + redirect], stdin: nil, env: [:], timeout: .seconds(5))
       }
     }
+  }
+}
+
+extension T3StatusTests {
+  @Test func statusFromCacheWhileRefreshing() async throws {
+    let now = Mutex(Date())
+    let fake = FakeLauncher([try .init(0, fixture("t3-live-list.json")), .init(0, Data("[]".utf8))])
+    let cache = T3StatusCache(T3Runner(launcher: fake), now: { now.withLock { $0 } })
+    await cache.refresh([demo])
+    now.withLock { $0.addTimeInterval(30) }
+    #expect(try await !cache.status([demo]).stale)
+    now.withLock { $0.addTimeInterval(1) }
+    #expect(try await cache.status([demo]).stale)
+    now.withLock { $0.addTimeInterval(150) }
+    let saved = try await cache.status([demo])
+    #expect(saved.stale && !saved.partial)
+    #expect(saved.threads.count == 1)
+    for _ in 0..<100 {
+      if await cache.context().threads.isEmpty { break }
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(await fake.count == 2)
+    #expect(await cache.context().threads.isEmpty)
+  }
+
+  @Test func statusOmitsExpiredProjectAndRespectsBackgroundLock() async throws {
+    let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: file) }
+    try Data("{\"pid\":\(getpid())}".utf8).write(to: file)
+    let now = Mutex(Date())
+    let fake = FakeLauncher([try .init(0, fixture("t3-live-list.json")), .init(0, Data("[]".utf8)),
+      .init(1, Data(), Data("server down".utf8))])
+    let cache = T3StatusCache(T3Runner(launcher: fake), now: { now.withLock { $0 } })
+    let other = Project("other", demo.path + "/Sources")
+    await cache.refresh([demo])
+    now.withLock { $0.addTimeInterval(301) }
+    await cache.refresh([other])
+    await cache.refresh([demo])
+    let saved = try await cache.status([demo, other], lockFiles: [file.path])
+    #expect(saved.partial && saved.stale)
+    #expect(saved.threads.isEmpty)
+    await cache.refresh([demo, other], lockFiles: [file.path])
+    #expect(await fake.count == 3)
+  }
+
+  @Test func expiredStatusFailsWhenRefreshFails() async throws {
+    let now = Mutex(Date())
+    let fake = FakeLauncher([try .init(0, fixture("t3-live-list.json")),
+      .init(1, Data(), Data("server down".utf8))])
+    let cache = T3StatusCache(T3Runner(launcher: fake), now: { now.withLock { $0 } })
+    await cache.refresh([demo])
+    now.withLock { $0.addTimeInterval(301) }
+    await #expect(throws: ErrorCode.t3ServerDown) { try await cache.status([demo]) }
   }
 }

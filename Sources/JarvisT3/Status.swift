@@ -107,7 +107,11 @@ public actor T3StatusCache {
   private var completedRefresh = false
   private struct Entry { let project: Project, threads: [ThreadSummary], date: Date }
   private let runner: any AgentHarness
-  public init(_ runner: any AgentHarness) { self.runner = runner }
+  private let now: @Sendable () -> Date
+  public init(_ runner: any AgentHarness, now: @escaping @Sendable () -> Date = Date.init) {
+    self.runner = runner
+    self.now = now
+  }
   public func clear() {
     flight?.cancel()
     flight = nil
@@ -160,14 +164,14 @@ public actor T3StatusCache {
           else { return }
           let p = projects[next]
           next += 1
-          group.addTask { [runner] in
+          group.addTask { [runner, now] in
             guard !Task.isCancelled, !paused() else {
               return (p.name, .failure(.unavailable))
             }
             do {
               let checked = try ProjectRegistry.checked(p)
               let list = try await runner.list(checked)
-              return (p.name, .success(Entry(project: checked, threads: list, date: Date())))
+              return (p.name, .success(Entry(project: checked, threads: list, date: now())))
             } catch { return (p.name, .failure(error as? ErrorCode ?? .invalid)) }
           }
         }
@@ -192,11 +196,34 @@ public actor T3StatusCache {
     await task.value
     if generation == id { flight = nil }
   }
-  public func read(_ projects: [Project]) async throws -> (BrainContext, Bool) {
-    func age() -> Double {
-      Date().timeIntervalSince(entries.values.map(\.date).min() ?? .distantPast)
+  private func oldestAge() -> TimeInterval {
+    now().timeIntervalSince(entries.values.map(\.date).min() ?? .distantPast)
+  }
+  public func status(_ projects: [Project], lockFiles: [String] = []) async throws
+    -> (threads: [ThreadSummary], stale: Bool, partial: Bool)
+  {
+    // Only spoken summaries can use a partial list. Thread lookups still use read().
+    func recent() -> [Entry] {
+      let time = now()
+      // Allow two extra one-minute refresh cycles beyond the normal three-minute wait threshold.
+      return projects.compactMap { entries[$0.name] }.filter {
+        (0...300).contains(time.timeIntervalSince($0.date))
+      }
     }
-    if !completedRefresh || age() > 180 || entries.isEmpty {
+    var usable = recent()
+    if !completedRefresh || usable.isEmpty {
+      _ = try await read(projects)
+      usable = recent()
+      guard !usable.isEmpty else { throw lastError ?? ErrorCode.timeout }
+    } else if flight == nil, oldestAge() > 180 {
+      Task { await refresh(projects, lockFiles: lockFiles) }
+    }
+    let partial = usable.count < projects.count || !completedRefresh
+    let stale = partial || usable.contains { now().timeIntervalSince($0.date) > 30 }
+    return (usable.flatMap(\.threads).filter { $0.parentThreadId == nil }, stale, partial)
+  }
+  public func read(_ projects: [Project]) async throws -> (BrainContext, Bool) {
+    if !completedRefresh || oldestAge() > 180 || entries.isEmpty {
       let end = Instant.now.advanced(by: .seconds(5))
       Task { await refresh(projects, background: false) }
       repeat {
@@ -207,6 +234,6 @@ public actor T3StatusCache {
       if flight != nil { throw ErrorCode.timeout }
       throw lastError ?? ErrorCode.t3ProjectUnknown
     }
-    return (context(), age() > 30)
+    return (context(), oldestAge() > 30)
   }
 }

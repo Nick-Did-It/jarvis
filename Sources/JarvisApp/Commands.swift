@@ -426,12 +426,14 @@ extension Orchestrator {
       await control(
         plus ? "zoom in" : "zoom out", .keyCombo(key: plus ? .plus : .minus, modifiers: [.command]))
     case .t3Status(let query):
-      let (ctx, stale) = try await cache.read(m.config.projects)
+      let result = try await cache.status(m.config.projects, lockFiles: m.config.lockFiles)
       try Task.checkCancellation()
       clock.record(.t3CacheRead)
-      let report = Status.report(ctx.threads, query: query)
+      let report = Status.report(result.threads, query: query)
       conversation.lastThreads = report.listed
-      acknowledge((stale ? "Last known status. " : "") + report.summary)
+      let prefix = result.stale ? "Last known status. " : ""
+      let warning = result.partial ? "Some projects are unavailable. " : ""
+      acknowledge(prefix + warning + report.summary)
     case .readWaitingQuestion(let index):
       let (ctx, _) = try await cache.read(m.config.projects)
       try Task.checkCancellation()
