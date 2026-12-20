@@ -259,110 +259,51 @@ public struct BargeInDetector {
   }
 }
 
-public enum EngineAction: Equatable, Sendable {
-  case none
-  case stop
-  case restart
-}
-
 public struct EngineRecovery: Sendable {
   public private(set) var sleeping = false
-  public private(set) var waitingForDevice = false
-  public private(set) var consecutiveFailures = 0
-  private var pendingRestartAt: Instant?
-
+  public private(set) var attempts = 0
+  private var lastRestartAt: Instant?, lastSeenFrame: Instant?, wokeAt: Instant?
   public init() {}
-
-  public mutating func noteConfigChange(at now: Instant) {
-    guard !sleeping else { return }
-    waitingForDevice = false
-    pendingRestartAt = now.advanced(by: .milliseconds(400))
-  }
-
-  public mutating func noteDevicesChanged(at now: Instant, engineRunning: Bool) {
-    guard !sleeping, waitingForDevice || !engineRunning else { return }
-    waitingForDevice = false
-    consecutiveFailures = 0
-    pendingRestartAt = now.advanced(by: .milliseconds(400))
-  }
 
   public mutating func noteWillSleep() {
     sleeping = true
-    pendingRestartAt = nil
+    wokeAt = nil
   }
 
   public mutating func noteDidWake(at now: Instant) {
     sleeping = false
-    waitingForDevice = false
-    consecutiveFailures = 0
-    pendingRestartAt = now.advanced(by: .seconds(1))
+    wokeAt = now
+    attempts = 0
+    lastRestartAt = nil
   }
 
-  public mutating func noteStartSucceeded() {
-    waitingForDevice = false
-    consecutiveFailures = 0
-    pendingRestartAt = nil
-  }
-
-  /// Returns true on the first failure in a streak so diagnostics log once instead of spamming.
-  @discardableResult
-  public mutating func noteStartFailed(missingSelectedMic: Bool, at now: Instant) -> Bool {
-    let first = consecutiveFailures == 0 && !waitingForDevice
-    if missingSelectedMic {
-      waitingForDevice = true
-      pendingRestartAt = nil
-      return first
+  public mutating func shouldRestart(
+    state: AudioState, engineRunning: Bool, studioBlocked: Bool,
+    lastFrame: Instant?, startedAt: Instant?, now: Instant
+  ) -> Bool {
+    if let lastFrame, lastFrame != lastSeenFrame {
+      lastSeenFrame = lastFrame
+      if let lastRestartAt, lastFrame > lastRestartAt { attempts = 0 }
     }
-    consecutiveFailures = min(consecutiveFailures + 1, 6)
-    let delaySeconds = min(30, 1 << (consecutiveFailures - 1))
-    pendingRestartAt = now.advanced(by: .seconds(delaySeconds))
-    return first
-  }
-
-  public mutating func reset() {
-    waitingForDevice = false
-    consecutiveFailures = 0
-    pendingRestartAt = nil
-  }
-
-  public mutating func poll(
-    state: AudioState, engineRunning: Bool, studioBlocked: Bool, now: Instant
-  ) -> EngineAction {
-    if sleeping {
-      pendingRestartAt = nil
-      return engineRunning ? .stop : .none
+    guard !sleeping else { return false }
+    guard !state.isMuted, !studioBlocked else {
+      wokeAt = nil
+      return false
     }
-    if state.isMuted || studioBlocked {
-      pendingRestartAt = nil
-      return .none
+    let waitSeconds = attempts == 0 ? 0 : min(30, 1 << min(attempts - 1, 5))
+    if let lastRestartAt, lastRestartAt.duration(to: now) < .seconds(waitSeconds) { return false }
+    if let wokeAt {
+      guard wokeAt.duration(to: now) >= .seconds(1) else { return false }
+      self.wokeAt = nil
+      attempts = min(attempts + 1, 6)
+      lastRestartAt = now
+      return true
     }
-    if let deadline = pendingRestartAt {
-      guard now >= deadline else { return .none }
-      pendingRestartAt = nil
-      return .restart
-    }
-    if !engineRunning && !waitingForDevice {
-      let delay: Duration =
-        consecutiveFailures == 0
-        ? .milliseconds(400)
-        : .seconds(min(30, 1 << min(consecutiveFailures - 1, 5)))
-      pendingRestartAt = now.advanced(by: delay)
-    }
-    return .none
-  }
-
-  public static func statusMessage(
-    selectedMicUID: String, previousMic: String, activeMic: String,
-    started: Bool, missingSelectedMic: Bool
-  ) -> String {
-    if !started {
-      return missingSelectedMic
-        ? "Selected microphone disconnected. Reconnect it or choose another in Settings."
-        : "Microphone unavailable."
-    }
-    if selectedMicUID.isEmpty, !previousMic.isEmpty, !activeMic.isEmpty, previousMic != activeMic {
-      return "Microphone changed to \(activeMic)."
-    }
-    return "Ready. Say \"Jarvis\" or use push-to-talk."
+    let stalled =
+      engineRunning && (lastFrame ?? startedAt).map { $0.duration(to: now) >= .seconds(3) } ?? true
+    guard !engineRunning || stalled else { return false }
+    attempts = min(attempts + 1, 6)
+    lastRestartAt = now
+    return true
   }
 }

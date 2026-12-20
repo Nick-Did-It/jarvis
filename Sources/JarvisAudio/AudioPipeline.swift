@@ -152,13 +152,11 @@ public final class AudioPipeline: AudioInput {
   public var voiceProcessing = true, micUID = "", micChannel = 0
   public var onFrames: ((UnsafeBufferPointer<Float>, Instant) -> Void)?,
     onEvent: ((AudioEvent, Instant) -> Void)?, onLevel: ((Float) -> Void)?
-  public var onConfigChange: (() -> Void)?, onDevicesChanged: (() -> Void)?
   public private(set) var activeMicName = "", activeChannels = 1
-  public private(set) var selectedMicMissing = false
+  public private(set) var selectedMicMissing = false, lastFrameAt: Instant?, startedAt: Instant?
   public var hang = 600, capturing = false
   public private(set) var usingVoiceProcessing = false
   private var vad = EnergyVAD(), echo = EchoGate(), explicitDevice = false
-  private var configObserver: NSObjectProtocol?, hardwareListener: AudioObjectPropertyListenerBlock?
   public func speechBegan() {
     guard !usingVoiceProcessing, !echo.playing else { return }
     echo.begin()
@@ -177,53 +175,6 @@ public final class AudioPipeline: AudioInput {
     speed.pitch = 0
     connectOutput()
   }
-  deinit {
-    if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
-    if let listener = hardwareListener {
-      let sys = AudioObjectID(kAudioObjectSystemObject)
-      for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
-        var addr = AudioObjectPropertyAddress(
-          mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-          mElement: kAudioObjectPropertyElementMain)
-        AudioObjectRemovePropertyListenerBlock(sys, &addr, .main, listener)
-      }
-    }
-  }
-  public func startMonitoring() {
-    guard configObserver == nil else { return }
-    configObserver = NotificationCenter.default.addObserver(
-      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
-    ) { [weak self] _ in self?.onConfigChange?() }
-    let listener: AudioObjectPropertyListenerBlock = { [weak self] count, addresses in
-      guard let self else { return }
-      var devicesChanged = false
-      var defaultChanged = false
-      for i in 0..<Int(count) {
-        switch addresses[i].mSelector {
-        case kAudioHardwarePropertyDevices: devicesChanged = true
-        case kAudioHardwarePropertyDefaultInputDevice: defaultChanged = true
-        default: break
-        }
-      }
-      if defaultChanged && self.micUID.isEmpty { self.onConfigChange?() }
-      if devicesChanged {
-        self.onDevicesChanged?()
-        if !self.micUID.isEmpty, self.engine.isRunning,
-          !MicCatalog.devices().contains(where: { $0.id == self.micUID })
-        {
-          self.onConfigChange?()
-        }
-      }
-    }
-    hardwareListener = listener
-    let sys = AudioObjectID(kAudioObjectSystemObject)
-    for selector in [kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice] {
-      var addr = AudioObjectPropertyAddress(
-        mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal,
-        mElement: kAudioObjectPropertyElementMain)
-      AudioObjectAddPropertyListenerBlock(sys, &addr, .main, listener)
-    }
-  }
   private func connectOutput() {
     engine.connect(player, to: speed, format: playback)
     engine.connect(speed, to: engine.mainMixerNode, format: playback)
@@ -231,6 +182,8 @@ public final class AudioPipeline: AudioInput {
   }
   public func start() throws {
     selectedMicMissing = false
+    lastFrameAt = nil
+    startedAt = nil
     if fifo != nil {
       if engine.isRunning { return }
       stop()
@@ -293,6 +246,7 @@ public final class AudioPipeline: AudioInput {
       guard let self, let q, self.fifo === q else { return }
       q.drain { frames, time in
         guard self.fifo === q else { return }
+        self.lastFrameAt = time
         if let onLevel = self.onLevel, !frames.isEmpty {
           var peak: Float = 0
           for s in frames {
@@ -346,7 +300,10 @@ public final class AudioPipeline: AudioInput {
       }
       if status != .error { q.push(buffer) }
     }
-    do { try engine.start() } catch {
+    do {
+      try engine.start()
+      startedAt = .now
+    } catch {
       stop()
       throw error
     }
@@ -368,6 +325,8 @@ public final class AudioPipeline: AudioInput {
     tones.stop()
     engine.stop()
     usingVoiceProcessing = false
+    lastFrameAt = nil
+    startedAt = nil
     echo = EchoGate()
     engine.reset()
     connectOutput()
