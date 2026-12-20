@@ -12,8 +12,7 @@ extension Orchestrator {
     thoughtPrefix = earlier
     thoughtAskedUntil = nil
     thoughtRestartedAt = nil
-    // An end already under way was for the request before this one.
-    finalDeadline = nil
+    thoughtDone = false
     m.thought = earlier
     m.bubble = Bubble()
     m.bubble.hear(earlier, turn: cfg.turn, exact: true)
@@ -45,6 +44,7 @@ extension Orchestrator {
   /// Done was clicked or the key was pressed. The last words may still be on their way.
   func doneThinking() {
     guard m.state.isThinkingAloud else { return }
+    thoughtDone = true
     if started != nil { endRecognition() } else if finalDeadline == nil { finishThought() }
   }
 
@@ -84,7 +84,8 @@ extension Orchestrator {
 
   /// The recognizer stopped on its own. Keep what it heard and start it again.
   func recognitionEndedWhileThinking(_ text: String, words: [HeardWord]) {
-    let done = finalDeadline != nil
+    // A recognition that was already ending belonged to the request before this one.
+    let done = thoughtDone
     if !text.isEmpty { hearThought(text, words: words) }
     guard m.state.isThinkingAloud else { return }
     // Failing again right away means it will not recover.

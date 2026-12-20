@@ -86,7 +86,7 @@ import JarvisT3
   /// Words from before recognition last started, and how long a bare name still answers the
   /// question about them.
   var thoughtPrefix = "", thoughtOrigin = TurnOrigin.roomAudio, thoughtAskedUntil: Instant?,
-    thoughtRestartedAt: Instant?, wordsAt = Instant.now
+    thoughtRestartedAt: Instant?, thoughtDone = false, wordsAt = Instant.now
   var lastRefresh = Instant.now, lastPoll = Instant.now, sessionStart: Instant?
   var routeUsed = RouteBadge.local {
     didSet { if oldValue != routeUsed { m.routeBadge = routeUsed.rawValue } }
@@ -139,6 +139,8 @@ import JarvisT3
       windows.popover.performClose(nil)
       guard !m.state.isThinkingAloud else { return }
       abortTurn()
+      // That stopped the recognizer, so a capture must not be taken over as if it were running.
+      if case .capturing = m.state { event(.escape) }
       kill.reset()
       prefetch()
       beginThought(.pushToTalk, keeping: m.thought)
