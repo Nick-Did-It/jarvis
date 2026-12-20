@@ -163,7 +163,7 @@ struct SpokenApprovalTests {
     for text in [
       "yes", "Yes.", "yeah", "yep", "yup", "go ahead", "do it", "confirm", "send it", "Yes, go ahead.",
       "yeah do it", "yes send it", "go ahead and do it", "go ahead and send it", "yes please",
-      "Yes, Jarvis", "Hey Jarvis, yes", "Jarvis, go ahead",
+      "Yes, Jarvis", "yes please Jarvis", "yes Jarvis please", "Hey Jarvis, yes", "Jarvis, go ahead",
     ] { #expect(said(text) == .confirmed, "\(text)") }
     for text in [
       "no", "nope", "nah", "cancel", "stop", "don't", "don't do it", "don't send it", "no thanks",
@@ -246,10 +246,17 @@ struct SpokenApprovalTests {
       pending.questionEnded(at: end)
       #expect(answered(end + .seconds(Double(answer) - 0.1)))
       #expect(!answered(end + .seconds(answer)))
+      // Asking again near the end leaves room to be heard, and early on it changes nothing.
+      let before = pending.expiresAt
+      pending.questionRepeats(at: end)
+      #expect(pending.expiresAt == before)
+      pending.questionRepeats(at: before - .seconds(1))
+      #expect(pending.expiresAt == before + .seconds(4))
       // Once it has run out, nothing brings it back.
-      let late = end + .seconds(answer + 1)
+      let late = pending.expiresAt
       pending.questionEnded(at: late)
-      #expect(!answered(late))
+      pending.questionRepeats(at: late)
+      #expect(!answered(late) && pending.expiresAt == late)
     }
   }
 
@@ -259,13 +266,13 @@ struct SpokenApprovalTests {
     config.readbackEnd = now
     let asked = reduce(.thinking(turn: 1), .pendingCreated(id, deadline: now + .seconds(20)), now: now, config: config)
     #expect(asked.0 == .confirming(id, deadline: now + .seconds(20)) && asked.1 == [.armEscape])
-    let ended = reduce(asked.0, .questionEnded(deadline: now + .seconds(32)), now: now + .seconds(19), config: config)
+    let ended = reduce(asked.0, .answerBy(now + .seconds(32)), now: now + .seconds(19), config: config)
     #expect(ended.0 == .confirming(id, deadline: now + .seconds(32)) && ended.1.isEmpty)
     #expect(reduce(ended.0, .tick(now + .seconds(31)), now: now + .seconds(31), config: config).0 == ended.0)
-    let over = reduce(ended.0, .questionEnded(deadline: now + .seconds(60)), now: now + .seconds(32), config: config)
+    let over = reduce(ended.0, .answerBy(now + .seconds(60)), now: now + .seconds(32), config: config)
     #expect(over.1.contains(.resolvePending(confirm: false)))
     for state: AudioState in [.listening, .thinking(turn: 1), .muted(.manual)] {
-      #expect(reduce(state, .questionEnded(deadline: now + .seconds(60)), now: now, config: config).0 == state)
+      #expect(reduce(state, .answerBy(now + .seconds(60)), now: now, config: config).0 == state)
     }
   }
 }

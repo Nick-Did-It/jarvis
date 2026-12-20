@@ -37,7 +37,7 @@ public func reduce(_ s: AudioState, _ e: AudioEvent, now: Instant, config c: Aud
     case .escape: return resolve(false)
     case .tick(let t) where t >= deadline: return resolve(false)
     case .pendingResolved: return idle
-    case .questionEnded(let end): return (.confirming(id, deadline: end), [])
+    case .answerBy(let end): return (.confirming(id, deadline: end), [])
     case .transcriptFinal(let text, let start):
       guard let end = c.readbackEnd, start >= end.advanced(by: .milliseconds(150)) else { break }
       switch confirmation(.transcript(text), reprompted: c.reprompted) {

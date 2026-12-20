@@ -44,6 +44,10 @@ extension PendingAction {
   public mutating func questionEnded(at now: Instant) {
     if now < expiresAt { expiresAt = now.advanced(by: timeout) }
   }
+  /// Asking once more takes a few seconds, which the time that is left may not cover.
+  public mutating func questionRepeats(at now: Instant) {
+    if now < expiresAt { expiresAt = max(expiresAt, now.advanced(by: .seconds(5))) }
+  }
   private static func confirmationText(_ kind: Kind, harness: HarnessKind, format: (String) -> String) -> String {
     let s: String
     switch kind {
@@ -137,7 +141,7 @@ public func confirmation(_ input: ConfirmInput, reprompted: Bool) -> ConfirmOutc
   case .click(let synthetic): return synthetic ? .cancelled : .confirmed
   case .transcript(let t):
     var said = WakeMatcher().match(t)?.remainder ?? TextCleaner.normalize(t)
-    for extra in [" please", " jarvis"] where said.hasSuffix(extra) { said.removeLast(extra.count) }
+    for extra in [" jarvis", " please", " jarvis"] where said.hasSuffix(extra) { said.removeLast(extra.count) }
     if approvals.contains(said) { return .confirmed }
     return refusals.contains(said) || reprompted ? .cancelled : .reprompt
   }

@@ -665,6 +665,12 @@ extension VoiceRecoveryTests {
     #expect(!renew(3500, sound: 3400))
     #expect(!renew(11000, sound: 8000))
     #expect(renew(11500, sound: 8000))
+    // Words are never cut at a fixed time, however late or long the answer is.
+    for ms in [12_000, 13_000, 59_000] {
+      for active in [true, false] { #expect(!renew(ms, "yes", active: active, sound: 11_800)) }
+    }
+    // Long quiet starts over too, so a soft voice is still heard near the end of a long wait.
+    #expect(!renew(11_900, active: false) && renew(12_000, active: false))
     #expect(!renew(3499))
     #expect(renew(3500))
     #expect(!renew(4000, "yes"))

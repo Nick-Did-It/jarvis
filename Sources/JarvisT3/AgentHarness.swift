@@ -22,17 +22,16 @@ public struct DispatchReceipt: Sendable {
 }
 
 struct DispatchGate {
-  private var used = [UUID: Instant]()
+  private var used = Set<UUID>()
 
   mutating func consume(
     _ action: PendingAction, _ input: ConfirmInput, _ kill: KillSwitch, _ strictLocalOnly: Bool
   ) throws {
     try Task.checkCancellation()
-    used = used.filter { $0.value > .now }
-    guard !strictLocalOnly, !kill.isEngaged, used[action.id] == nil,
+    guard !strictLocalOnly, !kill.isEngaged, !used.contains(action.id),
       resolve(action, input, reprompted: true) == .confirmed
     else { throw ErrorCode.denied }
-    used[action.id] = action.expiresAt
+    used.insert(action.id)
   }
 }
 

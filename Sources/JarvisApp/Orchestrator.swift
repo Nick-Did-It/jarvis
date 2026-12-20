@@ -486,7 +486,7 @@ import JarvisT3
         if RecognitionPolicy.expired(trigger, start: start, lastWords: wordsAt, now: now) {
           if m.state.isThinkingAloud { finishThought(quiet: true) } else { endRecognition() }
         }
-      } else if case .confirming = m.state, vadActive, partial.isEmpty {
+      } else if case .confirming = m.state {
         if RecognitionPolicy.renewConfirmation(
           start: start, sound: soundStart ?? start, now: now, partial: partial, vadActive: vadActive)
         {
@@ -636,6 +636,8 @@ import JarvisT3
         cfg.reprompted = true
         cfg.readbackEnd = nil
         cancelRecognition()
+        m.pending?.questionRepeats(at: .now)
+        if let p = m.pending { event(.answerBy(p.expiresAt)) }
         enqueueSpeech(text, localOnly: true)
       case .earcon(let sound): audio.play(sound)
       case .route(let text, _, let origin):
@@ -999,7 +1001,7 @@ import JarvisT3
       let end = Instant.now
       cfg.readbackEnd = end
       m.pending?.questionEnded(at: end)
-      if let p = m.pending { event(.questionEnded(deadline: p.expiresAt)) }
+      if let p = m.pending { event(.answerBy(p.expiresAt)) }
       // Continuous sound may never produce another VAD start. Don't restart an
       // earlier voice-triggered window or listen through a later reprompt.
       DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(RecognitionPolicy.confirmationDelayMs)) {

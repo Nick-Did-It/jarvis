@@ -72,7 +72,8 @@ public enum AudioEvent: Equatable, Sendable {
   case bargeIn(BargeSource), escape, doubleEscape
   case muteToggled, studioChanged(StudioCause?), studioManualToggled
   case tick(ContinuousClock.Instant)               // 4 Hz timer for deadlines
-  case pendingCreated(PendingAction.ID), pendingResolved
+  case pendingCreated(PendingAction.ID, deadline: ContinuousClock.Instant), pendingResolved
+  case answerBy(ContinuousClock.Instant)           // the question ended or was asked again
   case thoughtBegan(TurnOrigin), thoughtEnded, callSpeech
   case actingStarted, actingEnded, error(ErrorCode)
 }
@@ -219,7 +220,7 @@ Grammar (case-insensitive, after `TextCleaner.normalize`: lowercase, strip punct
 | `play music` · `pause/resume the music` · `next/previous song` · `skip this song` | `.music` | Existing Accessibility grant. Send a tagged media key pair. Pause needs active output from a known player or browser. Skip play or resume if Music or Spotify has active output. |
 | `remind me …` · `add … to my calendar …` · `what's on my calendar` · `what are my reminders` | `.agenda` | Reminders or Calendar permission; adding needs approval |
 | `read (the) question` · `read the (first/second) one` | `.readWaitingQuestion` | – |
-| `yes` · `go ahead` · `send it` · `confirm` · `no` · `cancel` · `don't` | `.confirm` / `.cancel` | only when a pending action exists; otherwise pass through |
+| `yes` · `send it` · `confirm` · `no` · `cancel` · `don't` | `.confirm` / `.cancel` | only when a pending action exists; otherwise pass through |
 | `computer use off` · `stop computer use` | `.computerUse(nil)` | – |
 
 Anything else → `.passThrough`.
@@ -423,7 +424,7 @@ public func resolve(_ p: PendingAction, _ input: ConfirmInput, reprompted: Bool)
 - When a click is required, the prompt ends "Click Confirm, or say cancel." Speech can still cancel.
 - Each HUD answer carries its action ID. An answer for any other action is ignored.
 - Timeout → cancelled. Nothing is sent without a confirmed outcome.
-- The confirm pill shows the same readback with Cancel (default, Return/Esc) and Confirm buttons.
+- The confirm pill shows `confirmationText`, the same question with the whole message, and Cancel (default, Return/Esc) and Confirm buttons unless `showsButtons(in:)` is false.
 
 ## 6. Computer use (off by default)
 

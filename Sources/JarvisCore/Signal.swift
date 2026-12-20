@@ -72,12 +72,15 @@ public enum RecognitionPolicy {
     return config.turn == turn && config.readbackEnd == readback && started == nil
   }
 
-  /// Continuous sound with no words in it gets a fresh start. `sound` is when it began, so an
-  /// answer that has only just started is left alone.
+  /// Sound or silence with no words in it gets a fresh start. `sound` is when the sound began, so
+  /// an answer that has only just started is left alone. Once there are words, only quiet or the
+  /// time limit ends them. Any other cut could turn "yes, wait" into "yes".
   public static func renewConfirmation(
     start: Instant, sound: Instant, now: Instant, partial: String, vadActive: Bool
   ) -> Bool {
-    vadActive && partial.isEmpty && max(start, sound).duration(to: now) >= .milliseconds(3500)
+    guard partial.isEmpty else { return false }
+    return vadActive ? max(start, sound).duration(to: now) >= .milliseconds(3500)
+      : start.duration(to: now) >= .seconds(12)
   }
 
   public static let captureLimit: Duration = .seconds(30)
