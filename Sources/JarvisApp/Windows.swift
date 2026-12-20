@@ -295,7 +295,7 @@ struct HUD: View {
           Button("End") { m.endCall?() }
             .buttonStyle(.bordered)
             .controlSize(.small)
-        } else if m.pending == nil && !m.bubble.isEmpty {
+        } else if m.pending == nil && !m.state.isMuted && !m.bubble.isEmpty {
           Button("Close") { m.closeBubble?() }
             .buttonStyle(.bordered)
             .controlSize(.small)

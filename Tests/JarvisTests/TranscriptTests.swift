@@ -50,6 +50,30 @@ struct SegmentJoinerTests {
     #expect(joiner.add(" ", closes: false, joins: true) == "one two three")
   }
 
+  @Test func anEmptyResultNeverHidesAnOpenSegment() {
+    var joiner = SegmentJoiner()
+    #expect(joiner.add("", closes: true, joins: true) == "")
+    _ = joiner.add("tell the agent", words: words("tell the agent", from: 0, to: 2), closes: true, joins: true)
+    let partial = joiner.add("to run the tests", closes: false, joins: true)
+    #expect(partial == "tell the agent to run the tests")
+    // Empty here, so the rescue below uses the last partial with every word in it.
+    #expect(joiner.add("", closes: false, joins: true) == "")
+    let final = joiner.add("", closes: true, joins: true)
+    #expect(AudioState.capturing(.wake, turn: 1).transcript(final: final, partial: partial) == partial)
+    // A partial still never answers an approval.
+    let confirming = AudioState.confirming(UUID(), deadline: .now)
+    #expect(confirming.transcript(final: final, partial: "yes") == nil)
+  }
+
+  @Test func repeatedSegmentsWithOddTimesAppearOnce() {
+    for (first, again) in [((2.0, 2.0), (2.0, 2.0)), ((0, 0), (0.3, 1.0)), ((0.3, 1.0), (0.3, 1.0))] {
+      var joiner = SegmentJoiner()
+      _ = joiner.add("Goodbye", words: [HeardWord("Goodbye", first.0, first.1)], closes: true, joins: true)
+      #expect(joiner.add("Goodbye", words: [HeardWord("Goodbye", again.0, again.1)], closes: true, joins: true)
+        == "Goodbye")
+    }
+  }
+
   @Test func roomTalkBeforeTheWakeWordIsDropped() {
     var joiner = SegmentJoiner()
     _ = joiner.add("the kettle is on", words: words("the kettle is on", from: 0, to: 2), closes: true, joins: false)

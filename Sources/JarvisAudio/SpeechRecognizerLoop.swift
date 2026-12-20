@@ -8,7 +8,7 @@ public final class SpeechRecognizerLoop: SpeechRecognizing {
     generation = 0
   public var onPartial: ((String) -> Void)?, onFinal: ((String) -> Void)?, onFailure: (() -> Void)?
   /// Off while waiting for the wake word, so earlier room talk is dropped.
-  public var joinsSegments = true
+  public var joinsSegments = false
   private var joiner = SegmentJoiner()
   public var available: Bool { recognizer?.supportsOnDeviceRecognition == true }
   public init(localeID: String = SpeechLocale.defaultID) {
@@ -37,7 +37,6 @@ public final class SpeechRecognizerLoop: SpeechRecognizing {
     cancel()
     guard let recognizer, available else { throw ErrorCode.asrOnDeviceUnavailable }
     let id = generation
-    joiner = SegmentJoiner()
     let r = SFSpeechAudioBufferRecognitionRequest()
     r.requiresOnDeviceRecognition = true
     r.shouldReportPartialResults = true
@@ -87,6 +86,7 @@ public final class SpeechRecognizerLoop: SpeechRecognizing {
   }
   public func cancel() {
     generation += 1
+    joiner = SegmentJoiner()
     task?.cancel()
     task = nil
     request = nil

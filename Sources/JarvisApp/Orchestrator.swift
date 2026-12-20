@@ -140,6 +140,7 @@ import JarvisT3
       guard self.m.pending == nil else { return }
       self.abortTurn()
       self.turn()
+      self.m.bubble = Bubble()
       self.say("Jarvis is online and listening.")
     }
     m.grant = { [weak self] p in
@@ -235,11 +236,13 @@ import JarvisT3
       if m.state == .listening { m.caption = "Ready. Say \"Jarvis\" or use push-to-talk." }
     } catch {
       m.state = .muted(.permissionMissing)
+      m.bubble = Bubble()
       m.caption =
         audio.selectedMicMissing
         ? "Selected microphone disconnected. Reconnect it or choose another in Settings."
         : "Microphone unavailable."
       DiagnosticsLog.error(cfg.turn, .audio)
+      windows.refresh()
     }
   }
   func configure() {
@@ -392,7 +395,9 @@ import JarvisT3
       startEngine()
     }
     deliverNotices(now)
-    if let start = sessionStart, start.duration(to: now) >= .seconds(300), !m.state.hasActiveTurn {
+    if m.state == .listening, idleSince.duration(to: now) >= .seconds(300),
+      sessionStart.map({ $0.duration(to: now) >= .seconds(300) }) ?? !m.bubble.isEmpty
+    {
       resetSession()
       windows.refresh()
     }
@@ -471,6 +476,7 @@ import JarvisT3
     firstTokenRecorded = false
     revealTask?.cancel()
     revealTask = nil
+    unrevealed = []
     generating = false
     // A noise burst alone must never re-arm control.
   }
@@ -526,6 +532,7 @@ import JarvisT3
       m.problem = ""
       m.state = new
     }
+    // The wake word turns a running recognition into a request, which a pause must not cut.
     asr.joinsSegments = new != .listening
     if case .capturing = new {
       audio.capturing = true
@@ -582,6 +589,8 @@ import JarvisT3
         m.caption = "Listening paused (press ⌥M to resume). Icon stays in the menu bar."
       }
       windows.refresh()
+    } else if e == .doubleEscape {
+      windows.refresh()
     }
   }
   func resetSession(clearCache: Bool = false) {
@@ -608,23 +617,28 @@ import JarvisT3
     revealTask?.cancel()
     // An alert is not an answer, so it must not replace the last request.
     guard m.state.takesVoiceInterruption else { return }
-    if !unrevealed.isEmpty { m.bubble.say(unrevealed.joined(separator: " "), turn: cfg.turn) }
+    revealRest()
     let words = chunk.split(whereSeparator: \.isWhitespace).map(String.init)
     unrevealed = words
     guard !words.isEmpty else { return }
     let speed = m.config.effectiveVoice == .gemini ? max(0.85, m.config.speechRate) : 1.0
     let total = max(0.25, (duration / speed) * 0.92)
     let stepMs = max(35, Int((total * 1000) / Double(words.count)))
-    revealTask = Task { @MainActor [weak self] in
+    revealTask = Task { @MainActor [weak self, turn = cfg.turn] in
       for (idx, word) in words.enumerated() {
-        guard let self, !Task.isCancelled else { return }
+        guard let self, !Task.isCancelled, self.cfg.turn == turn, !self.unrevealed.isEmpty else { return }
         self.unrevealed.removeFirst()
-        self.m.bubble.say(word, turn: self.cfg.turn)
+        self.m.bubble.say(word, turn: turn)
         if idx + 1 < words.count {
           try? await Task.sleep(for: .milliseconds(stepMs))
         }
       }
     }
+  }
+  /// The voice can finish before the words do.
+  private func revealRest() {
+    m.bubble.say(unrevealed.joined(separator: " "), turn: cfg.turn)
+    unrevealed = []
   }
   func stopSpeech() {
     revealTask?.cancel()
@@ -692,6 +706,7 @@ import JarvisT3
     // Rolling a wake window must preserve the start of the ambient sound.
     if m.state != .listening { soundStart = t }
     partial = ""
+    asr.joinsSegments = m.state != .listening
     do {
       try asr.begin(
         preRoll: audio.preRoll(ms),
@@ -846,6 +861,7 @@ import JarvisT3
       m.bubble.hear(routed, turn: cfg.turn)
       event(.transcriptFinal(routed, audioStart: time))
     case .ignore:
+      m.bubble = Bubble()
       event(.escape)
     }
   }
@@ -853,6 +869,10 @@ import JarvisT3
     guard t == cfg.turn else { return }
     audio.speechEnded()
     if generating { return }
+    if m.state.takesVoiceInterruption {
+      revealTask?.cancel()
+      revealRest()
+    }
     clock.record(.ttsDone)
     if case .confirming = m.state {
       let end = Instant.now

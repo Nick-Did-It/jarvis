@@ -22,14 +22,17 @@ public struct SegmentJoiner: Sendable {
     _ text: String, words: [HeardWord] = [], closes: Bool, joins: Bool
   ) -> String {
     let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if let last = closed, !text.isEmpty {
+    // An empty result in the middle of a segment says nothing new. Answering with only the earlier
+    // segments would hide the partial that can still rescue this one.
+    guard !text.isEmpty else { return closed.map { Self.join(kept, $0.text) } ?? "" }
+    let end = words.last?.end ?? 0
+    if let last = closed {
       // The final result delivers the last closed segment a second time.
-      let end = words.last?.end ?? 0
-      let repeated = closes && (end > 0 ? words[0].start < last.end : text == last.text)
+      let repeated = closes && (end > 0 && last.end > 0 ? words[0].start <= last.end : text == last.text)
       if !repeated { kept = joins ? Self.join(kept, last.text) : "" }
       closed = nil
     }
-    if closes, !text.isEmpty { closed = (text, words.last?.end ?? 0) }
+    if closes { closed = (text, end) }
     return Self.join(kept, closed?.text ?? text)
   }
 
