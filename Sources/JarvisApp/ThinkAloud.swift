@@ -8,7 +8,7 @@ extension Orchestrator {
   func beginThought(_ origin: TurnOrigin, keeping earlier: String = "") {
     if case .capturing = m.state {} else { turn() }
     // Words from the room stay room audio, whoever adds to them later.
-    thoughtOrigin = !earlier.isEmpty && thoughtOrigin == .roomAudio ? .roomAudio : origin
+    thoughtOrigin = earlier.isEmpty ? origin : max(thoughtOrigin, origin)
     thoughtPrefix = earlier
     thoughtAskedUntil = nil
     thoughtRestartedAt = nil

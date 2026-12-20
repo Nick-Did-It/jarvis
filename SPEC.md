@@ -73,7 +73,7 @@ public enum AudioEvent: Equatable, Sendable {
   case muteToggled, studioChanged(StudioCause?), studioManualToggled
   case tick(ContinuousClock.Instant)               // 4 Hz timer for deadlines
   case pendingCreated(PendingAction.ID), pendingResolved
-  case thoughtBegan(TurnOrigin), thoughtEnded
+  case thoughtBegan(TurnOrigin), thoughtEnded, callSpeech
   case actingStarted, actingEnded, error(ErrorCode)
 }
 
@@ -104,7 +104,8 @@ Rules the reducer must implement:
 7. `doubleEscape` in any state → `[engageKillSwitch, stopSpeechNow, resolvePending(confirm: false), disarmEscape]`, state `.listening` (or stays `.muted`).
 8. `pttDown` held ≥ 300 ms then `pttUp` → end capture on key up. Released before 300 ms → tap mode, capture ends on `vadEnd` (1 s hang).
 9. `.thoughtBegan(origin)` turns a running capture into `.capturing(.thought(origin))` without restarting recognition, or starts one from any other state except muted and `.confirming`. `vadEnd`, key release and the 30 s `captureLimit` do not end a `.thought` or a held key (`staysOpen`). After 120 s without a new word a thought is kept and Jarvis asks, and a held key ends its turn. `.thoughtEnded` goes to `.thinking` and routes nothing.
-10. Esc is a system-wide hotkey only when the event tap is off. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`.
+10. Staying on the call is `AudioConfig.onCall`. Waiting is still `.listening`, so alerts, timers and Esc behave as usual. The first recognized words send `callSpeech` → `.capturing(.call)`, whose origin is `.openCall`. `ttsFinished` and `bareWake` return to `.listening` instead of `.followUp`. `.openCall` always needs a click, whatever `voiceConfirmOnWake` says. The call ends on "goodbye", End, any mute, sleep, double-Esc, an engine failure or `callIdleLimit` (30 minutes without words).
+11. Esc is a system-wide hotkey only when the event tap is off. `armEscape` when entering `.speaking`, `.capturing`, `.confirming`, `.acting`, or while an overlay is visible. `disarmEscape` on return to `.listening`/`.muted`.
 
 ### 3.2 Capture and wake loop
 
@@ -414,7 +415,7 @@ public func resolve(_ p: PendingAction, _ input: ConfirmInput, reprompted: Bool)
 - The readback never contains the word "yes", so its own echo cannot confirm.
 - Confirm words (whole normalized utterance): `yes`, `yes send it`, `send it`, `confirm`. Cancel words: `no`, `cancel`, `stop`, `dont`, `nope`. Anything else → one reprompt, then cancel.
 - `click(isSynthetic: true)` → cancelled. Clicks are synthetic when the `NSEvent.cgEvent` carries Jarvis's `eventSourceUserData` tag (6.4).
-- The reducer sends each transcript with its `TurnOrigin`. Only a push-to-talk capture is `.pushToTalk`. Wake, follow-up and voice interruption are `.roomAudio`, which needs a click unless `voiceConfirmOnWake` is on. An unknown origin counts as room audio.
+- The reducer sends each transcript with its `TurnOrigin`. Only a push-to-talk capture is `.pushToTalk`. Wake, follow-up and voice interruption are `.roomAudio`, and speech on an open call is `.openCall`, which always needs a click. Room audio needs one unless `voiceConfirmOnWake` is on. An unknown origin counts as room audio.
 - `.control(goal:)` starts a planned Computer Use task from room audio, or one whose goal names a payment.
 - When a click is required, the prompt ends "Click Confirm, or say cancel." Speech can still cancel.
 - Each HUD answer carries its action ID. An answer for any other action is ignored.

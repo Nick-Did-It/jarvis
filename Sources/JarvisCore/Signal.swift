@@ -79,6 +79,8 @@ public enum RecognitionPolicy {
   }
 
   public static let captureLimit: Duration = .seconds(30)
+  /// An open call ends by itself after this long without a word from anyone.
+  public static let callIdleLimit: Duration = .seconds(1800)
   /// How long a capture that waits for the person goes on without a new word.
   public static let openQuietLimit: Duration = .seconds(120)
   public static func expired(

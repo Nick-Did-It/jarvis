@@ -13,6 +13,7 @@ import SwiftUI
   @Published var bubble = Bubble()
   /// Words from thinking out loud that have not gone anywhere yet. Memory only.
   @Published var thought = ""
+  @Published var onCall = false
   @Published var problem = ""
   @Published var lastNotice = ""
   @Published var timerNotice = ""
@@ -54,8 +55,8 @@ import SwiftUI
   var stop: (() -> Void)?
   var endCall: (() -> Void)?
   var closeBubble: (() -> Void)?
-  var thinkAloud: (() -> Void)?, doneThinking: (() -> Void)?
-  var canEnd: Bool { state.hasActiveTurn }
+  var stayOnCall: (() -> Void)?, thinkAloud: (() -> Void)?, doneThinking: (() -> Void)?
+  var canEnd: Bool { state.hasActiveTurn || onCall }
   var canStop: Bool {
     switch state {
     case .thinking, .speaking, .acting: true
@@ -158,6 +159,7 @@ import SwiftUI
     switch state {
     case .muted: return "mic.slash"
     case .speaking: return "speaker.wave.2.fill"
+    case .listening where onCall: return "phone.fill"
     case .listening, .followUp: return "mic"
     default: return "waveform.circle.fill"
     }
@@ -168,7 +170,7 @@ import SwiftUI
     case .muted(.studioManual), .muted(.studioAuto): return "Studio"
     case .muted: return "Muted"
     case .capturing: return "Listening"
-    case .listening: return "Ready"
+    case .listening: return onCall ? "On the call" : "Ready"
     case .followUp: return "Listening · \(countdown)s"
     case .thinking: return "Thinking"
     case .acting: return "Computer Use"
@@ -240,6 +242,8 @@ struct StatusView: View {
       Button(m.state.isThinkingAloud ? "Done thinking" : "Think out loud") {
         if m.state.isThinkingAloud { m.doneThinking?() } else { m.thinkAloud?() }
       }.disabled(m.state.isMuted || m.pending != nil)
+      Button("Stay on the call") { m.stayOnCall?() }
+        .disabled(m.state.isMuted || m.pending != nil || m.onCall)
       Button("End call") { m.endCall?() }.disabled(!m.canEnd)
       Button("New chat") { m.newChat?() }
       Button("Test voice") { m.testVoice?() }.disabled(m.state.isMuted || m.pending != nil)
@@ -262,6 +266,11 @@ struct StatusView: View {
 }
 struct HUD: View {
   @ObservedObject var m: AppModel
+  private var callHint: String {
+    if m.state.isThinkingAloud { return "Still on the call." }  // "Goodbye" ends the thought first.
+    let reach = m.config.effectiveBrain.provider.map { " What Jarvis hears can go to \($0)." } ?? ""
+    return "On the call, no wake word needed. Say “goodbye” to end." + reach
+  }
   private var thoughtHint: some View {
     if m.thought.count > AgentMessage.limit {
       Text("Over the \(AgentMessage.limit.formatted()) character limit for an agent message.").foregroundStyle(.orange)
@@ -322,16 +331,19 @@ struct HUD: View {
           Button("Discard") { m.closeBubble?() }
             .buttonStyle(.bordered)
             .controlSize(.small)
-        } else if m.pending == nil && m.canEnd {
+        } else if m.pending == nil && m.state.hasActiveTurn {
           if m.canStop {
             Button("Stop") { m.stop?() }
               .buttonStyle(.borderedProminent)
               .tint(.red)
               .controlSize(.small)
           }
-          Button("End") { m.endCall?() }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+          // On a call this button is in the row below, where it stays put.
+          if !m.onCall {
+            Button("End") { m.endCall?() }
+              .buttonStyle(.bordered)
+              .controlSize(.small)
+          }
         } else if m.pending == nil && !m.state.isMuted && !m.bubble.isEmpty {
           Button("Close") { m.closeBubble?() }
             .buttonStyle(.bordered)
@@ -350,6 +362,14 @@ struct HUD: View {
         }
         if m.state.isThinkingAloud || (m.state == .listening && !m.thought.isEmpty) {
           thoughtHint.font(.caption).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if m.onCall {
+          HStack {
+            Text(callHint).font(.caption).foregroundStyle(.secondary)
+              .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 4)
+            Button("End call") { m.endCall?() }.buttonStyle(.bordered).controlSize(.small)
+          }
         }
       }
       if let pending = m.pending {
@@ -796,7 +816,7 @@ private final class ConfirmationPanel: NSPanel {
       systemSymbolName: model.symbol, accessibilityDescription: model.label)
     switch model.state {
     case .listening where !panel.confirming && model.problem.isEmpty && model.timerNotice.isEmpty
-      && model.bubble.isEmpty && model.thought.isEmpty,
+      && model.bubble.isEmpty && model.thought.isEmpty && !model.onCall,
       .muted where !panel.confirming && model.timerNotice.isEmpty:
       panel.orderOut(nil)
     default:

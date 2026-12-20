@@ -162,5 +162,7 @@ public typealias Instant = ContinuousClock.Instant
 public struct AudioConfig: Sendable {
   public var turn: UInt32 = 1, pttStart: Instant?, readbackEnd: Instant?, timeout = 12,
     reprompted = false, voiceProcessing = true
+  /// Back and forth with no wake word until someone ends it. Waiting is still `.listening`.
+  public var onCall = false
   public init() {}
 }

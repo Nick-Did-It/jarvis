@@ -25,17 +25,23 @@ public enum CaptureTrigger: Equatable, Sendable {
   case wake
   case pushToTalk(hold: Bool)
   case followUp, confirmation
+  case call  // staying on the call, where no wake word is needed
   case thought(TurnOrigin)  // thinking out loud, until the person says they are done
 }
 /// Who could have started a turn. Room audio includes the wake word, follow-ups and voice
 /// interruptions, so a video or another person can produce it. Push-to-talk needs a key or click.
-public enum TurnOrigin: Equatable, Sendable { case pushToTalk, roomAudio }
+/// On an open call nobody even has to say the name, so it ranks last.
+public enum TurnOrigin: Int, Comparable, Sendable {
+  case pushToTalk, roomAudio, openCall
+  public static func < (a: TurnOrigin, b: TurnOrigin) -> Bool { a.rawValue < b.rawValue }
+}
 extension CaptureTrigger {
   public var origin: TurnOrigin {
     switch self {
     case .pushToTalk: .pushToTalk
     case .thought(let origin): origin
     case .wake, .followUp, .confirmation: .roomAudio
+    case .call: .openCall
     }
   }
   /// Quiet and the usual time limit do not end these. The person does.
@@ -112,6 +118,7 @@ public enum AudioEvent: Equatable, Sendable {
   case bareWake  // the final transcript held only the wake word
   case pttDown, pttUp, vadStart, vadEnd
   case thoughtBegan(TurnOrigin), thoughtEnded
+  case callSpeech  // words on an open call
   case transcriptFinal(String, audioStart: ContinuousClock.Instant)
   case replyReady, ttsStarted, ttsFinished
   case noticeReady  // Jarvis speaks first, with no follow-up window afterwards

@@ -121,7 +121,7 @@ extension Orchestrator {
     if about == .answer {
       m.bubble.hear(text, turn: cfg.turn, exact: true)
       // The request is what the room said, whoever asks for the answer.
-      if thoughtOrigin == .roomAudio { turnOrigin = .roomAudio }
+      turnOrigin = max(thoughtOrigin, turnOrigin)
     }
     routeUsed = .local
     sessionStart = .now
@@ -410,6 +410,12 @@ extension Orchestrator {
       say(usage.summary, localOnly: true)
     case .stop, .goQuiet:
       m.bubble = Bubble()
+      event(.escape)
+    case .stayOnCall: startCall()
+    case .hangUp:
+      m.bubble = Bubble()
+      if cfg.onCall { audio.play(.done) }
+      hangUp()
       event(.escape)
     case .mute: event(.muteToggled)
     case .studio(let on):

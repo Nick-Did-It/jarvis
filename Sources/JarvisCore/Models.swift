@@ -65,6 +65,7 @@ public enum Command: Equatable, Sendable {
   case agenda(AgendaRequest)
   case timer(TimerRequest), volume(VolumeRequest), music(MediaKey)
   case confirm, cancel
+  case stayOnCall, hangUp
   case computerUse(ComputerUseMode?)  // nil = off
 }
 public enum Tier0Result: Equatable, Sendable {

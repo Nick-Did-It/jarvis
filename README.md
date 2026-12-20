@@ -35,6 +35,7 @@ open /Applications/Jarvis.app
 | You started with | Approve by | Why |
 |---|---|---|
 | Push-to-talk or **Talk now** | Saying “confirm”, or a click | A key or click shows you are at the Mac. |
+| Anything said while he stays on the call | Always a click | Nobody has to say his name, so anyone in the room can be heard. |
 | “Hey Jarvis”, a follow-up or an interruption | A click | A video or someone else in the room could say it. |
 | Anything that looks like a payment, or a message over 25 words | A click | Read it on screen first. |
 
@@ -48,6 +49,7 @@ Saying “cancel” or pressing Esc works every time. To let a spoken yes approv
 | Open websites | "Go to gmail.com", "Open Chrome and go to my Gmail" | Local `https://` open, zero screenshot upload |
 | Run coding agents | "Start a task in Demo to check the build", "What's working?", "Read the latest reply" | T3 Code, Claude Code, Codex CLI, Antigravity or Custom JSON CLI; confirms every start and reply |
 | Get a long thought out | "Let me think out loud", then pause as long as you like and finish with "That's it" | Keeps every word, then asks which project or thread gets it. Say "answer it" to ask Jarvis instead. |
+| Keep talking without the wake word | "Stay on the call", then just talk, and finish with "Goodbye" | Answers everything he hears until you hang up. Alerts and timers still come through. |
 | Hear when an agent is done | "Tell me when it's done", "Let me know when the Demo thread is finished", "Stop agent alerts" | Local check about once a minute; says the thread title in the Mac voice |
 | Set or check timers | "Set a pasta timer for 12 minutes", "How long is left?", "What timers do I have?", "Cancel the pasta timer", "Cancel all timers" | Up to 8 timers, each from 1 second to 24 hours. Quitting Jarvis cancels them. |
 | Adjust sound | "Volume up", "Set the volume to 30 percent", "Mute the sound", "Unmute the sound", "What's the volume?" | Uses the default output if it has a volume control. Use push-to-talk to raise or unmute above 75%. “Mute” alone pauses the mic. |
@@ -65,6 +67,8 @@ Saying “cancel” or pressing Esc works every time. To let a spoken yes approv
 
 - **Hold Control–Space** for as long as you talk. Pauses and long requests are fine until you let go.
 - Say **“Let me think out loud”** or choose **Think out loud** in the menu. Pause as often as you like. Finish with “that's it”, “that's all” or “goodbye”, click **Done**, or press Control–Space. Jarvis then asks where it goes. Say “send it to Demo”, “a new Codex thread in Demo”, “the header thread”, “answer it” or “keep going”. After two quiet minutes he stops listening, keeps your words and asks.
+
+**Stay on the call.** Say “stay on the call” or choose it in the menu to leave Jarvis open while you work, with no wake word between requests. The bubble and a phone icon in the menu bar show that he is listening. End it with “goodbye”, “that's it”, “that's all” or **End call**. Muting, Studio mode, sleep, a settings change and 30 minutes without a word end it too. Esc only stops the current reply. Jarvis answers anyone he hears, including a TV, and with a cloud brain selected those words go to that provider and count toward the daily cap. Sending, saving and paying need a click on a call, even if you let a spoken yes approve wake-word requests. Inside a call, “let me think out loud” works the same way, and its “that's it” ends only the thought.
 
 Nothing goes to an agent until you approve it. Your words stay in the bubble until you send or discard them. A message to an agent can hold 10,000 characters, about twelve minutes of talking. Esc stops listening and keeps the words.
 
