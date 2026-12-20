@@ -126,6 +126,8 @@ import JarvisT3
     m.stop = { [weak self] in self?.endTurn(clearSession: false) }
     m.closeBubble = { [weak self] in
       guard let self else { return }
+      // "Which project?" may still hold a copy of the discarded words.
+      if !m.thought.isEmpty { _ = conversation.takeDraft("cancel", projects: []) }
       m.thought = ""
       m.bubble = Bubble()
       if m.state.hasActiveTurn {
@@ -370,6 +372,7 @@ import JarvisT3
     localeOnly.speechLocale = m.config.speechLocale
     if localeOnly == m.config, (!SpeechLocale.canRebuild(in: m.state) || m.pending != nil) {
       lastSavedConfig = m.config
+      hangUp()
       applySpeechLocale()
       do { try ConfigStore.save(m.config) } catch { m.warning = "Could not save settings." }
       return

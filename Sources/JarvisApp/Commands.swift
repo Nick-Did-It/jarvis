@@ -201,6 +201,8 @@ extension Orchestrator {
           if about != nil, about != .answer {
             ctx.heldMessage = m.thought
             ctx.placesHeldMessage = true
+            // Naming the place with push-to-talk does not vouch for the words.
+            turnOrigin = max(thoughtOrigin, turnOrigin)
           } else if text.split(whereSeparator: \.isWhitespace).count > AgentMessage.copyLimit {
             ctx.heldMessage = text
           }
