@@ -14,6 +14,19 @@ extension Orchestrator {
     cfg.onCall ? "On the call. No wake word needed." : "Ready. Say \"Jarvis\" or use push-to-talk."
   }
 
+  /// Nothing half heard on a call, and no reply that would listen for more, carries on after waking.
+  func goToSleep() {
+    parkThought()
+    if cfg.onCall {
+      switch m.state {
+      case .capturing, .speaking(_, followUpAfter: true): endTurn(clearSession: false)
+      default: break
+      }
+    }
+    hangUp()
+    engineRecovery.noteWillSleep()
+  }
+
   func hangUp() {
     guard cfg.onCall else { return }
     cfg.onCall = false

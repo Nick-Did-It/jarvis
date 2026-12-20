@@ -109,6 +109,8 @@ extension Orchestrator {
   func route(_ spoken: String) {
     let parsed = parseTier0(
       spoken, customFolders: m.config.customFolders, tools: m.config.effectiveTools)
+    if m.thought.isEmpty, ThoughtAnswer.parse(spoken, asked: false) != nil { m.thought = answeredThought }
+    answeredThought = ""
     var about = m.thought.isEmpty ? nil : ThoughtAnswer.parse(spoken, asked: false)
     if about == nil, !m.thought.isEmpty, case .passThrough = parsed,
       thoughtAskedUntil.map({ Instant.now < $0 }) == true
@@ -180,6 +182,7 @@ extension Orchestrator {
             return
           }
           if RecognitionPolicy.isTimeQuestion(text) {
+            if about == .answer { setAnsweredThoughtAside() }
             say("It's " + Date().formatted(date: .omitted, time: .shortened) + ".")
             return
           }
@@ -255,6 +258,7 @@ extension Orchestrator {
           case .status: try await command(.t3Status(.all), request: override ? nil : text)
           case .computer(let goal): await control(goal)
           }
+          if about == .answer, !Task.isCancelled { setAnsweredThoughtAside() }
         }
       } catch {
         guard !Task.isCancelled else { return }

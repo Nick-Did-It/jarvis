@@ -83,6 +83,8 @@ import JarvisT3
     streamed = false, generating = false, firstTokenRecorded = false
   private var unrevealed = [String]()
   var lastReplyLocal = false
+  /// A thought the brain has answered. Only the request right after it can still send it somewhere.
+  var answeredThought = ""
   /// Words from before recognition last started, and how long a bare name still answers the
   /// question about them.
   var thoughtPrefix = "", thoughtOrigin = TurnOrigin.roomAudio, thoughtAskedUntil: Instant?,
@@ -129,6 +131,7 @@ import JarvisT3
       // "Which project?" may still hold a copy of the discarded words.
       if !m.thought.isEmpty { _ = conversation.takeDraft("cancel", projects: []) }
       m.thought = ""
+      answeredThought = ""
       m.bubble = Bubble()
       if m.state.hasActiveTurn {
         abortTurn()
@@ -189,9 +192,7 @@ import JarvisT3
     workspaceObservers = [
       nc.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) {
         [weak self] _ in MainActor.assumeIsolated {
-          self?.parkThought()
-          self?.hangUp()
-          self?.engineRecovery.noteWillSleep()
+          self?.goToSleep()
         }
       },
       nc.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) {
@@ -597,9 +598,13 @@ import JarvisT3
       m.state = new
       if new.isMuted { hangUp() }
       // The end of his own voice must not count as the next request.
-      if cfg.onCall, case .speaking = old {
-        voiceTail = .now.advanced(by: .milliseconds(250))
-        quietUntil = voiceTail
+      if cfg.onCall {
+        switch old {
+        case .speaking, .confirming:
+          voiceTail = .now.advanced(by: .milliseconds(250))
+          quietUntil = voiceTail
+        default: break
+        }
       }
     }
     // The wake word turns a running recognition into a request, which a pause must not cut.
@@ -667,6 +672,7 @@ import JarvisT3
   }
   func resetSession(clearCache: Bool = false) {
     sessionStart = nil
+    answeredThought = ""
     apple.resetSession()
     conversation.clear()
     // Drop session bodies and handles together. An old refresh can only update its old cache.

@@ -630,7 +630,7 @@ struct SettingsView: View {
         }
         Toggle("Tell me when any agent finishes or needs an answer", isOn: $m.config.announceAgents)
         Text(
-          "Says the thread title aloud in the Mac voice, so people nearby can hear it. Stays quiet while muted, in Studio mode or on a call. For one thread, say \"tell me when it's done\" instead."
+          "Says the thread title aloud in the Mac voice, so people nearby can hear it. Stays quiet while muted, in Studio mode or while another call uses your mic. For one thread, say \"tell me when it's done\" instead."
         )
         .font(.caption).fixedSize(horizontal: false, vertical: true)
         Text("Projects").font(.headline)

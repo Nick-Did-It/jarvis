@@ -9,6 +9,9 @@ extension Orchestrator {
     if case .capturing = m.state {} else { turn() }
     // Words from the room stay room audio, whoever adds to them later.
     thoughtOrigin = earlier.isEmpty ? origin : max(thoughtOrigin, origin)
+    answeredThought = ""
+    // "Which project?" was about the shorter version.
+    if !earlier.isEmpty { _ = conversation.takeDraft("cancel", projects: []) }
     thoughtPrefix = earlier
     thoughtAskedUntil = nil
     thoughtRestartedAt = nil
@@ -96,6 +99,15 @@ extension Orchestrator {
       thoughtRestartedAt = .now
       begin(0, .now)
     }
+  }
+
+  /// An answered thought is an ordinary request from here on. It is set aside instead of dropped,
+  /// because "the cloud is unreachable" is an answer too.
+  func setAnsweredThoughtAside() {
+    guard m.pending == nil, !conversation.hasDraft else { return }
+    answeredThought = m.thought
+    m.thought = ""
+    windows.refresh()
   }
 
   private func askAboutThought(_ question: String) {
