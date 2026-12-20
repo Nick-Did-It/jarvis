@@ -10,6 +10,30 @@ public struct EnglishVoices: VoiceCatalog {
     }.sorted { $0.quality != $1.quality ? $0.quality > $1.quality : $0.name < $1.name }
   }
 }
+final class SpeechVoiceSelection {
+  private let catalog: any VoiceCatalog, center: NotificationCenter
+  private var fallbackID: String?, observer: NSObjectProtocol?
+
+  init(_ catalog: any VoiceCatalog, center: NotificationCenter = .default) {
+    self.catalog = catalog
+    self.center = center
+    observer = center.addObserver(
+      forName: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil, queue: .main
+    ) { [weak self] _ in self?.fallbackID = nil }
+  }
+
+  deinit {
+    if let observer { center.removeObserver(observer) }
+  }
+
+  func voice<T>(_ id: String, using lookup: (String) -> T?) -> T? {
+    if !id.isEmpty, let selected = lookup(id) { return selected }
+    if let fallbackID, let cached = lookup(fallbackID) { return cached }
+    fallbackID = catalog.voices().first?.id
+    return fallbackID.flatMap(lookup)
+  }
+}
+
 private final class SynthDelegate: NSObject, AVSpeechSynthesizerDelegate {
   var onDone: ((AVSpeechUtterance) -> Void)?
   func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance)
@@ -23,6 +47,7 @@ private final class SynthDelegate: NSObject, AVSpeechSynthesizerDelegate {
 }
 public final class SpeechSinkAV: SpeechSink {
   private let player: AVAudioPlayerNode, delegate = SynthDelegate()
+  private let selection = SpeechVoiceSelection(EnglishVoices())
   private var synth = AVSpeechSynthesizer()
   private let resampleQueue = DispatchQueue(label: "jarvis.tts.resample", qos: .userInteractive)
   private var cachedConverter: AVAudioConverter?, cachedFormat: AVAudioFormat?
@@ -124,9 +149,7 @@ public final class SpeechSinkAV: SpeechSink {
     let seq = utteranceSeq
     producedAudio = false
     let u = AVSpeechUtterance(string: text)
-    u.voice =
-      AVSpeechSynthesisVoice(identifier: voiceID)
-      ?? EnglishVoices().voices().first.flatMap { AVSpeechSynthesisVoice(identifier: $0.id) }
+    u.voice = selection.voice(voiceID) { AVSpeechSynthesisVoice(identifier: $0) }
     u.rate = 0.52 * Float(speechRate)
     u.pitchMultiplier = 1
     u.preUtteranceDelay = 0

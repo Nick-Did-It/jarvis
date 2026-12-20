@@ -740,3 +740,33 @@ struct MicChannelTests {
     for bad in ["-1", "65", "\"2\"", "1.5"] { #expect(try decode(#"{"micChannel":"# + bad + "}") == 0) }
   }
 }
+
+struct SpeechVoiceTests {
+  private final class Catalog: VoiceCatalog {
+    var scans = 0, best = "first"
+    func voices() -> [VoiceInfo] {
+      scans += 1
+      return [VoiceInfo(best, "Voice", 1)]
+    }
+  }
+
+  @Test @MainActor func fallbackVoiceTracksCatalogChangesAndExplicitSelection() {
+    let catalog = Catalog(), center = NotificationCenter()
+    let selection = SpeechVoiceSelection(catalog, center: center)
+    func resolve(_ id: String) -> String? { id == "missing" || id.isEmpty ? nil : id }
+    #expect(selection.voice("chosen", using: resolve) == "chosen")
+    #expect(catalog.scans == 0)
+    #expect(selection.voice("", using: resolve) == "first")
+    #expect(selection.voice("missing", using: resolve) == "first")
+    #expect(selection.voice("chosen", using: resolve) == "chosen")
+    #expect(catalog.scans == 1)
+    catalog.best = "second"
+    center.post(name: AVSpeechSynthesizer.availableVoicesDidChangeNotification, object: nil)
+    #expect(selection.voice("", using: resolve) == "second")
+    #expect(catalog.scans == 2)
+    // Removal can race the notification. Retry the catalog when the cached ID fails.
+    catalog.best = "third"
+    #expect(selection.voice("") { $0 == "third" ? $0 : nil } == "third")
+    #expect(catalog.scans == 3)
+  }
+}
