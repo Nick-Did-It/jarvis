@@ -197,6 +197,30 @@ public struct WakeBudget: Sendable {
     return vadActive && admit(now) ? .restart(preRollMs: preRollMs) : .cancel
   }
 
+  public enum FinalCaptureAction: Equatable, Sendable {
+    case route(String)
+    case bareWake
+    case ignore
+  }
+
+  public static func finalAction(for text: String, requiresWake: Bool) -> FinalCaptureAction {
+    let matcher = WakeMatcher()
+    if let wake = matcher.match(text) {
+      return wake.remainder == nil ? .bareWake : .route(WakeMatcher.stripPrefix(text))
+    }
+    guard requiresWake else { return .route(text) }
+    // Allow one retro-inserted hesitation word from pre-roll only after a partial already matched.
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let fillerPattern = #"^(?:uh|um|ah|oh|well|so|and)[\s,.:;!?]+"#
+    if let range = trimmed.range(of: fillerPattern, options: [.regularExpression, .caseInsensitive]) {
+      let rest = String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
+      if let wake = matcher.match(rest) {
+        return wake.remainder == nil ? .bareWake : .route(WakeMatcher.stripPrefix(rest))
+      }
+    }
+    return .ignore
+  }
+
   public mutating func admit(_ t: Instant) -> Bool {
     if let pause, t < pause { return false }
     attempts.removeAll { $0.duration(to: t) >= .seconds(60) }

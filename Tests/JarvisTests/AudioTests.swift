@@ -743,6 +743,38 @@ extension WakeMatcherTests {
     }
     #expect(burstRestarts <= 30 && burstRestarts >= 25)
   }
+
+  @Test func finalActionIgnoresCorrectedFalseWakesWithoutBreakingBargeInOrFollowUp() {
+    // Wake-triggered capture requires the wake word in the final transcript.
+    #expect(WakeBudget.finalAction(for: "Jarvis, open Chrome", requiresWake: true) == .route("open Chrome"))
+    #expect(
+      WakeBudget.finalAction(for: "Hey Jarvis, go to github.com/Owner/Repo", requiresWake: true)
+        == .route("go to github.com/Owner/Repo"))
+    #expect(WakeBudget.finalAction(for: "Jarvis", requiresWake: true) == .bareWake)
+    #expect(WakeBudget.finalAction(for: "Hey Jarvis wake up", requiresWake: true) == .bareWake)
+
+    // Corrected false-positive partials (room speech not addressed to Jarvis) are silently ignored.
+    for roomSpeech in [
+      "Harvest is great", "Service the engine", "Jar of this", "Drivers are updated",
+      "I told Jarvis to wait", "Uh harvest is great", "So I told Jarvis to wait",
+    ] {
+      #expect(WakeBudget.finalAction(for: roomSpeech, requiresWake: true) == .ignore)
+    }
+
+    // A single retro-inserted hesitation word from pre-roll before a real wake phrase still passes.
+    #expect(
+      WakeBudget.finalAction(for: "Uh, Jarvis, open Chrome", requiresWake: true)
+        == .route("open Chrome"))
+    #expect(WakeBudget.finalAction(for: "Um hey Jarvis", requiresWake: true) == .bareWake)
+
+    // Voice barge-in, push-to-talk, and follow-up after bare "Jarvis" do not require the wake word.
+    #expect(WakeBudget.finalAction(for: "open Chrome", requiresWake: false) == .route("open Chrome"))
+    #expect(WakeBudget.finalAction(for: "stop talking", requiresWake: false) == .route("stop talking"))
+    #expect(WakeBudget.finalAction(for: "Jarvis", requiresWake: false) == .bareWake)
+    #expect(
+      WakeBudget.finalAction(for: "Jarvis open Chrome", requiresWake: false)
+        == .route("open Chrome"))
+  }
 }
 
 struct MicChannelTests {

@@ -69,7 +69,7 @@ import JarvisT3
   var job: Task<Void, Never>?, revealTask: Task<Void, Never>?, timer: Timer?, started: Instant?,
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
-  private var vadActive = false
+  private var vadActive = false, captureNeedsWake = false
   // Set with every routed transcript, from how that capture began.
   private(set) var turnOrigin = TurnOrigin.roomAudio
   var pendingInput: ConfirmInput?, tail = [String](), lastReply: String?, partial = "",
@@ -588,6 +588,7 @@ import JarvisT3
   }
   func begin(_ ms: Int, _ t: Instant) {
     cancelRecognition()
+    captureNeedsWake = m.state == .listening
     started = t
     // Rolling a wake window must preserve the start of the ambient sound.
     if m.state != .listening { soundStart = t }
@@ -599,6 +600,7 @@ import JarvisT3
     } catch { failedRecognition() }
   }
   func cancelRecognition() {
+    captureNeedsWake = false
     started = nil
     finalDeadline = nil
     partialQuietDeadline = nil
@@ -718,6 +720,7 @@ import JarvisT3
     default: break
     }
     let time = started ?? soundStart ?? .now
+    let needsWake = captureNeedsWake
     cancelRecognition()
     clock.record(.asrFinal)
     if case .confirming = m.state {
@@ -733,13 +736,14 @@ import JarvisT3
       return
     }
     guard case .capturing = m.state else { return }
-    let wake = WakeMatcher().match(text)
-    if wake != nil && wake?.remainder == nil {
+    switch WakeBudget.finalAction(for: text, requiresWake: needsWake) {
+    case .bareWake:
       event(.bareWake)
-      return
+    case .route(let routed):
+      event(.transcriptFinal(routed, audioStart: time))
+    case .ignore:
+      event(.escape)
     }
-    let routed = wake != nil ? WakeMatcher.stripPrefix(text) : text
-    event(.transcriptFinal(routed, audioStart: time))
   }
   func finished(_ t: UInt32) {
     guard t == cfg.turn else { return }
