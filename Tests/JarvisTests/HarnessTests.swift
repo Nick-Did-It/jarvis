@@ -53,17 +53,17 @@ struct HarnessTests {
     let acknowledgement = chat.recordDelivery(action, startedThreadID: list[0].threadId)
     #expect(acknowledgement == "Started in demo.")
     #expect(chat.activeThread == nil && chat.activeProject == demo)
-    var cleared = chat, moved = chat, replaced = chat, selected = chat
+    var cleared = chat, followUp = chat, replaced = chat, selected = chat
     cleared.clear()
-    moved.touch()
+    followUp.touch()
     _ = replaced.recordDelivery(action, startedThreadID: list[1].threadId)
     selected.activeThread = list[1]
     cleared.attachStartedThread(list[0])
-    moved.attachStartedThread(list[0])
+    followUp.attachStartedThread(list[0])
     replaced.attachStartedThread(list[0])
     selected.attachStartedThread(list[0])
     #expect(cleared.activeThread == nil && cleared.activeProject == nil)
-    #expect(moved.activeThread == nil && replaced.activeThread == nil)
+    #expect(followUp.activeThread == list[0] && replaced.activeThread == nil)
     #expect(selected.activeThread == list[1])
     chat.attachStartedThread(list[0])
     replaced.attachStartedThread(list[1])

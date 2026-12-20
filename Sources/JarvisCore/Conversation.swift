@@ -136,6 +136,7 @@ public struct Conversation: Sendable {
       lastThreads = []
       return "Started in \(plan.project.name)."
     case .t3Send(let plan):
+      pendingThreadID = nil
       append("Reply to " + plan.thread.title, "Sent reply to " + plan.thread.title + ".")
       activeThread = plan.thread
       return "Sent."
@@ -143,7 +144,7 @@ public struct Conversation: Sendable {
     }
   }
 
-  // The list can arrive after a new turn, a new start in the same project, or a reset.
+  // A follow-up may arrive before this lookup. A new delivery or reset supersedes it.
   private var pendingThreadID: String?
   public mutating func attachStartedThread(_ thread: ThreadSummary) {
     guard activeThread == nil, thread.parentThreadId == nil, pendingThreadID == thread.threadId
@@ -156,7 +157,6 @@ public struct Conversation: Sendable {
   private var lastActivity: Instant?
   public init() {}
   public mutating func touch(at now: Instant = .now) {
-    pendingThreadID = nil
     if let lastActivity, lastActivity.duration(to: now) >= .seconds(300) { clear() }
     lastActivity = now
   }
