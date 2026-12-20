@@ -102,6 +102,17 @@ public enum AppResolver {
     "abletonlive": "ableton live",
   ]
 
+  /// Whether the user's own words name this app, using the same matching as a spoken launch.
+  public static func mentions(_ app: URL, in request: String, apps: [String: URL]) -> Bool {
+    let words = TextCleaner.normalize(request).split(separator: " ").prefix(40).map(String.init)
+    return words.indices.contains { start in
+      (1...4).contains { count in
+        guard start + count <= words.count else { return false }
+        return resolve(words[start..<(start + count)].joined(separator: " "), in: apps) == app
+      }
+    }
+  }
+
   // AppIndex normalizes installed names and aliases once when it scans Applications.
   public static func resolve(_ name: String, in apps: [String: URL], controlled: Bool = false) -> URL? {
     let key = TextCleaner.normalize(name)

@@ -397,6 +397,10 @@ struct DirectActionTests {
       .keyCombo(key: .tab, modifiers: [.control]), .keyCombo(key: .plus, modifiers: [.command])]
     #expect(scroll.runsDirectly(in: .drive) && scroll.runsDirectly(in: .background))
     for key in keys { #expect(key.runsDirectly(in: .drive) && !key.runsDirectly(in: .background)) }
+    // Guide and Dry-run never act, so the request stops before any capture or planning.
+    for mode in [ComputerUseMode.guide, .dryRun] {
+      for action in keys + [scroll] { #expect(!action.runsDirectly(in: mode)) }
+    }
   }
 }
 

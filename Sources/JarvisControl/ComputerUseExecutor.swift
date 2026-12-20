@@ -107,7 +107,9 @@ import JarvisCore
       let action: UIAction
       var isFinal = false
       var captured: CGRect?
-      if let first, first.runsDirectly(in: mode) {
+      if let first {
+        // A spoken scroll, tab or zoom never falls through to a screenshot or the planner.
+        guard first.runsDirectly(in: mode) else { throw ErrorCode.denied }
         action = first
       } else {
         // T3 message bodies stay local. A Drive request can still leave T3
@@ -275,11 +277,6 @@ extension UIAction {
     case .click, .axPress, .openApp: true
     default: false
     }
-  }
-  // Background can press and scroll through Accessibility but cannot post keys.
-  func runsDirectly(in mode: ComputerUseMode) -> Bool {
-    if mode == .background, case .scroll = self { return true }
-    return mode == .drive
   }
   fileprivate var ax: Bool {
     switch self {

@@ -110,3 +110,38 @@ struct BankPageTests {
       .init(role: "AXRadioButton", title: "Wells Fargo"))) == .deny(.blocked))
   }
 }
+
+struct ModelLaunchTests {
+  private let apps: [String: URL] = {
+    func app(_ name: String) -> URL { URL(filePath: "/Applications/\(name).app") }
+    return [
+      "ableton live 11 suite": app("Ableton Live 11 Suite"), "ableton": app("Ableton Live 11 Suite"),
+      "mail": app("Mail"), "email": app("Mail"), "terminal": app("Terminal"),
+      "voice memos": app("Voice Memos"), "google chrome": app("Google Chrome"),
+      "chrome": app("Google Chrome"),
+    ]
+  }()
+
+  @Test func aSpokenNameCountsHoweverItWasSaid() {
+    for (request, name) in [
+      ("could you get Ableton going for me", "ableton"), ("fire up mableton please", "ableton"),
+      ("I want to look at my email", "mail"), ("bring the voice memos app to the front", "voice memos"),
+      ("get chrome up", "google chrome"),
+    ] {
+      #expect(AppResolver.mentions(apps[name]!, in: request, apps: apps), "\(request)")
+    }
+  }
+
+  @Test func anAppTheUserNeverNamedDoesNotCount() {
+    for request in ["what's the weather tomorrow", "I want to look at my email", "", "open it"] {
+      #expect(!AppResolver.mentions(apps["terminal"]!, in: request, apps: apps), "\(request)")
+    }
+  }
+
+  @Test func thePromptNamesTheAppPlainly() {
+    let pending = PendingAction(
+      .ui(.openApp("Terminal"), .launch, app: "Terminal", target: nil), origin: .roomAudio)
+    #expect(pending.confirmationText
+      == "Open Terminal? It wasn't part of your request. Click Confirm, or say cancel.")
+  }
+}

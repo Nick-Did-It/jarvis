@@ -79,6 +79,9 @@ struct AppIndex: Sendable {
   func resolveName(_ name: String) -> String? {
     resolveURL(name)?.deletingPathExtension().lastPathComponent
   }
+  func isNamed(_ url: URL, in request: String) -> Bool {
+    AppResolver.mentions(url, in: request, apps: apps)
+  }
   @discardableResult func open(_ name: String, controlled: Bool = false) async throws -> pid_t {
     guard let url = AppResolver.resolve(name, in: apps, controlled: controlled) else {
       throw ErrorCode.invalid
@@ -124,7 +127,7 @@ extension Orchestrator {
         }
       }
       var effective = result
-      var attemptedAppLaunch = false
+      var attemptedAppLaunch = false, askedToOpen = false
       do {
         try Task.checkCancellation()
         if conversation.hasDraft, case .passThrough = result {
@@ -146,6 +149,7 @@ extension Orchestrator {
         // If Tier 0's local app guess misses (e.g. ASR misheard the app name), fall back to the brain.
         if case .command(.openApp(let name)) = effective, await index.value.resolveName(name) == nil {
           effective = .passThrough(text)
+          askedToOpen = true
         }
         switch effective {
         case .command(let cmd): try await command(cmd, request: text)
@@ -219,6 +223,8 @@ extension Orchestrator {
             ask(kind)
           case .open(let name):
             attemptedAppLaunch = true
+            guard try await allowsModelLaunch(name, request: text, spoken: askedToOpen)
+            else { return }
             try await command(.openApp(name), request: override ? nil : text)
           case .status: try await command(.t3Status(.all), request: override ? nil : text)
           case .computer(let goal): await control(goal)
@@ -258,6 +264,24 @@ extension Orchestrator {
       }
     }
   }
+  /// The model picked this app. Protected apps wait for the user's own words, and an app
+  /// the user never mentioned needs a confirmation.
+  private func allowsModelLaunch(_ name: String, request: String, spoken: Bool) async throws -> Bool {
+    let index = await index.value
+    guard let url = index.resolveURL(name) else { throw ErrorCode.invalid }
+    let label = url.deletingPathExtension().lastPathComponent
+    guard let id = Bundle(url: url)?.bundleIdentifier, !denied(id) else {
+      say("I only open \(label) when you ask for it by name. Say open \(label).", localOnly: true)
+      return false
+    }
+    if spoken || index.isNamed(url, in: request) { return true }
+    let allowed = await confirmed(
+      .ui(.openApp(label), .launch, app: label, target: nil), goal: request)
+    try Task.checkCancellation()
+    if !allowed { audio.play(.cancel) }
+    return allowed
+  }
+
   private func stream(_ part: String, turn: UInt32) {
     guard turn == cfg.turn, generating, !Task.isCancelled else { return }
     if !streamed {
@@ -322,8 +346,16 @@ extension Orchestrator {
   }
 
   func control(_ goal: String, _ action: UIAction? = nil) async {
-    guard m.config.mode != nil else {
+    guard let mode = m.config.mode else {
       say("Computer Use is off.")
+      return
+    }
+    if let action, !action.runsDirectly(in: mode) {
+      if case .scroll = action {
+        say("Scrolling needs Background or Drive mode.")
+      } else {
+        say("Tabs and zoom need Drive mode.")
+      }
       return
     }
     await runComputer(goal, action)

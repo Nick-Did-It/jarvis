@@ -104,7 +104,7 @@ extension Orchestrator {
     }
     arm(false)
   }
-  private func confirmed(_ kind: PendingAction.Kind, goal: String) async -> Bool {
+  func confirmed(_ kind: PendingAction.Kind, goal: String) async -> Bool {
     await withCheckedContinuation { continuation in
       onConfirmed = { continuation.resume(returning: $0) }
       ask(kind, goal: goal)

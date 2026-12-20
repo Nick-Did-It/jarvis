@@ -46,6 +46,8 @@ extension PendingAction {
       s =
         "Reply to '\(p.thread.title)'" + (p.thread.waitingForInput ? " (it's waiting on you)" : "")
         + ": '\(format(p.message))'."
+    case .ui(.openApp(let name), _, _, _):
+      s = "Open \(name)? It wasn't part of your request."
     case .ui(let action, let risk, let app, let target):
       // A planner's TargetSpec is a selector, never the identity shown to the user.
       let name = [target?.title, target?.label, target?.identifier].compactMap { $0 }
@@ -227,6 +229,11 @@ extension UIAction {
       return t
     default: return nil
     }
+  }
+  // Background can press and scroll through Accessibility but cannot post keys.
+  public func runsDirectly(in mode: ComputerUseMode) -> Bool {
+    if mode == .background, case .scroll = self { return true }
+    return mode == .drive
   }
   public var posts: Bool {
     switch self {
