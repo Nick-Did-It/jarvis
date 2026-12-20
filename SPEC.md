@@ -183,6 +183,7 @@ public enum Command: Equatable, Sendable {
   case stop, mute, repeatLast, goQuiet, studio(on: Bool)
   case openApp(String), openFolder(String)
   case scroll(Direction, amount: Int), zoom(in: Bool), tab(TabOp), shortcut(String)
+  case timer(TimerRequest), volume(VolumeRequest), music(MediaKey)
   case t3Status(T3StatusQuery), readWaitingQuestion(index: Int?), followAgent(String?), unfollowAgents, agenda(AgendaRequest)
   case confirm, cancel
   case computerUse(ComputerUseMode?)               // nil = off
@@ -208,12 +209,17 @@ Grammar (case-insensitive, after `TextCleaner.normalize`: lowercase, strip punct
 | `t3 status` · `what's working` · `what's running` · `what's waiting (on me)` · `anything finished` | `.t3Status` | – |
 | “read the latest from Demo” or “what did Codex say in the Jarvis thread?” | `.t3Read` | Read the latest assistant message locally and offer to continue. |
 | `tell me when (it's / <title> is / anything is) done` · `stop agent alerts` | `.followAgent` · `.unfollowAgents` | – |
+| `set a [name] timer for <duration>` · `set a <duration> timer` · `timer for <duration>` · `how long is left` · `cancel [name] timer` · `cancel all timers` | `.timer` | In memory, 8 maximum, 1 second to 24 hours each. Ask which before cancelling an ambiguous timer. |
+| `volume up/down` · `turn it up/down` · `volume 30` · `mute/unmute the sound` · `what's the volume` | `.volume` | Default output only, 5 percentage points per step. Room audio cannot raise or unmute above 75%. |
+| `play music` · `pause/resume the music` · `next/previous song` · `skip this song` | `.music` | Existing Accessibility grant. Send a tagged media key pair. Play and pause both toggle playback. |
 | `remind me …` · `add … to my calendar …` · `what's on my calendar` · `what are my reminders` | `.agenda` | Reminders or Calendar permission; adding needs approval |
 | `read (the) question` · `read the (first/second) one` | `.readWaitingQuestion` | – |
 | `yes` · `send it` · `confirm` · `no` · `cancel` · `don't` | `.confirm` / `.cancel` | only when a pending action exists; otherwise pass through |
 | `computer use off` · `stop computer use` | `.computerUse(nil)` | – |
 
 Anything else → `.passThrough`.
+
+Timers use `ContinuousClock` deadlines and survive sleep, Stop, End and New chat. Quitting drops them. On expiry the HUD and menu show the timer immediately. Mute and Studio mode hide names and agent titles. `NoticeQueue` speaks when idle, including lateness over a minute at delivery. Timer and sound replies always use the Mac voice.
 
 ### 4.2 Brain selection
 

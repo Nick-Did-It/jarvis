@@ -63,6 +63,7 @@ public enum Command: Equatable, Sendable {
   case followAgent(String?)  // nil = every agent working now
   case unfollowAgents
   case agenda(AgendaRequest)
+  case timer(TimerRequest), volume(VolumeRequest), music(MediaKey)
   case confirm, cancel
   case computerUse(ComputerUseMode?)  // nil = off
 }

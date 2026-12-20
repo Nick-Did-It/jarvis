@@ -14,6 +14,7 @@ import SwiftUI
   @Published var reply = ""
   @Published var problem = ""
   @Published var lastNotice = ""
+  @Published var timerNotice = ""
   @Published var activePTT = ""
   @Published var activeMic = ""
   @Published var activeChannels = 1
@@ -186,7 +187,8 @@ struct StatusView: View {
           MicMeterBar(meter: m.micMeter)
         }
       }
-      if !m.lastNotice.isEmpty {
+      if !m.timerNotice.isEmpty { Text(m.state.timerBanner(m.timerNotice)).bold() }
+      if !m.state.isMuted && !m.lastNotice.isEmpty {
         Text("Last alert: " + m.lastNotice).font(.caption).foregroundStyle(.secondary)
           .lineLimit(3).fixedSize(horizontal: false, vertical: true)
       }
@@ -252,7 +254,8 @@ struct HUD: View {
             .controlSize(.small)
         }
       }
-      if m.pending == nil {
+      if !m.timerNotice.isEmpty { Text(m.state.timerBanner(m.timerNotice)).bold() }
+      if m.pending == nil && !m.state.isMuted && (m.state.hasActiveTurn || !m.problem.isEmpty) {
         Group {
           if m.state == .listening && !m.problem.isEmpty {
             Text(m.problem).lineLimit(3)
@@ -674,8 +677,8 @@ private final class ConfirmationPanel: NSPanel {
     item.button?.image = NSImage(
       systemSymbolName: model.symbol, accessibilityDescription: model.label)
     switch model.state {
-    case .listening where !panel.confirming && model.problem.isEmpty,
-      .muted where !panel.confirming:
+    case .listening where !panel.confirming && model.problem.isEmpty && model.timerNotice.isEmpty,
+      .muted where !panel.confirming && model.timerNotice.isEmpty:
       panel.orderOut(nil)
     default:
       guard let screen = NSScreen.main else { return }

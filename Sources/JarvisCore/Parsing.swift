@@ -338,6 +338,8 @@ public func parseTier0(
   var s = WakeMatcher().match(text)?.remainder ?? TextCleaner.normalize(text)
   s = TextCleaner.withoutCourtesy(s)
   if let request = Agenda.parse(text) { return .command(.agenda(request)) }
+  if let timer = TimerRequest.parse(s) { return .command(.timer(timer)) }
+  if let sound = soundCommand(s) { return .command(sound) }
   if !tools.isEmpty {
     let name: String? = switch s {
     case "what do i need to do", "whats on my plate", "morning brief", "my to dos", "my todos":

@@ -1,5 +1,6 @@
 import AppKit
 import JarvisBrain
+import JarvisControl
 import JarvisCore
 import JarvisT3
 
@@ -443,6 +444,13 @@ extension Orchestrator {
     case .followAgent(let ref): try await followAgent(ref)
     case .unfollowAgents: unfollowAgents()
     case .agenda(let request): try await agenda(request)
+    case .timer(let request): timerCommand(request)
+    case .volume(let request):
+      guard !m.state.isMuted else { return }
+      say(request.perform(origin: turnOrigin, state: m.state, kill: kill), localOnly: true)
+    case .music(let key):
+      guard !m.state.isMuted else { return }
+      say(key.send(allowed: broker.accessibilityGranted, state: m.state, kill: kill), localOnly: true)
     case .t3Open(let ref): try await openThread(ref)
     case .t3Read(let ref):
       let (ctx, _) = try await cache.read(m.config.projects)

@@ -18,6 +18,7 @@ import Speech
     return try await SCShareableContent.current
   }
   public init() {}
+  public var accessibilityGranted: Bool { AXIsProcessTrusted() }
   public func status(_ mode: ComputerUseMode?) -> Set<Permission> {
     var p = Set<Permission>()
     if AVCaptureDevice.authorizationStatus(for: .audio) == .authorized { p.insert(.microphone) }
@@ -27,7 +28,7 @@ import Speech
     if mode != nil {
       if CGPreflightScreenCaptureAccess() { p.insert(.screenRecording) }
       if CGPreflightListenEventAccess() { p.insert(.inputMonitoring) }
-      if AXIsProcessTrusted() { p.insert(.accessibility) }
+      if accessibilityGranted { p.insert(.accessibility) }
     }
     return p
   }

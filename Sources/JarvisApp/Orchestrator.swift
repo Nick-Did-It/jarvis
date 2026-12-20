@@ -70,6 +70,7 @@ import JarvisT3
     soundStart: Instant?, quietUntil: Instant?, finalDeadline: Instant?,
     partialQuietDeadline: Instant?, lastLevelAt: Instant?
   private(set) var vadActive = false
+  var timers = VoiceTimers()
   var agents = AgentWatch(), announced: ThreadSummary?, notices = NoticeQueue(),
     idleSince = Instant.now
   // Set with every routed transcript, from how that capture began.
