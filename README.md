@@ -10,10 +10,10 @@ Say **"Hey Jarvis"** — or hold **Control–Space** — to start working hands-
 |---|---|
 | Idle | Zero idle API cost. A voice activity detector listens locally. Mute stops the audio engine. |
 | Build | Pure Swift, Apple frameworks, no third-party packages. Xcode Command Line Tools suffice. |
-| First launch | Two permissions, Microphone and Speech Recognition. No account or API key required. |
+| First launch | A short setup explains and tests each permission. Voice needs Microphone and Speech Recognition. No account or API key required. |
 | Reasoning | Apple FoundationModels by default. Optional local Ollama Qwen, Claude Haiku 5.5 or Gemini 3.5 Flash-Lite. |
 | Speech | macOS voices by default. Gemini Natural Voice is a separate opt-in. |
-| Studio audio | Multi-channel USB inputs bypass voice processing so a mic on channel 2 still works. Studio mode mutes Jarvis during recording. |
+| Studio audio | Multi-channel USB inputs bypass voice processing so a mic on channel 2 still works. You can also pick one input channel. Studio mode mutes Jarvis during recording. |
 | **Coding agents (pluggable)** | T3 Code, Claude Code, Codex CLI and Antigravity. Connect Hermes, Cursor, OpenCode or any CLI through the Custom JSON Harness. You confirm every start and reply. |
 | Computer Use | Off by default; persists once enabled in Settings. Start with Dry-run or Guide. Press Esc twice within one second to stop active work. |
 | Privacy checks | `PrivacyLintTests` checks source code for unexpected logging, writes, network calls and permission requests. |
@@ -51,7 +51,7 @@ Saying “cancel” or pressing Esc works every time. To let a spoken yes approv
 | Control the screen | "Start recording a new voice memo", "Scroll down", "Click the next page link" | Opt-in Computer Use; a wake-word task starts after one click, single-step actions finish quietly, double-Esc stops immediately |
 | Studio & local tools | "Studio mode on", "Git status", "What's my spend?" | Local mic/DAW gating and spend summary; Git status after [local tool setup](#local-tools) |
 
-**First run.** Look for Jarvis in the menu bar. Allow Microphone and Speech Recognition when prompted. If you missed a prompt, open System Settings → Privacy & Security and enable Jarvis under each permission. Say **"Hey Jarvis"** and tell him what you want to start working on — or ask what time it is for an instant local test. The orange microphone indicator stays on while Jarvis listens.
+**First run.** Setup opens on first launch. It explains Microphone and Speech Recognition before macOS asks, then checks your mic, the wake word and push-to-talk. Computer Use, Drive and Cloud Vision stay off unless you choose them. Choose **Finish setup…** in the menu bar to come back later, or **Run setup again…** in Settings → General. If you update from an earlier version with Background or Drive turned on, that mode pauses until you finish setup once. Your saved settings stay. Say **"Hey Jarvis"** and tell him what you want to start working on — or ask what time it is for an instant local test. The orange microphone indicator stays on while Jarvis listens.
 
 **Open at login.** This starts off. Enable it in Jarvis Settings → General. If macOS asks for approval, click **Open Login Items…** and allow Jarvis. To request registration on launch, quit Jarvis and run `open /Applications/Jarvis.app --args --enable-login-item` once.
 

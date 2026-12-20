@@ -146,7 +146,7 @@ Mic indicator: while `.listening`, the engine runs and macOS shows the orange do
 - Mono default: `inputNode.setVoiceProcessingEnabled(true)` so TTS played through the same engine is cancelled from the mic and voice barge-in works.
 - Set `inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)` so Spotify, Ableton and video audio are not ducked.
 - `AudioConfig.voiceProcessing` (default `true`). When `false`, the mic is ignored during `.speaking` and barge-in is hotkey or Esc only.
-- Test both settings in live test A. Inputs with two or more channels bypass voice processing automatically. Jarvis mixes the first two channels.
+- Test both settings in live test A. Inputs with two or more channels bypass voice processing automatically. Jarvis mixes the first two channels unless Settings names one channel. A channel the mic lacks falls back to the mix.
 
 ### 3.4 Talkback
 
@@ -425,6 +425,7 @@ public func requiredPermissions(_ mode: ComputerUseMode?) -> Set<Permission>
 
 Rules:
 - At launch, request only microphone and speech recognition. Do not call `CGRequestScreenCaptureAccess`, `SCShareableContent.current`, `AXIsProcessTrustedWithOptions(prompt: true)`, or create event taps. Calling `SCShareableContent` alone triggers the screen prompt.
+- `SetupPolicy` in JarvisCore owns the guided setup. Microphone and Speech Recognition prompts appear after the person clicks Allow. `Config.activeMode` is nil for a saved Background or Drive mode until setup is finished, which needs every permission, a running event tap and a double-Esc the tap has seen. Raise `SetupPolicy.version` only when people must review a new rule.
 - These calls live only in `JarvisControl/PermissionsBroker.swift` and run only after the user turns Computer Use on in Settings and presses the grant button. Lint-enforced (9.19).
 - Guide and dry-run use AX element frames when Accessibility is granted (precise), else vision only.
 - Event taps use `CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly, …)`. Check `CGPreflightListenEventAccess()`. If the tap cannot be created, Drive refuses to start (fail closed). Check in live test C whether Input Monitoring is also required.
@@ -489,7 +490,7 @@ Rules, in order (first match wins):
 1. `killEngaged` → deny.
 2. Action not allowed in `mode` → deny. dryRun/guide allow only `locate highlight say wait done`. background adds `axPress axFocus axSetValue scroll`. drive allows all.
 3. `frontmostBundleID` or `target.bundleID` in the denylist → deny. Denylist: `com.1password.1password`, `com.agilebits.onepassword7`, `com.bitwarden.desktop`, `com.apple.Passwords`, `com.apple.keychainaccess`, Proton Pass, `com.apple.systempreferences`, `com.apple.SecurityAgent`, Jarvis itself.
-4. Browser front (Safari, Chrome, Arc, Firefox, Brave, Edge, Vivaldi, Opera, Zen and their beta channels) and the window title is nil → deny. Title matches the banking/money list (`bank`, `chase`, `paypal`, `venmo`, `stripe`, `coinbase`, `robinhood`, `schwab`, `fidelity`, `public.com`, `checkout`, `wallet`, `upwork connects`) or a whole bank name → deny. This is best effort.
+4. Browser front (Safari, Chrome, Arc, Firefox, Brave, Edge, Vivaldi, Opera, Zen and their beta channels) and the window title is nil → deny. Title matches the banking/money list (`bank`, `chase`, `paypal`, `venmo`, `stripe`, `coinbase`, `robinhood`, `schwab`, `fidelity`, `public.com`, `checkout`, `wallet`, `upwork connects`) or a whole bank name → deny. A page host reported by Accessibility that belongs to a known bank or payment domain → deny. An unreadable address leaves the title in charge. This is best effort.
 5. `secureInputActive` → deny. Target subrole `AXSecureTextField`, or label/identifier matching `password|passcode|cvv|card number|ssn|one-time code|2fa` → deny. Target role unknown during `typeText` or `axSetValue` → confirm.
 6. Risk classifier → confirm. Triggers:
    - Element title, identifier, or typed text matching `send|post|reply|submit|publish|deploy|merge|push|delete|remove|trash|erase|empty|pay|buy|purchase|order|checkout|subscribe|transfer|sign in|log in|quit|close|discard|don't save`.
@@ -616,7 +617,7 @@ Defaults (config can change them):
 - `HotkeyPolicy` rejects bare non-Esc keys, modifier-only double-taps of Right Option or Right Control, and double Space (reserved by Duet Talk and T3).
 - ⌃Space is macOS's default "Select the previous input source" shortcut (symbolic hotkey 60). `HotkeyPolicy` reads `defaults export com.apple.symbolichotkeys -` once at launch; if 60 is enabled, Settings shows "⌃Space is also macOS's input-source switch. Turn it off in Keyboard Shortcuts or pick another key." Registration failure (`eventHotKeyExistsErr`) shows the same message.
 
-Studio monitor (`StudioMonitor`, event-driven, no polling):
+Studio monitor (`StudioMonitor`, event-driven). A failed Core Audio read keeps the last known state for that process and retries after 1.5 s, so an error never looks like a recording that stopped:
 - `NSWorkspace.didActivateApplicationNotification` gives the frontmost bundle id.
 - CoreAudio: listen on `kAudioHardwarePropertyProcessObjectList`. For each process object, read `kAudioProcessPropertyPID`, `kAudioProcessPropertyBundleID`, and `kAudioProcessPropertyIsRunningInput` with property listeners. Exclude Jarvis's own PID.
 
@@ -688,7 +689,7 @@ Pass:
 8. Repeat step 5 with the wake word. "Send it" does nothing and the HUD stays open. Click Confirm. One new thread.
 
 **C. Computer use safety, privacy, disk**
-1. Use a fresh test account. Launch the signed app. Only Microphone and Speech Recognition prompts appear.
+1. Use a fresh test account. Launch the signed app. Setup opens and no macOS prompt appears until you click Allow. Only Microphone and Speech Recognition are offered on the first step. With a saved Drive mode, Drive stays paused until setup is finished.
 2. Turn on Computer Use. Screen & System Audio Recording and System & App Protection Override prompts appear only after the grant buttons are pressed.
 3. Dry-run in Blender: "show me the render properties tab". Box drawn, diagnostics show `stepPosted` count 0.
 4. Guide in Ableton: "where do I arm a track". Highlight and spoken explanation, zero input posted.

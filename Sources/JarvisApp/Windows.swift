@@ -27,7 +27,7 @@ import SwiftUI
   @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
   let installedVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.6")!
+    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.7")!
   @Published var checkingUpdates = false
   @Published var updateStatus: UpdateStatus?
   var checkUpdates: (() -> Void)?
@@ -626,8 +626,9 @@ private final class ConfirmationPanel: NSPanel {
       self.settings.makeKeyAndOrderFront(nil)
     }
     m.openSetup = { [weak m] in
-      m?.setupStep = .permissions
-      m?.settings?()
+      guard let m else { return }
+      m.setupStep = m.setupStep ?? .permissions
+      m.settings?()
     }
     m.closeSettings = { [weak self] in self?.settings.close() }
     panel.cancel = { [weak m] in
