@@ -31,7 +31,7 @@ extension TextCleaner {
     return rest
   }
   /// Control characters, line breaks and bidirectional marks become spaces.
-  static func oneLine(_ text: String) -> String {
+  public static func oneLine(_ text: String) -> String {
     let hidden = CharacterSet.controlCharacters.union(.illegalCharacters)
     return String(String.UnicodeScalarView(text.unicodeScalars.map { hidden.contains($0) ? " " : $0 }))
       .split(whereSeparator: \.isWhitespace).joined(separator: " ")

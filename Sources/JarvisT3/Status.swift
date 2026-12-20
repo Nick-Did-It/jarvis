@@ -53,7 +53,7 @@ public enum Status {
       (groups[group] ?? []).prefix(4).map { t -> String in
         let minutes = max(0, Int(now.timeIntervalSince(t.updatedAt) / 60))
         let age = minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h"
-        let title = t.title.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(64)
+        let title = TextCleaner.oneLine(t.title).prefix(64)
         return "[\(label)] \(title) (\(age) ago)"
       }
     }

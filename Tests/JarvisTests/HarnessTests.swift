@@ -169,6 +169,8 @@ struct HarnessTests {
       ["--permission-mode", "bypassPermissions"], ["--PERMISSION-MODE=bypassPermissions"],
       ["--allow-dangerously-skip-permissions"], ["--FULL-auto"], ["--ask-" + "for-approval", "never"],
       ["--ASK-FOR-APPROVAL=Never"], ["--sandbox", "danger-full-access"],
+      ["--approve-for-me"], ["-s", "danger-full-access"], ["-a", "never"],
+      ["-c", "sandbox_mode=\"danger-full-access\""], ["-c", "approval_policy=\"never\""],
       ["--sandbox=danger-full-access"], ["--YOLO"], ["--DANGEROUSLY-skip-permissions"],
     ] {
       #expect(throws: ErrorCode.invalid) { try CustomHarnessConfig(executable: path, args: args) }
