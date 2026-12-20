@@ -25,7 +25,7 @@ import SwiftUI
   @Published var loginItemError: String?
   @Published var config = ConfigStore.load()
   let installedVersion = (Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
-    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.5")!
+    as? String).flatMap(AppVersion.init) ?? AppVersion("0.2.6")!
   @Published var checkingUpdates = false
   @Published var updateStatus: UpdateStatus?
   var checkUpdates: (() -> Void)?
@@ -114,6 +114,8 @@ import SwiftUI
     }
   }
   @Published var grants = Set<Permission>()
+  @Published var inputMonitorActive = false
+  var canEnableDrive: Bool { grants.isSuperset(of: [.accessibility, .inputMonitoring]) }
   let voices = EnglishVoices().voices()
   @Published private(set) var mics = [MicDevice]()
   var refreshApps: (() -> Void)?
@@ -379,7 +381,16 @@ struct SettingsView: View {
               if !$0 { m.config.driveEnabled = false }
             }))
         if m.config.mode != nil {
+          LabeledContent("Wake-word approvals",
+            value: m.config.voiceConfirmOnWake ? "Click or spoken yes" : "Click only")
+          LabeledContent("Esc and takeover monitor",
+            value: m.inputMonitorActive ? "Active" : "Not running")
           Toggle("Allow Drive to use the keyboard and mouse", isOn: $m.config.driveEnabled)
+            .disabled(!m.config.driveEnabled && !m.canEnableDrive)
+          if !m.canEnableDrive {
+            Text("Drive needs Accessibility and Input Monitoring. Grant both under Permissions below. macOS may ask you to quit and reopen Jarvis.")
+              .font(.caption).fixedSize(horizontal: false, vertical: true)
+          }
           Picker("Mode", selection: $m.config.mode) {
             ForEach([ComputerUseMode.dryRun, .guide, .background, .drive], id: \.self) { mode in
               Text(mode.rawValue).tag(Optional(mode)).disabled(

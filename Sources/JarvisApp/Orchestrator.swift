@@ -78,8 +78,10 @@ import JarvisT3
     didSet { if oldValue != routeUsed { m.routeBadge = routeUsed.rawValue } }
   }
   var cancelControl: (() -> Void)?,
-    release: (() -> Void)?, onConfirmed: ((Bool) -> Void)?, configureControl: (() -> Void)?,
-    tapActive = false
+    release: (() -> Void)?, onConfirmed: ((Bool) -> Void)?, configureControl: (() -> Void)?
+  var tapActive = false {
+    didSet { if m.inputMonitorActive != tapActive { m.inputMonitorActive = tapActive } }
+  }
   let tap = EventTapMonitor()
   lazy var executor = ComputerUseExecutor(broker, kill, tap)
   var index = Task.detached(priority: .utility) { AppIndex() }
