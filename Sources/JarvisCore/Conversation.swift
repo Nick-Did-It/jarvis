@@ -61,6 +61,9 @@ public struct Conversation: Sendable {
   /// "Read the question" without a number means a thread that is waiting, heard most recently if possible.
   public func waitingQuestion(in threads: [ThreadSummary]) -> ThreadSummary? {
     let waiting = threads.filter { $0.waitingForInput }
+    if let announcedThread, let asked = waiting.first(where: {
+      $0.threadId == announcedThread.threadId && $0.projectId == announcedThread.projectId
+    }) { return asked }
     return waiting.first { thread in
       lastThreads.contains {
         $0.threadId == thread.threadId && $0.projectId == thread.projectId

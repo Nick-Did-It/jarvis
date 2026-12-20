@@ -120,7 +120,7 @@ public actor T3StatusCache {
   public func startedThread(_ id: String, in project: Project) async -> ThreadSummary? {
     if let flight { await flight.value }
     guard !Task.isCancelled else { return nil }
-    await refresh([project], background: false)
+    await refresh([project], background: false, partial: true)
     return entries[project.name]?.threads.first { $0.threadId == id && $0.parentThreadId == nil }
   }
   public func project(for thread: ThreadSummary) -> Project? {
@@ -142,7 +142,10 @@ public actor T3StatusCache {
       },
       threadProjects: projectByID)
   }
-  public func refresh(_ projects: [Project], background: Bool = true, lockFiles: [String] = []) async {
+  /// `partial` marks a look at a few projects, which must not count as having seen them all.
+  public func refresh(
+    _ projects: [Project], background: Bool = true, lockFiles: [String] = [], partial: Bool = false
+  ) async {
     if let flight {
       await flight.value
       return
@@ -186,17 +189,17 @@ public actor T3StatusCache {
           enqueue()
         }
       }
-      if generation == id && !paused() { completedRefresh = true }
+      if generation == id && !paused() && !partial { completedRefresh = true }
     }
     flight = task
     await task.value
     if generation == id { flight = nil }
   }
-  public func read(_ projects: [Project]) async throws -> (BrainContext, Bool) {
+  public func read(_ projects: [Project], maxAge: Double = 180) async throws -> (BrainContext, Bool) {
     func age() -> Double {
       Date().timeIntervalSince(entries.values.map(\.date).min() ?? .distantPast)
     }
-    if !completedRefresh || age() > 180 || entries.isEmpty {
+    if !completedRefresh || age() > maxAge || entries.isEmpty {
       let end = Instant.now.advanced(by: .seconds(5))
       Task { await refresh(projects, background: false) }
       repeat {

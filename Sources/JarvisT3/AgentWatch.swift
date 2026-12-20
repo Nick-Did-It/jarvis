@@ -10,8 +10,13 @@ public struct AgentNotice: Equatable, Sendable {
 /// and keeps thread IDs in memory only.
 public struct AgentWatch: Sendable {
   private enum Phase: Equatable { case working, paused(AgentNotice.Outcome) }
-  private var last = [String: Phase]()
-  private var followed = [String: Project]()
+  // Custom harnesses only promise IDs that are unique inside one project.
+  private struct Key: Hashable {
+    let project, thread: String
+    init(_ thread: ThreadSummary) { (project, self.thread) = (thread.projectId, thread.threadId) }
+  }
+  private var last = [Key: Phase]()
+  private var followed = [Key: Project]()
   public init() {}
   /// Projects holding a thread someone asked about.
   public var projects: [Project] {
@@ -36,9 +41,10 @@ public struct AgentWatch: Sendable {
   /// The list can be a minute old, so a thread that looks finished is followed as well. It may
   /// already be running again.
   public mutating func follow(_ thread: ThreadSummary, in project: Project) {
-    followed[thread.threadId] = project
-    last[thread.threadId] = Self.phase(thread) ?? .working
+    followed[Key(thread)] = project
+    last[Key(thread)] = Self.phase(thread) ?? .working
   }
+  public static func isWorking(_ thread: ThreadSummary) -> Bool { phase(thread) == .working }
   public static func promise(_ thread: ThreadSummary) -> String {
     switch phase(thread) {
     case .working, nil: return "I'll tell you when \(title(thread)) is done."
@@ -53,13 +59,14 @@ public struct AgentWatch: Sendable {
     var notices = [AgentNotice]()
     for thread in threads where thread.parentThreadId == nil {
       guard let phase = Self.phase(thread) else { continue }
-      let previous = last.updateValue(phase, forKey: thread.threadId)
+      let key = Key(thread)
+      let previous = last.updateValue(phase, forKey: key)
       guard case .paused(let outcome) = phase, previous != phase else { continue }
-      let asked = followed[thread.threadId] != nil
-      // Someone who asked also hears the end of a thread whose question was answered meanwhile.
-      guard previous == .working || asked else { continue }
+      let asked = followed[key] != nil
+      // A question can be answered and the work finished between two looks.
+      guard previous == .working || previous == .paused(.waiting) || asked else { continue }
       guard asked || (everyAgent && !thread.settled && outcome != .stopped) else { continue }
-      if outcome != .waiting { followed[thread.threadId] = nil }
+      if outcome != .waiting { followed[key] = nil }
       notices.append(.init(thread: thread, outcome: outcome))
     }
     return notices

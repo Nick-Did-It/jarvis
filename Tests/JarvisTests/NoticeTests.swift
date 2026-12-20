@@ -7,10 +7,11 @@ import Testing
 private let start = Date(timeIntervalSince1970: 1_800_000_000)
 private func agent(
   _ id: String, _ status: String, waiting: Bool = false, settled: Bool = false,
-  background: Int = 0, parent: String? = nil, title: String? = nil, updated: Date = start
+  background: Int = 0, parent: String? = nil, title: String? = nil, updated: Date = start,
+  project: String = "p"
 ) throws -> ThreadSummary {
   let row: [String: Any] = [
-    "threadId": id, "projectId": "p", "title": title ?? "Kite \(id)", "status": status,
+    "threadId": id, "projectId": project, "title": title ?? "Kite \(id)", "status": status,
     "waitingForInput": waiting, "settled": settled,
     "pendingBackgroundTasks": Array(repeating: [String: String](), count: background),
     "parentThreadId": parent ?? NSNull(), "updatedAt": updated.formatted(.iso8601),
@@ -97,6 +98,25 @@ struct AgentWatchTests {
     #expect(watch.update([old], everyAgent: false).isEmpty)
     _ = watch.update([try agent("a", "running")], everyAgent: false)
     #expect(watch.update([old], everyAgent: false).map(\.outcome) == [.finished])
+  }
+
+  // Custom harnesses may reuse an ID in another project.
+  @Test func sameIDInAnotherProjectIsAnotherThread() throws {
+    var watch = AgentWatch()
+    let mine = try agent("1", "running"), other = try agent("1", "completed", project: "q")
+    watch.follow(mine, in: demo)
+    for _ in 0..<3 { #expect(watch.update([mine, other], everyAgent: true).isEmpty) }
+    #expect(watch.projects == [demo])
+    #expect(watch.update([try agent("1", "completed"), other], everyAgent: true).count == 1)
+  }
+
+  @Test func everyAgentHearsTheEndAfterAQuickAnswer() throws {
+    var watch = AgentWatch()
+    _ = watch.update([try agent("a", "running")], everyAgent: true)
+    let asked = try agent("a", "completed", waiting: true)
+    #expect(watch.update([asked], everyAgent: true).map(\.outcome) == [.waiting])
+    #expect(watch.update([try agent("a", "completed")], everyAgent: true).map(\.outcome)
+      == [.finished])
   }
 
   @Test func stopForgetsEveryFollow() throws {
@@ -205,6 +225,7 @@ struct FollowCommandTests {
       ("tell me when it's done", "it"), ("Jarvis, let me know when it's finished", "it"),
       ("let me know when that's done", "that"), ("notify me when it finishes", "it"),
       ("tell me when that thread is done", "that thread"),
+      ("tell me when this session is done", "this session"),
       ("tell me when the Paper Kites thread is finished", "paper kites"),
       ("please let me know once the second one is ready", "second one"),
       ("tell me when anything finishes", nil), ("tell me when they're all done", nil),
@@ -237,6 +258,16 @@ struct FollowCommandTests {
     talk.announcedThread = b
     talk.lastThreads = [a]
     #expect(talk.announcedThread == nil)
+  }
+
+  @Test func readTheQuestionMeansTheOneJustAnnounced() throws {
+    let a = try agent("a", "completed", waiting: true), b = try agent("b", "completed", waiting: true)
+    var talk = Conversation()
+    talk.lastThreads = [a]
+    talk.announcedThread = b
+    #expect(talk.waitingQuestion(in: [a, b]) == b)
+    talk.announcedThread = nil
+    #expect(talk.waitingQuestion(in: [a, b]) == a)
   }
 
   @Test func alertsForEveryAgentStartOff() throws {

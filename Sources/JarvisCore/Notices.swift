@@ -5,6 +5,7 @@ import Foundation
 public struct NoticeQueue: Sendable {
   private var waiting = [(text: String, since: Instant)]()
   public init() {}
+  public var isEmpty: Bool { waiting.isEmpty }
   public mutating func add(_ text: String, at now: Instant) { waiting.append((text, now)) }
 
   /// `hearing` means there is sound in the room or an open recognition window.

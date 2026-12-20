@@ -482,7 +482,7 @@ private func followCommand(_ s: String) -> Command? {
       "they", "all", "all of them", "any of them", "anything", "everything", "any agent",
       "every agent", "all agents", "agents", "all the agents",
     ].contains(ref) { return .followAgent(nil) }
-    if !["that thread", "that session"].contains(ref),
+    if !["that thread", "that session", "this thread", "this session"].contains(ref),
       let suffix = [" thread", " session"].first(where: ref.hasSuffix) { ref.removeLast(suffix.count) }
     return .followAgent(ref)
   }

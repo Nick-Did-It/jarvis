@@ -372,7 +372,7 @@ import JarvisT3
     let asked = agents.projects
     Task { [cache, locks = m.config.lockFiles] in
       if !asked.isEmpty, HeavyLockReader.held(paths: locks) {
-        await cache.refresh(asked, background: false)
+        await cache.refresh(asked, background: false, partial: true)
       } else {
         await cache.refresh(projects, lockFiles: locks)
       }
@@ -512,7 +512,10 @@ import JarvisT3
     // Drop session bodies and handles together. An old refresh can only update its old cache.
     if clearCache || harnessConfig.harnessKind != .t3 {
       let old = cache
-      if harnessConfig.harnessKind != m.config.harnessKind { agents = AgentWatch() }
+      if harnessConfig.harnessKind != m.config.harnessKind {
+        agents = AgentWatch()
+        announced = nil
+      }
       harnessConfig = m.config
       runner = MultiHarnessRunner(config: m.config)
       cache = T3StatusCache(runner)

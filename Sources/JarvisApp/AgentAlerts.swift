@@ -10,7 +10,8 @@ extension Orchestrator {
     guard source === cache else { return }
     let news = agents.update(threads, everyAgent: m.config.announceAgents)
     guard !news.isEmpty else { return }
-    announced = news.count == 1 ? news[0].thread : nil
+    // "Read it" is only clear when one thread is announced on its own.
+    announced = news.count == 1 && notices.isEmpty ? news[0].thread : nil
     notices.add(AgentWatch.text(news), at: .now)
   }
 
@@ -21,6 +22,7 @@ extension Orchestrator {
     else { return }
     cancelRecognition()
     turn()
+    routeUsed = .local
     event(.noticeReady)
     m.lastNotice = text
     conversation.touch()
@@ -33,18 +35,24 @@ extension Orchestrator {
   }
 
   func followAgent(_ ref: String?) async throws {
-    let (context, _) = try await cache.read(m.config.projects)
-    try Task.checkCancellation()
-    let working = context.threads.filter { bucket($0, now: Date()) == .working }
-    var picked = working
-    if let ref {
+    func pick(_ context: BrainContext) -> (picked: [ThreadSummary], working: [ThreadSummary]) {
+      let working = context.threads.filter(AgentWatch.isWorking)
+      guard let ref else { return (working, working) }
+      // "It" means the thread in use, never the one an alert just called finished.
+      let pronoun = ["it", "that", "that thread", "this thread", "that session", "this session"]
+        .contains(ref)
       let named = conversation.resolve(
-        ref, in: context.threads, read: true, projects: context.projects,
+        ref, in: context.threads, read: !pronoun, projects: context.projects,
         threadProjects: context.threadProjects)
-      // "It" with nothing in mind can only mean the one agent that is working.
-      let only = ["it", "that"].contains(ref) && working.count == 1 ? working.first : nil
-      picked = [named ?? only].compactMap { $0 }
+      let only = pronoun && working.count == 1 ? working.first : nil
+      return ([named ?? only].compactMap { $0 }, working)
     }
+    var (picked, working) = pick(try await cache.read(m.config.projects).0)
+    if ref == nil || picked.first.map(AgentWatch.isWorking) != true {
+      // It may have started since the last look, so this answer is worth a short wait.
+      (picked, working) = pick(try await cache.read(m.config.projects, maxAge: 10).0)
+    }
+    try Task.checkCancellation()
     guard let thread = picked.first else {
       say(working.isEmpty ? "No agents are working right now."
         : "Which one? Working now: "

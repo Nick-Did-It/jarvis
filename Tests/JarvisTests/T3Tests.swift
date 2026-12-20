@@ -251,3 +251,20 @@ extension T3RunnerTests {
     }
   }
 }
+
+extension T3RunnerTests {
+  // A job lock only lets Jarvis check the thread someone asked about.
+  @Test func lookingAtOneProjectDoesNotHideTheOthers() async throws {
+    let fake = FakeLauncher()
+    let cache = T3StatusCache(T3Runner(launcher: fake))
+    let other = Project("other", demo.path + "/Sources")
+    await cache.refresh([demo], background: false, partial: true)
+    #expect(await cache.context().projects.count == 1)
+    #expect(try await cache.read([demo, other]).0.projects.count == 2)
+    let count = await fake.count
+    _ = try await cache.read([demo, other])
+    #expect(await fake.count == count)
+    _ = try await cache.read([demo, other], maxAge: -1)
+    #expect(await fake.count == count + 2)
+  }
+}
