@@ -75,16 +75,46 @@ extension VolumeRequest {
   }
 }
 
+private func playingBundles() -> [String]? {
+  func address(_ key: UInt32) -> AudioObjectPropertyAddress {
+    .init(mSelector: key, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+  }
+  let system = AudioObjectID(kAudioObjectSystemObject)
+  var key = address(kAudioHardwarePropertyProcessObjectList), size: UInt32 = 0
+  guard AudioObjectGetPropertyDataSize(system, &key, 0, nil, &size) == noErr else { return nil }
+  var ids = [AudioObjectID](repeating: 0, count: Int(size) / 4)
+  guard size == 0 || AudioObjectGetPropertyData(system, &key, 0, nil, &size, &ids) == noErr else { return nil }
+  return ids.prefix(Int(size) / 4).compactMap { id in
+    var active: UInt32 = 0, bytes: UInt32 = 4
+    var property = address(kAudioProcessPropertyIsRunningOutput)
+    guard AudioObjectGetPropertyData(id, &property, 0, nil, &bytes, &active) == noErr,
+      active != 0 else { return nil }
+    property = address(kAudioProcessPropertyBundleID)
+    var bundle: Unmanaged<CFString>?
+    bytes = UInt32(MemoryLayout.size(ofValue: bundle))
+    guard AudioObjectGetPropertyData(id, &property, 0, nil, &bytes, &bundle) == noErr,
+      let name = bundle?.takeRetainedValue() else { return nil }
+    return name as String
+  }
+}
+
 extension MediaKey {
-  @MainActor public func send(allowed: Bool, state: AudioState, kill: KillSwitch,
-    post: (CGEvent) -> Void = { $0.post(tap: .cghidEventTap) }) -> String {
+  @MainActor public func send(allowed: Bool, state: AudioState, kill: KillSwitch) -> String {
+    send(allowed: allowed, state: state, kill: kill, playing: playingBundles) { $0.post(tap: .cghidEventTap) }
+  }
+
+  @MainActor func send(allowed: Bool, state: AudioState, kill: KillSwitch,
+    playing: () -> [String]?, post: (CGEvent) -> Void) -> String {
     guard !state.isMuted, !kill.isEngaged else { return "Music controls are paused." }
     guard allowed else { return "Jarvis needs Accessibility in System Settings to send music keys." }
+    if self == .play || self == .pause, let reason = skipReason(playing: playing()) { return reason }
+    // NX_KEYTYPE_PLAY, NX_KEYTYPE_NEXT and NX_KEYTYPE_PREVIOUS
+    let code = switch self { case .play, .pause: 16; case .next: 17; case .previous: 18 }
     // NX_SUBTYPE_AUX_CONTROL_BUTTONS packs the key and down/up flags into data1.
     let pair = [0xA00, 0xB00].compactMap { flags in
       NSEvent.otherEvent(with: .systemDefined, location: .zero, modifierFlags: .init(rawValue: UInt(flags)),
         timestamp: 0, windowNumber: 0, context: nil, subtype: 8,
-        data1: rawValue << 16 | flags, data2: -1)?.cgEvent
+        data1: code << 16 | flags, data2: -1)?.cgEvent
     }
     guard pair.count == 2, !kill.isEngaged else { return "Couldn't send the music key." }
     for event in pair {
@@ -92,7 +122,7 @@ extension MediaKey {
       post(event)
     }
     switch self {
-    case .playPause: return "Sent play or pause."
+    case .play, .pause: return "Sent play or pause."
     case .next: return "Sent next song."
     case .previous: return "Sent previous song."
     }

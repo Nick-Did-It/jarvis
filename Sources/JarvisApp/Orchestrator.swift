@@ -109,6 +109,12 @@ import JarvisT3
     m.save = { [weak self] in self?.settingsChanged() }
     m.checkUpdates = { [weak self] in self?.checkUpdates(manual: true) }
     checkUpdates()
+    m.dismissTimers = { [weak self] in
+      guard let self else { return }
+      notices.dismissTimers()
+      m.timerNotice = ""
+      windows.refresh()
+    }
     m.stop = { [weak self] in self?.endTurn(clearSession: false) }
     m.endCall = { [weak self] in self?.endTurn(clearSession: true) }
     m.newChat = { [weak self] in self?.event(.doubleEscape) }

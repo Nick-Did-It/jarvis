@@ -18,6 +18,10 @@ public struct NoticeQueue: Sendable {
     waiting.append(.init(text: text, since: now, deadline: deadline))
   }
 
+  public mutating func dismissTimers() {
+    waiting.removeAll { $0.deadline != nil }
+  }
+
   public func timerText(at now: Instant) -> String {
     waiting.filter { $0.deadline != nil }.map { $0.line(at: now) }.joined(separator: " ")
   }

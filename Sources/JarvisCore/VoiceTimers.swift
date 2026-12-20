@@ -1,40 +1,70 @@
 import Foundation
 
 public enum TimerRequest: Equatable, Sendable {
-  case start(String, Double), list(String), cancel(String), cancelAll
+  case start(String, Double), list(String), cancel(String), cancelAll, missingDuration
 
   static func parse(_ s: String) -> Self? {
     switch s {
     case "how long is left", "how much time is left", "what timers do i have": return .list("")
-    case "cancel all timers": return .cancelAll
+    case "cancel all timers", "cancel my timers", "cancel all the timers": return .cancelAll
     default: break
     }
     guard s.contains("timer") else { return nil }
-    if s.hasPrefix("set a ") || s.hasPrefix("timer for ") {
-      let body = s.hasPrefix("set a ") ? String(s.dropFirst(6)) : s
-      if let range = body.range(of: "timer for "), range.lowerBound == body.startIndex
-        || body[body.index(before: range.lowerBound)] == " "
-      {
-        let name = body[..<range.lowerBound].trimmingCharacters(in: .whitespaces)
-        return .start(name, SpokenDuration.seconds(String(body[range.upperBound...])) ?? 0)
-      }
-      if body.hasSuffix(" timer") {
-        return .start("", SpokenDuration.seconds(String(body.dropLast(6))) ?? 0)
-      }
+    let words = s.split(separator: " ")
+    guard let index = words.firstIndex(of: "timer") else { return nil }
+    var before = words[..<index], after = words[(index + 1)...]
+    func label(_ words: ArraySlice<Substring>) -> String {
+      words.drop { ["the", "my", "a", "an"].contains($0) }.joined(separator: " ")
     }
-    for prefix in ["cancel ", "how long is left on ", "how much time is left on "] where s.hasPrefix(prefix) {
-      var label = String(s.dropFirst(prefix.count))
-      if label.hasPrefix("the ") { label.removeFirst(4) }
-      let name: String
-      if label.hasPrefix("timer "), let number = Int(label.dropFirst(6)) {
-        name = String(number)
-      } else if label == "timer" || label.hasSuffix(" timer") {
-        name = String(label.dropLast(6))
-      } else { return nil }
-      return prefix == "cancel " ? .cancel(name) : .list(name)
+
+    for prefix in ["cancel", "stop", "check", "how long is left on", "how much time is left on"] {
+      let verb = prefix.split(separator: " ")
+      guard before.starts(with: verb) else { continue }
+      var name = label(before.dropFirst(verb.count))
+      if !after.isEmpty {
+        guard name.isEmpty else { return nil }
+        if after.count == 1, let id = Int(after[after.startIndex]) { name = String(id) }
+        else if after.first == "for" { name = label(after.dropFirst()) }
+        else { return nil }
+        guard !name.isEmpty else { return nil }
+      }
+      return prefix == "cancel" || prefix == "stop" ? .cancel(name) : .list(name)
     }
-    return nil
+
+    let direct = before.first == "set" || before.first == "start" || before.isEmpty
+    if direct || before.first == "make" || before.first == "create" {
+      before = before.dropFirst()
+      if before.first == "me" { before = before.dropFirst() }
+    } else if before.starts(with: ["give", "me"]) {
+      before = before.dropFirst(2)
+    } else if !after.isEmpty { return nil }
+    guard !before.contains("thread"), !before.contains("session"), !before.contains("task") else { return nil }
+
+    var name = "", length = before
+    if after.first == "for" {
+      name = label(before)
+      after = after.dropFirst()
+      let split = after.firstIndex { $0 == "for" || $0 == "called" } ?? after.endIndex
+      length = after[..<split]
+      if split < after.endIndex { name = label(after[(split + 1)...]) }
+    } else if after.first == "called" {
+      name = label(after.dropFirst())
+    } else if !after.isEmpty { return nil }
+
+    if length.first == "a" || length.first == "an", length.count > 1,
+      !units.contains(length.dropFirst().first ?? "") {
+      length = length.dropFirst()
+    }
+    if let unit = length.last, units.contains(unit) || unit == "half" {
+      if let seconds = SpokenDuration.seconds(length.joined(separator: " ")) { return .start(name, seconds) }
+      if length.count == 2, length.first == "0" || length.first == "zero" { return .start(name, 0) }
+    }
+    return direct ? .missingDuration : nil
   }
+
+  private static let units: Set<Substring> = [
+    "second", "seconds", "sec", "secs", "minute", "minutes", "min", "mins", "hour", "hours", "hr", "hrs",
+  ]
 }
 
 public struct VoiceTimers: Sendable {
@@ -55,6 +85,7 @@ public struct VoiceTimers: Sendable {
 
   public mutating func run(_ request: TimerRequest, at now: Instant) -> String {
     switch request {
+    case .missingDuration: return "For how long? Say set a timer for 10 minutes."
     case .start(var name, let seconds):
       guard running.count < 8 else { return "I can run up to 8 timers at once." }
       guard (1...86400).contains(seconds) else { return "Choose between 1 second and 24 hours." }
@@ -64,7 +95,7 @@ public struct VoiceTimers: Sendable {
       }
       guard !running.contains(where: { $0.name == name }) else { return "That timer is already running." }
       running.append((name, now + .seconds(seconds)))
-      return "\(Self.label(name)) set for \(Self.time(Int(seconds.rounded(.up)))). Quitting Jarvis cancels timers."
+      return "\(Self.label(name)) set for \(Self.time(Int(seconds.rounded(.up))))."
     case .cancelAll:
       running.removeAll()
       return "Cancelled all timers."

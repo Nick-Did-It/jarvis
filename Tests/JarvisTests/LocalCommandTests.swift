@@ -124,7 +124,7 @@ extension LocalCommandTests {
     let kill = KillSwitch()
     var sent = [Int64]()
     func run(_ access: Bool, _ state: AudioState) -> String {
-      MediaKey.playPause.send(allowed: access, state: state, kill: kill) {
+      MediaKey.play.send(allowed: access, state: state, kill: kill, playing: { [] }) {
         sent.append($0.getIntegerValueField(.eventSourceUserData))
       }
     }
@@ -136,15 +136,117 @@ extension LocalCommandTests {
     kill.reset()
     #expect(run(true, .listening) == "Sent play or pause.")
     #expect(sent == [jarvisTag, jarvisTag])
-    for (phrase, key) in [("play music", MediaKey.playPause), ("skip this song", .next), ("previous song", .previous)] {
+    for (phrase, key, code) in [("play music", MediaKey.play, 16), ("pause the music", .pause, 16),
+      ("skip this song", .next, 17), ("previous song", .previous, 18)] {
       #expect(parseTier0(phrase) == .command(.music(key)))
       var payload = [Int]()
-      _ = key.send(allowed: true, state: .listening, kill: kill) { event in
+      _ = key.send(allowed: true, state: .listening, kill: kill, playing: { ["org.videolan.vlc"] }) { event in
         if let e = NSEvent(cgEvent: event), e.type == .systemDefined, e.subtype.rawValue == 8 {
           payload.append(e.data1)
         }
       }
-      #expect(payload == [key.rawValue << 16 | 0xA00, key.rawValue << 16 | 0xB00])
+      #expect(payload == [code << 16 | 0xA00, code << 16 | 0xB00])
     }
+  }
+}
+
+extension LocalCommandTests {
+  @Test func timerPhrasing() {
+    for text in ["start a timer for 5 minutes", "set timer for 5 minutes", "set me a timer for 5 minutes",
+      "5 minute timer", "create a timer for five minutes", "make a 5 minute timer",
+      "give me a timer for five minutes"] {
+      #expect(parseTier0(text) == .command(.timer(.start("", 300))))
+    }
+    #expect(parseTier0("set an egg timer for 5 minutes") == .command(.timer(.start("egg", 300))))
+    #expect(parseTier0("set an hour timer") == .command(.timer(.start("", 3600))))
+    for text in ["set a timer for 10 minutes for the pasta", "set a 10 minute timer called pasta"] {
+      #expect(parseTier0(text) == .command(.timer(.start("pasta", 600))))
+    }
+    for text in ["cancel timer", "cancel my timer", "stop the timer"] {
+      #expect(parseTier0(text) == .command(.timer(.cancel(""))))
+    }
+    #expect(parseTier0("cancel the timer for the pasta") == .command(.timer(.cancel("pasta"))))
+    for text in ["cancel my timers", "cancel all the timers"] {
+      #expect(parseTier0(text) == .command(.timer(.cancelAll)))
+    }
+    for text in ["how long is left on my timer", "how much time is left on the timer", "check the timer"] {
+      #expect(parseTier0(text) == .command(.timer(.list(""))))
+    }
+    for text in ["start a timer app in demo", "create a timer for the landing page",
+      "tell it to set a timer for ten minutes", "start a thread about a timer",
+      "make a timer for the website", "give me a timer design", "create a timer for five ministries"] {
+      #expect(parseTier0(text) == .passThrough(text))
+    }
+  }
+
+  @Test func timerPromptsStayLocal() {
+    var timers = VoiceTimers()
+    for text in ["set a timer", "start a timer", "set a timer for a while", "set a timer for ten",
+      "set a timer for five minutes tomorrow"] {
+      guard case .command(.timer(let request)) = parseTier0(text) else {
+        Issue.record("Expected a duration prompt for \(text)")
+        continue
+      }
+      #expect(timers.run(request, at: .now) == "For how long? Say set a timer for 10 minutes.")
+    }
+    for text in ["set a timer for 0 seconds", "set a timer for 25 hours"] {
+      guard case .command(.timer(let request)) = parseTier0(text) else {
+        Issue.record("Expected timer limits for \(text)")
+        continue
+      }
+      #expect(timers.run(request, at: .now).contains("1 second and 24 hours"))
+    }
+    #expect(timers.run(.start("pasta", 300), at: .now) == "Pasta timer set for 5 minutes.")
+  }
+
+  @Test func separateMusicIntents() {
+    #expect(parseTier0("pause the music") != parseTier0("play music"))
+    for (phrase, equivalent) in [("pause music", "pause the music"), ("pause the song", "pause the music"),
+      ("turn up the volume", "volume up"), ("turn down the volume", "volume down"),
+      ("turn the volume to 30", "volume 30"), ("louder", "volume up"), ("quieter", "volume down"),
+      ("next track", "next song"), ("skip song", "next song"), ("previous track", "previous song")] {
+      #expect(parseTier0(phrase) == parseTier0(equivalent))
+    }
+  }
+}
+
+extension LocalCommandTests {
+  @Test @MainActor func onlyToggleWhenPlaybackFitsTheRequest() {
+    func attempt(_ key: MediaKey, _ active: [String]?, events: Int) -> String {
+      var sent = 0
+      let reply = key.send(allowed: true, state: .listening, kill: KillSwitch(), playing: { active }) { _ in sent += 1 }
+      #expect(sent == events)
+      return reply
+    }
+    for active: [String]? in [nil, [], ["com.apple.inputmethod.ironwood", "net.example.jarvis",
+      "com.ableton.live", "com.apple.logic10", "com.apple.MusicMaker"]] {
+      #expect(attempt(.pause, active, events: 0) == "I don't see music playing.")
+    }
+    for player in ["com.apple.Music", "com.spotify.client.helper"] {
+      #expect(attempt(.play, [player], events: 0) == "Music is already playing.")
+      _ = attempt(.pause, [player], events: 2)
+    }
+    for id in ["com.apple.Podcasts", "com.apple.TV", "com.tidal.desktop", "org.videolan.vlc",
+      "com.google.Chrome.helper", "com.apple.Safari", "com.apple.WebKit.GPU", "org.mozilla.firefox",
+      "company.thebrowser.Browser", "com.brave.Browser", "com.microsoft.edgemac"] {
+      _ = attempt(.pause, [id], events: 2)
+      _ = attempt(.play, [id], events: 2)
+    }
+  }
+
+  @Test func dismissFinishedTimersLeavesAgentsAndRunningTimersAlone() {
+    var timers = VoiceTimers(), queue = NoticeQueue()
+    let now = Instant.now
+    _ = timers.run(.start("tea", 5), at: now)
+    _ = timers.run(.start("pasta", 10), at: now)
+    _ = timers.run(.start("eggs", 30), at: now)
+    queue.add("Agent finished.", at: now)
+    timers.expire(into: &queue, at: now + .seconds(15))
+    queue.dismissTimers()
+    #expect(queue.timerText(at: now + .seconds(15)).isEmpty)
+    #expect(queue.next(.listening, idleSince: now, hearing: false, now: now + .seconds(16))
+      == "Agent finished.")
+    timers.expire(into: &queue, at: now + .seconds(30))
+    #expect(queue.timerText(at: now + .seconds(30)) == "Eggs timer done.")
   }
 }
