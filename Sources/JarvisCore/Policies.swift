@@ -53,9 +53,12 @@ public func evaluateResourceGate(_ s: ResourceSnapshot, model: String) -> GateVe
   if let id = s.heavyAppsRunning.first(where: isHeavyCreativeApp) {
     return .deny(.app(id))
   }
-  guard s.modelBytes > 0, s.availableBytes >= s.modelBytes,
-    s.availableBytes - s.modelBytes >= 2 << 30
-  else { return .deny(.memory) }
+  // A warm model already holds its memory, so only a cold load needs headroom.
+  if !s.loadedModels.contains(model) {
+    guard s.modelBytes > 0, s.availableBytes >= s.modelBytes,
+      s.availableBytes - s.modelBytes >= 2 << 30
+    else { return .deny(.memory) }
+  }
   return s.loadedModels.allSatisfy { $0 == model } ? .allow : .deny(.model)
 }
 public enum HeavyLockReader {

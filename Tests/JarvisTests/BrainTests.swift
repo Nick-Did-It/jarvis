@@ -36,7 +36,7 @@ struct BrainRouterTests {
     #expect(
       try await router(brain).route("hi", context: .init())
         == .unavailable("I can't do that one locally."))
-    #expect(await server.unloads == 1)
+    #expect(await server.unloads == 0)  // the warm "ask qwen" router above was never stopped
     brain.errors = [.overflow]
     #expect(try await router(brain).route("hi", context: .init()) == .reply("local"))
     #expect(brain.resets == 1)
@@ -80,7 +80,7 @@ struct OllamaClientTests {
       { parts.append(part) }
       #expect(parts == ["one", "two"])
       let body = try Stub.body()
-      #expect(body["keep_alive"] as? String == (vision ? "30s" : "0"))
+      #expect(body["keep_alive"] as? String == (vision ? "30s" : "2m"))
       #expect(body["think"] as? Bool == false)
       let messages = body["messages"] as? [[String: Any]]
       #expect((messages?.first?["images"] != nil) == vision)
@@ -197,6 +197,8 @@ struct BrainSettingsTests {
     let router = BrainRouter(FakeBrain(), server) { resources() }
     #expect(
       try await router.route("hello", context: .init(), choice: .ollamaQwen) == .reply("fallback"))
+    #expect(await server.unloads == 0)
+    await router.stop()
     #expect(await server.unloads == 1)
     let blocked = BrainRouter(FakeBrain(), server) {
       var s = resources()

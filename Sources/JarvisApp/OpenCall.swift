@@ -38,5 +38,7 @@ extension Orchestrator {
       m.caption = readyCaption
     }
     windows.refresh()
+    // Every way off the call, spoken goodbye included, lets the warm local model go.
+    Task { await brain.stop() }
   }
 }

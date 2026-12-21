@@ -22,21 +22,30 @@ public actor BrainRouter {
   private let brain: any LanguageBrain, server: any LocalModelServer
   private let cloud: CloudBrainClient
   private let probe: @Sendable () async -> ResourceSnapshot
-  private let model = "qwen3.5:9b"
+  private var model: String
+  /// Bumped on every real model switch. A resource check that began under an older revision never
+  /// authorizes the new model, because actor calls can interleave at each `await`.
+  private var modelRevision: UInt64 = 0
+  /// How long a finished turn may leave the model warm before the router unloads it.
+  private let warmWindow: Duration, pollInterval: Duration
   private static let noThread = "I couldn't match that thread."
   /// The router is still asking which thread, so the next words can be the answer.
   public static func asksWhichThread(_ reply: String) -> Bool {
     reply == noThread || reply.hasPrefix("Which one, ")
   }
   private var active: Task<String, Error>?, pressure: DispatchSourceMemoryPressure?,
-    watch: Task<Void, Never>?, owned = false
+    watch: Task<Void, Never>?, ownedModel: String?, idleSince: ContinuousClock.Instant?
   public init(
     _ brain: any LanguageBrain, _ server: any LocalModelServer,
-    cloud: CloudBrainClient = CloudBrainClient(),
+    cloud: CloudBrainClient = CloudBrainClient(), model: String = OllamaModels.defaultTag,
+    warmWindow: Duration = .seconds(125), pollInterval: Duration = .seconds(1),
     probe: @escaping @Sendable () async -> ResourceSnapshot = {
       await SystemResourceProbe.snapshot()
     }
   ) {
+    self.model = OllamaModels.sanitize(model) ?? OllamaModels.defaultTag
+    self.warmWindow = warmWindow
+    self.pollInterval = pollInterval
     self.brain = brain
     self.server = server
     self.cloud = cloud
@@ -49,51 +58,74 @@ public actor BrainRouter {
     source.resume()
     pressure = source
   }
+  /// Switches the local model, then unloads the previous one if it was warm or running.
+  /// Invalid or `-cloud` tags are ignored and the current model stays. The new choice and its
+  /// revision are set before any `await`, so overlapping calls cannot restore an older selection.
+  public func setModel(_ name: String) async {
+    guard let tag = OllamaModels.sanitize(name), tag != model else { return }
+    model = tag
+    modelRevision &+= 1
+    await stop()
+  }
+  /// Cancels a running reply, which unloads itself. An idle warm model stays loaded.
+  public func cancelTurn() { active?.cancel() }
   public func stop() async {
     active?.cancel()
     watch?.cancel()
     watch = nil
-    guard owned else { return }
-    owned = false
-    await Task.detached { [server, model] in try? await server.unload(model) }.value
+    idleSince = nil
+    guard let name = ownedModel else { return }
+    ownedModel = nil
+    await Task.detached { [server] in try? await server.unload(name) }.value
   }
   private func check() async {
     let s = await probe()
     if s.pressureLevel != 1 || s.heavyLockHeld || s.heavyAppsRunning.contains(where: isHeavyCreativeApp) {
       await stop()
+    } else if active == nil, let idleSince, ContinuousClock.now - idleSince >= warmWindow {
+      await stop()  // Ollama has dropped the warm model by now. This ends the watcher.
     }
   }
   public func local(
     _ text: String, image: String? = nil, session: Bool = false,
     delta: @escaping @Sendable (String) -> Void = { _ in }
   ) async throws -> String {
-    try await checkResources()
+    let chosen = try await authorizeModel()
     try Task.checkCancellation()
     let messages = RoutingPrompt.stepMessages(text, image: image)
-    return try await generate(.init(messages, session: session), delta: delta)
+    return try await generate(
+      .init(messages, session: session, model: chosen.tag), revision: chosen.revision, delta: delta)
   }
-  public func checkResources() async throws {
-    let size = try await server.modelSize(model)
+  public func checkResources() async throws { _ = try await authorizeModel() }
+  /// Checks the selected model against the resource gate and returns the tag and revision it
+  /// checked. Everything is judged for that one tag. A switch during the check refuses the turn.
+  private func authorizeModel() async throws -> (tag: String, revision: UInt64) {
+    let tag = model, revision = modelRevision
+    let size = try await server.modelSize(tag)
     let models = try await server.loadedModels()
     var s = await probe()
+    guard modelRevision == revision else { throw ErrorCode.unavailable }
     s.modelBytes = size
     s.loadedModels = models.map(\.name)
-    if case .deny(let reason) = evaluateResourceGate(s, model: model) {
+    if case .deny(let reason) = evaluateResourceGate(s, model: tag) {
       await stop()
       throw ResourceDenied(reason: reason)
     }
+    return (tag, revision)
   }
   private func generate(
-    _ request: OllamaChatRequest, delta: @escaping @Sendable (String) -> Void
+    _ request: OllamaChatRequest, revision: UInt64, delta: @escaping @Sendable (String) -> Void
   ) async throws -> String {
     try Task.checkCancellation()
-    guard active == nil else { throw ErrorCode.unavailable }
-    owned = true
+    guard active == nil, modelRevision == revision else { throw ErrorCode.unavailable }
+    ownedModel = request.model
+    idleSince = nil
     if watch == nil {
-      watch = Task { [weak self] in
+      watch = Task { [weak self, pollInterval] in
         while !Task.isCancelled {
-          try? await Task.sleep(for: .seconds(1))
-          if !Task.isCancelled { await self?.check() }
+          try? await Task.sleep(for: pollInterval)
+          guard !Task.isCancelled, let self else { return }
+          await self.check()
         }
       }
     }
@@ -114,12 +146,16 @@ public actor BrainRouter {
       task.cancel()
     }
     active = nil
-    if request.keep_alive == "0" || task.isCancelled { await stop() }
+    if request.keep_alive == "0" || task.isCancelled {
+      await stop()
+    } else {
+      idleSince = .now  // stay warm. The watcher unloads on pressure, a DAW or idle expiry.
+    }
     return try result.get()
   }
   private static let localPrefixes = [
-    "ask qwen ", "use qwen ", "ask ollama ", "use ollama ", "ask local model ",
-    "use local model ",
+    "ask qwen ", "use qwen ", "ask gemma ", "use gemma ", "ask ollama ", "use ollama ",
+    "ask local model ", "use local model ",
   ]
 
   public static func explicitLocalPrompt(_ text: String) -> String? {
@@ -285,14 +321,15 @@ public actor BrainRouter {
     if choice == .ollamaQwen || explicit != nil {
       let input = explicit ?? text
       do {
-        try await checkResources()
+        let chosen = try await authorizeModel()
         await badge(.qwen)
-        var request = OllamaChatRequest([
-          Msg(RoutingPrompt.instructions(context, cloud: false), role: "system"),
-          Msg(RoutingPrompt.localInput(input, context: context)),
-        ])
+        var request = OllamaChatRequest(
+          [
+            Msg(RoutingPrompt.instructions(context, cloud: false), role: "system"),
+            Msg(RoutingPrompt.localInput(input, context: context)),
+          ], model: chosen.tag)
         request.format = "json"
-        let raw = try await generate(request, delta: { _ in })
+        let raw = try await generate(request, revision: chosen.revision, delta: { _ in })
         let decision = try JSONDecoder().decode(RouterDecisionSnapshot.self, from: Data(raw.utf8))
         return try validate(decision, input, context)
       } catch let e as ResourceDenied {

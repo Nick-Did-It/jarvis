@@ -266,19 +266,21 @@ public protocol LocalModelServer: Sendable {      // OllamaClient
   func unload(_ name: String) async throws                     // POST /api/generate {"model":…,"keep_alive":0}
 }
 public struct OllamaChatRequest: Encodable, Sendable {
-  public var model = "qwen3.5:9b"
+  public var model = "qwen3.5:4b"                  // Config.ollamaModel, local tags only
   public var messages: [Msg]                      // Msg.images: [String] base64 JPEG, vision only
   public var stream = true
   public var think = false
-  public var keep_alive: String                   // "0" one-shot, "30s" inside a computer-use session
+  public var keep_alive: String                   // "2m" one-shot (router unloads early), "30s" inside a computer-use session
   public var options = ["num_ctx": 4096, "temperature": 0.2]
 }
 ```
 
 - Used only for: vision frames in computer use, and text requests Tier 1 could not serve (unavailable or `kind == "needsVision"`).
 - Jarvis never launches `ollama serve`. Unreachable → Tier 2 unavailable (`ErrorCode.ollamaUnreachable`).
-- After every one-shot request, and when a computer-use session ends, call `unload`.
-- `gemma4:12b` is not used in v1.
+- The model is `Config.ollamaModel`: a curated preset (`qwen3.5:4b` default, `qwen3.5:9b`, `gemma4:e4b`, `gemma4:12b`) or a custom local tag. Tags are lowercase `name` or `name:tag` with at most one colon and no empty segment, and any tag ending in `cloud` is refused.
+- Local only: `/api/tags` entries carrying a non-empty `remote_host` or `remote_model` are refused with `ErrorCode.denied` before any chat request, whatever their tag is called.
+- A one-shot request keeps the model warm for `2m` and the router unloads it early: on cancel, memory pressure, a heavy app or render lock, the idle window, a model switch, ending or saying goodbye on a call, and when a computer-use session ends. A computer-use session request uses `30s`.
+- `BrainRouter.setModel` sets the new model and bumps a revision before any `await`. A resource check begun under an older revision never authorizes the new model.
 
 ### 4.4 ResourceGate (pure decision + live probe)
 
@@ -301,6 +303,8 @@ Allow only when all hold:
 3. `heavyAppsRunning ∩ {com.ableton.live, org.blenderfoundation.blender, com.epicgames.UnrealEditor} == ∅`
 4. `availableBytes >= modelBytes + 2 GiB`
 5. `loadedModels` is empty or only `model`
+
+Exception: when `model` is already in `loadedModels` it holds its memory, so rule 4 is skipped (rules 1–3 and 5 still apply).
 
 Re-evaluate right before every Tier 2 request, not once per session. A `DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical])` cancels any in-flight Tier 2 stream and calls `unload` at once.
 
@@ -678,7 +682,7 @@ Zero mic, zero screen capture, zero network, zero live `t3`. Live classes are ne
 | 9.18 | `LatencyClockTests` | derived metrics; missing mark → nil; every diagnostics row matches the 7.2 regex; no string payload API exists on `DiagnosticsLog` |
 | 9.19 | `PrivacyLintTests` | scans `Sources/` via `#filePath`: no `print(`, `NSLog`, `os_log`, `Logger(` outside `DiagnosticsLog.swift`; no `write(to:`, `createFile`, `FileHandle(forWritingAtPath` outside `ConfigStore.swift`/`DiagnosticsLog.swift`; screen/AX permission APIs, `SCShareableContent`, `tapCreate` only in `PermissionsBroker.swift`/`EventTapMonitor.swift`/`ScreenCapturer.swift`; `requiresOnDeviceRecognition = false` absent; `URLSession` only in LoopbackHTTPClient.swift and CloudBrainClient.swift; no `NSPasteboard`; only approved URL literals; no `@State`, `@StateObject`, `@Observable`, `#Preview` |
 | 9.20 | `LoopbackHTTPClientTests` | rejects `example.com`, `127.0.0.1.evil.com`, `localhost.attacker`, `[::ffff:8.8.8.8]`, `http://0x7f000001`; accepts `127.0.0.1:11434` and `[::1]`; uses a `URLProtocol` stub |
-| 9.21 | `OllamaClientTests` | URLProtocol stub: body has `keep_alive` "0"/"30s", `think:false`, images only for vision; NDJSON stream parse; `unload` body; unreachable → error code |
+| 9.21 | `OllamaClientTests` | URLProtocol stub: body has `keep_alive` "2m"/"30s", `think:false`, images only for vision; NDJSON stream parse; `unload` body; unreachable → error code |
 | 9.22 | `ScreenMaskerTests` | synthetic 200×100 @2x `CGImage` + secure frames → pixels inside are black, outside untouched; multi-display origin offsets; non-art app without AX → refuse |
 | 9.23 | `PermissionPolicyTests` | Coordinator = {mic, speech}; each mode's set per 6.1 |
 | 9.24 | `StudioPolicyTests` | each cause mutes; 1.5 s hysteresis; own PID ignored; manual states never auto-cleared |
