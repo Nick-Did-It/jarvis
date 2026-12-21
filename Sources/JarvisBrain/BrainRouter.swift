@@ -22,21 +22,27 @@ public actor BrainRouter {
   private let brain: any LanguageBrain, server: any LocalModelServer
   private let cloud: CloudBrainClient
   private let probe: @Sendable () async -> ResourceSnapshot
-  private let model = "qwen3.5:9b"
+  private var model: String
+  /// How long a finished turn may leave the model warm before the router unloads it.
+  private let warmWindow: Duration, pollInterval: Duration
   private static let noThread = "I couldn't match that thread."
   /// The router is still asking which thread, so the next words can be the answer.
   public static func asksWhichThread(_ reply: String) -> Bool {
     reply == noThread || reply.hasPrefix("Which one, ")
   }
   private var active: Task<String, Error>?, pressure: DispatchSourceMemoryPressure?,
-    watch: Task<Void, Never>?, owned = false
+    watch: Task<Void, Never>?, owned = false, idleSince: ContinuousClock.Instant?
   public init(
     _ brain: any LanguageBrain, _ server: any LocalModelServer,
-    cloud: CloudBrainClient = CloudBrainClient(),
+    cloud: CloudBrainClient = CloudBrainClient(), model: String = OllamaModels.defaultTag,
+    warmWindow: Duration = .seconds(125), pollInterval: Duration = .seconds(1),
     probe: @escaping @Sendable () async -> ResourceSnapshot = {
       await SystemResourceProbe.snapshot()
     }
   ) {
+    self.model = OllamaModels.sanitize(model) ?? OllamaModels.defaultTag
+    self.warmWindow = warmWindow
+    self.pollInterval = pollInterval
     self.brain = brain
     self.server = server
     self.cloud = cloud
@@ -49,10 +55,20 @@ public actor BrainRouter {
     source.resume()
     pressure = source
   }
+  /// Switches the local model. A warm or running previous model is unloaded first.
+  /// Invalid or `-cloud` tags are ignored and the current model stays.
+  public func setModel(_ name: String) async {
+    guard let tag = OllamaModels.sanitize(name), tag != model else { return }
+    await stop()
+    model = tag
+  }
+  /// Cancels a running reply, which unloads itself. An idle warm model stays loaded.
+  public func cancelTurn() { active?.cancel() }
   public func stop() async {
     active?.cancel()
     watch?.cancel()
     watch = nil
+    idleSince = nil
     guard owned else { return }
     owned = false
     await Task.detached { [server, model] in try? await server.unload(model) }.value
@@ -61,6 +77,8 @@ public actor BrainRouter {
     let s = await probe()
     if s.pressureLevel != 1 || s.heavyLockHeld || s.heavyAppsRunning.contains(where: isHeavyCreativeApp) {
       await stop()
+    } else if active == nil, let idleSince, ContinuousClock.now - idleSince >= warmWindow {
+      await stop()  // Ollama has dropped the warm model by now. This ends the watcher.
     }
   }
   public func local(
@@ -70,7 +88,7 @@ public actor BrainRouter {
     try await checkResources()
     try Task.checkCancellation()
     let messages = RoutingPrompt.stepMessages(text, image: image)
-    return try await generate(.init(messages, session: session), delta: delta)
+    return try await generate(.init(messages, session: session, model: model), delta: delta)
   }
   public func checkResources() async throws {
     let size = try await server.modelSize(model)
@@ -88,12 +106,16 @@ public actor BrainRouter {
   ) async throws -> String {
     try Task.checkCancellation()
     guard active == nil else { throw ErrorCode.unavailable }
+    var request = request
+    request.model = model  // setModel may have run since the request was built
     owned = true
+    idleSince = nil
     if watch == nil {
-      watch = Task { [weak self] in
+      watch = Task { [weak self, pollInterval] in
         while !Task.isCancelled {
-          try? await Task.sleep(for: .seconds(1))
-          if !Task.isCancelled { await self?.check() }
+          try? await Task.sleep(for: pollInterval)
+          guard !Task.isCancelled, let self else { return }
+          await self.check()
         }
       }
     }
@@ -114,12 +136,16 @@ public actor BrainRouter {
       task.cancel()
     }
     active = nil
-    if request.keep_alive == "0" || task.isCancelled { await stop() }
+    if request.keep_alive == "0" || task.isCancelled {
+      await stop()
+    } else {
+      idleSince = .now  // stay warm. The watcher unloads on pressure, a DAW or idle expiry.
+    }
     return try result.get()
   }
   private static let localPrefixes = [
-    "ask qwen ", "use qwen ", "ask ollama ", "use ollama ", "ask local model ",
-    "use local model ",
+    "ask qwen ", "use qwen ", "ask gemma ", "use gemma ", "ask ollama ", "use ollama ",
+    "ask local model ", "use local model ",
   ]
 
   public static func explicitLocalPrompt(_ text: String) -> String? {
@@ -287,10 +313,11 @@ public actor BrainRouter {
       do {
         try await checkResources()
         await badge(.qwen)
-        var request = OllamaChatRequest([
-          Msg(RoutingPrompt.instructions(context, cloud: false), role: "system"),
-          Msg(RoutingPrompt.localInput(input, context: context)),
-        ])
+        var request = OllamaChatRequest(
+          [
+            Msg(RoutingPrompt.instructions(context, cloud: false), role: "system"),
+            Msg(RoutingPrompt.localInput(input, context: context)),
+          ], model: model)
         request.format = "json"
         let raw = try await generate(request, delta: { _ in })
         let decision = try JSONDecoder().decode(RouterDecisionSnapshot.self, from: Data(raw.utf8))

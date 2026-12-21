@@ -60,7 +60,8 @@ import JarvisT3
     }
   }
   let kill = KillSwitch(), apple = FoundationModelBrain(), ollama = OllamaClient()
-  lazy var brain = BrainRouter(apple, ollama, cloud: m.cloud) { [locks = m.config.lockFiles] in
+  lazy var brain = BrainRouter(apple, ollama, cloud: m.cloud, model: m.config.ollamaModel) {
+    [locks = m.config.lockFiles] in
     await SystemResourceProbe.snapshot(lockFiles: locks)
   }
   var conversation = Conversation()
@@ -416,6 +417,7 @@ import JarvisT3
     let keepCache = HarnessKind.canReuseT3Cache(from: harnessConfig, to: m.config)
     restartKeepingThought()
     if restart { audio.stop() }
+    Task { [brain, model = m.config.ollamaModel] in await brain.setModel(model) }
     configure()
     studio.update()
     configureControl?()
@@ -789,6 +791,7 @@ import JarvisT3
       if !cfg.onCall { m.thought = "" }
       hangUp()
       resetSession()
+      Task { await brain.stop() }
     }
     m.countdown = 0
     event(.escape)
@@ -809,10 +812,12 @@ import JarvisT3
     m.typedBusy = false
     generating = false
     cancelRecognition()
-    Task { await brain.stop() }
+    // A cancelled reply unloads itself. An idle warm model stays loaded for the next turn.
+    Task { await brain.cancelTurn() }
   }
   func purge(clearCache: Bool = false) {
     abortTurn()
+    Task { await brain.stop() }
     onConfirmed?(false)
     onConfirmed = nil
     m.pending = nil

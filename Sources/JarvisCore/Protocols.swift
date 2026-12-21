@@ -44,16 +44,18 @@ public protocol LocalModelServer: Sendable {  // OllamaClient
   func unload(_ name: String) async throws  // POST /api/generate {"model":…,"keep_alive":0}
 }
 public struct OllamaChatRequest: Encodable, Sendable {
-  public init(_ messages: [Msg], session: Bool = false) {
+  public static let warmKeepAlive = "2m", sessionKeepAlive = "30s"
+  public init(_ messages: [Msg], session: Bool = false, model: String = OllamaModels.defaultTag) {
     self.messages = messages
-    keep_alive = session ? "30s" : "0"
+    self.model = model
+    keep_alive = session ? Self.sessionKeepAlive : Self.warmKeepAlive
   }
-  public var model = "qwen3.5:9b"
+  public var model: String
   public var messages: [Msg]  // Msg.images: [String] base64 JPEG, vision only
   public var format: String?
   public var stream = true
   public var think = false
-  public var keep_alive: String  // "0" one-shot, "30s" inside a computer-use session
+  public var keep_alive: String  // "2m" one-shot (BrainRouter unloads early), "30s" inside a computer-use session
   public var options = ["num_ctx": 4096, "temperature": 0.2]
 }
 

@@ -83,12 +83,25 @@ final class FakeBrain: LanguageBrain, @unchecked Sendable {
   }
 }
 actor FakeServer: LocalModelServer {
-  var unloads = 0, probes = 0
-  func loadedModels() -> [LoadedModel] { [] }
-  func modelSize(_ name: String) -> UInt64 { probes += 1; return 8 << 30 }
-  func unload(_ name: String) { unloads += 1 }
+  var unloads = 0, probes = 0, unloaded = [String](), sized = [String](), loaded = [String]()
+  /// Model and keep_alive of every chat request, in order.
+  nonisolated let chats = Mutex([(model: String, keepAlive: String)]())
+  func setLoaded(_ names: [String]) { loaded = names }
+  func loadedModels() -> [LoadedModel] { loaded.compactMap {
+      try? JSONDecoder().decode(LoadedModel.self, from: Data(#"{"name":"\#($0)","size":4294967296}"#.utf8))
+    } }
+  func modelSize(_ name: String) -> UInt64 {
+    probes += 1
+    sized.append(name)
+    return 8 << 30
+  }
+  func unload(_ name: String) {
+    unloads += 1
+    unloaded.append(name)
+  }
   nonisolated func chat(_ req: OllamaChatRequest) -> AsyncThrowingStream<String, Error> {
-    AsyncThrowingStream {
+    chats.withLock { $0.append((req.model, req.keep_alive)) }
+    return AsyncThrowingStream {
       $0.yield(req.format == "json" ? #"{"kind":"reply","spokenReply":"fallback"}"# : "fallback")
       $0.finish()
     }

@@ -266,11 +266,11 @@ public protocol LocalModelServer: Sendable {      // OllamaClient
   func unload(_ name: String) async throws                     // POST /api/generate {"model":…,"keep_alive":0}
 }
 public struct OllamaChatRequest: Encodable, Sendable {
-  public var model = "qwen3.5:9b"
+  public var model = "qwen3.5:4b"                  // Config.ollamaModel, local tags only
   public var messages: [Msg]                      // Msg.images: [String] base64 JPEG, vision only
   public var stream = true
   public var think = false
-  public var keep_alive: String                   // "0" one-shot, "30s" inside a computer-use session
+  public var keep_alive: String                   // "2m" one-shot (router unloads early), "30s" inside a computer-use session
   public var options = ["num_ctx": 4096, "temperature": 0.2]
 }
 ```
@@ -678,7 +678,7 @@ Zero mic, zero screen capture, zero network, zero live `t3`. Live classes are ne
 | 9.18 | `LatencyClockTests` | derived metrics; missing mark → nil; every diagnostics row matches the 7.2 regex; no string payload API exists on `DiagnosticsLog` |
 | 9.19 | `PrivacyLintTests` | scans `Sources/` via `#filePath`: no `print(`, `NSLog`, `os_log`, `Logger(` outside `DiagnosticsLog.swift`; no `write(to:`, `createFile`, `FileHandle(forWritingAtPath` outside `ConfigStore.swift`/`DiagnosticsLog.swift`; screen/AX permission APIs, `SCShareableContent`, `tapCreate` only in `PermissionsBroker.swift`/`EventTapMonitor.swift`/`ScreenCapturer.swift`; `requiresOnDeviceRecognition = false` absent; `URLSession` only in LoopbackHTTPClient.swift and CloudBrainClient.swift; no `NSPasteboard`; only approved URL literals; no `@State`, `@StateObject`, `@Observable`, `#Preview` |
 | 9.20 | `LoopbackHTTPClientTests` | rejects `example.com`, `127.0.0.1.evil.com`, `localhost.attacker`, `[::ffff:8.8.8.8]`, `http://0x7f000001`; accepts `127.0.0.1:11434` and `[::1]`; uses a `URLProtocol` stub |
-| 9.21 | `OllamaClientTests` | URLProtocol stub: body has `keep_alive` "0"/"30s", `think:false`, images only for vision; NDJSON stream parse; `unload` body; unreachable → error code |
+| 9.21 | `OllamaClientTests` | URLProtocol stub: body has `keep_alive` "2m"/"30s", `think:false`, images only for vision; NDJSON stream parse; `unload` body; unreachable → error code |
 | 9.22 | `ScreenMaskerTests` | synthetic 200×100 @2x `CGImage` + secure frames → pixels inside are black, outside untouched; multi-display origin offsets; non-art app without AX → refuse |
 | 9.23 | `PermissionPolicyTests` | Coordinator = {mic, speech}; each mode's set per 6.1 |
 | 9.24 | `StudioPolicyTests` | each cause mutes; 1.5 s hysteresis; own PID ignored; manual states never auto-cleared |

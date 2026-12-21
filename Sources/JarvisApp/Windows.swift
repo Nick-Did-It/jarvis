@@ -556,6 +556,13 @@ struct SettingsView: View {
         Picker("Brain", selection: $m.config.brainChoice) {
           ForEach(BrainChoice.allCases, id: \.self) { choice in Text(choice.label).tag(choice) }
         }.disabled(m.config.strictLocalOnly)
+        Picker("Local model (Ollama)", selection: $m.config.ollamaModel) {
+          ForEach(localModelChoices, id: \.tag) { preset in Text(preset.title).tag(preset.tag) }
+        }.disabled(m.config.strictLocalOnly)
+        Text(
+          "\(localModelChoices.first { $0.tag == m.config.ollamaModel }?.detail ?? "Custom local tag.") Run ollama pull \(m.config.ollamaModel) once. Stays loaded for 2 minutes after a reply, and unloads sooner when memory tightens or a DAW opens."
+        )
+        .font(.caption).fixedSize(horizontal: false, vertical: true)
         Text(
           "Cloud brains receive conversation text and coding session titles, status and age. Mic audio stays local. Screenshots require a separate Cloud Vision opt-in."
         )
@@ -750,6 +757,13 @@ struct SettingsView: View {
         EmptyView()
       }
     }
+  }
+  /// Curated presets, plus a saved custom tag so the picker never shows a blank selection.
+  var localModelChoices: [OllamaModels.Preset] {
+    let saved = m.config.ollamaModel
+    return OllamaModels.presets.contains { $0.tag == saved }
+      ? OllamaModels.presets
+      : OllamaModels.presets + [.init(tag: saved, title: saved, detail: "Custom local tag.")]
   }
   func keyCard(_ choice: BrainChoice, draft: Binding<String>) -> some View {
     let label = (choice.provider ?? "") + " API key"

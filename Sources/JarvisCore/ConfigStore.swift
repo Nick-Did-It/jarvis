@@ -6,7 +6,7 @@ public enum BrainChoice: String, Codable, CaseIterable, Sendable {
   public var name: String {
     switch self {
     case .appleOnDevice: "Apple On-Device"
-    case .ollamaQwen: "Ollama Qwen 3.5 9B"
+    case .ollamaQwen: "Ollama Local Model"
     case .claudeHaiku: "Claude Haiku 5.5"
     case .geminiFlash: "Gemini 3.5 Flash-Lite"
     }
@@ -92,6 +92,41 @@ public enum SpeechLocale {
   }
 }
 
+/// Curated local Ollama models and the tag check shared by Settings, saved config and the router.
+public enum OllamaModels {
+  public static let defaultTag = "qwen3.5:4b"
+  public struct Preset: Equatable, Sendable {
+    public let tag: String, title: String, detail: String
+    public init(tag: String, title: String, detail: String) {
+      self.tag = tag
+      self.title = title
+      self.detail = detail
+    }
+  }
+  public static let presets = [
+    Preset(
+      tag: "qwen3.5:4b", title: "Qwen 3.5 4B (fast default)",
+      detail: "Recommended for 16 GB Macs. 4.0 GB, vision + tools."),
+    Preset(
+      tag: "qwen3.5:9b", title: "Qwen 3.5 9B (higher quality)", detail: "7.6 GB, vision + tools."),
+    Preset(
+      tag: "gemma4:e4b", title: "Gemma 4 E4B", detail: "Multimodal. Non-Qwen alternative."),
+    Preset(
+      tag: "gemma4:12b", title: "Gemma 4 12B",
+      detail: "Multimodal. Non-Qwen, for Macs with 24 GB or more."),
+  ]
+  /// A lowercase local tag, or nil when it is empty, malformed or one of Ollama's `-cloud` tags.
+  public static func sanitize(_ raw: String?) -> String? {
+    guard let tag = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+      (1...80).contains(tag.utf8.count),
+      tag.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || "0123456789._:-".unicodeScalars.contains($0)) }),
+      let first = tag.unicodeScalars.first, first.properties.isAlphabetic || ("0"..."9").contains(first),
+      !tag.hasSuffix("cloud"), !tag.contains("..")
+    else { return nil }
+    return tag
+  }
+}
+
 public struct Config: Codable, Equatable, Sendable {
   public var localFirstRouting = false
   public var voiceConfirmOnWake = false
@@ -107,6 +142,9 @@ public struct Config: Codable, Equatable, Sendable {
   public var effectiveTools: [LocalTool] { strictLocalOnly ? tools.map(\.localOnly) : tools }
   public var useLocalFirst: Bool { localFirstRouting && effectiveBrain.provider != nil }
   public var brainChoice = BrainChoice.appleOnDevice
+  public var ollamaModel = OllamaModels.defaultTag {
+    didSet { ollamaModel = OllamaModels.sanitize(ollamaModel) ?? OllamaModels.defaultTag }
+  }
   public var dailyBudgetUSD = 1.0 {
     didSet { dailyBudgetUSD = Self.clamp(dailyBudgetUSD) }
   }
@@ -141,7 +179,7 @@ public struct Config: Codable, Equatable, Sendable {
     case checkUpdatesWeekly, lastUpdateCheck
     case harnessKind, harnessPath, customHarness
     case localFirstRouting, voiceConfirmOnWake, announceAgents, micChannel, setupVersion, controlChecked, strictLocalOnly, speechRate, bargeInEnabled, cloudVisionEnabled
-    case brainChoice, dailyBudgetUSD, voiceEngine, geminiVoice, speechLocale, voiceID, micUID, driveEnabled, mode,
+    case brainChoice, ollamaModel, dailyBudgetUSD, voiceEngine, geminiVoice, speechLocale, voiceID, micUID, driveEnabled, mode,
       singleApp, timeout,
       voiceProcessing,
       muteWhenOtherAppUsesMic, hotkeys, t3Path, projects, customFolders, lockFiles, tools
@@ -161,6 +199,9 @@ public struct Config: Codable, Equatable, Sendable {
     bargeInEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .bargeInEnabled)) ?? true
     cloudVisionEnabled = (try? c.decodeIfPresent(Bool.self, forKey: .cloudVisionEnabled)) ?? false
     brainChoice = (try? c.decodeIfPresent(BrainChoice.self, forKey: .brainChoice)) ?? .appleOnDevice
+    ollamaModel =
+      OllamaModels.sanitize(try? c.decodeIfPresent(String.self, forKey: .ollamaModel))
+      ?? OllamaModels.defaultTag
     dailyBudgetUSD = Self.clamp((try? c.decodeIfPresent(Double.self, forKey: .dailyBudgetUSD)) ?? 1)
     voiceEngine = (try? c.decodeIfPresent(VoiceEngine.self, forKey: .voiceEngine)) ?? .system
     if let voice = try? c.decodeIfPresent(String.self, forKey: .geminiVoice),
