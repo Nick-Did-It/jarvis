@@ -444,7 +444,7 @@ extension Orchestrator {
       }
     case .hangUp:
       m.bubble = Bubble()
-      if cfg.onCall { audio.play(.done) }
+      if cfg.onCall { audio.play(.done) } else { Task { await brain.stop() } }  // hangUp() stops it on a call
       hangUp()
       event(.escape)
     case .studio(on: false):

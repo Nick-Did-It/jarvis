@@ -115,13 +115,17 @@ public enum OllamaModels {
       tag: "gemma4:12b", title: "Gemma 4 12B",
       detail: "Multimodal. Non-Qwen, for Macs with 24 GB or more."),
   ]
-  /// A lowercase local tag, or nil when it is empty, malformed or one of Ollama's `-cloud` tags.
+  /// A lowercase local tag (`name` or `name:tag`), or nil when it is empty, malformed or one of
+  /// Ollama's `-cloud` tags.
   public static func sanitize(_ raw: String?) -> String? {
     guard let tag = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
       (1...80).contains(tag.utf8.count),
       tag.unicodeScalars.allSatisfy({ $0.isASCII && ($0.properties.isAlphabetic || "0123456789._:-".unicodeScalars.contains($0)) }),
       let first = tag.unicodeScalars.first, first.properties.isAlphabetic || ("0"..."9").contains(first),
-      !tag.hasSuffix("cloud"), !tag.contains("..")
+      !tag.hasSuffix("cloud"), !tag.contains(".."),
+      // `name` or `name:tag`: one colon at most, and no empty segment around it.
+      case let parts = tag.split(separator: ":", omittingEmptySubsequences: false), parts.count <= 2,
+      !parts.contains(where: \.isEmpty)
     else { return nil }
     return tag
   }

@@ -49,6 +49,15 @@ struct OllamaModelConfigTests {
     #expect(wrongType.ollamaModel == "qwen3.5:4b")
   }
 
+  @Test func rejectsEmptyTagSegments() {
+    for bad in ["foo:", ":bar", "foo::bar", "foo:bar:baz", ":", "a:b:", "qwen3.5:4b:"] {
+      #expect(OllamaModels.sanitize(bad) == nil, "\(bad)")
+    }
+    for good in ["foo", "foo:bar", "qwen3.5:4b", "gemma4:e4b", "7"] {
+      #expect(OllamaModels.sanitize(good) == good, "\(good)")
+    }
+  }
+
   @Test func requestUsesModelAndWarmKeepAlive() {
     #expect(OllamaChatRequest([]).model == "qwen3.5:4b")
     #expect(OllamaChatRequest([]).keep_alive == "2m")
@@ -270,5 +279,145 @@ actor HangingServer: LocalModelServer {
       }
       c.onTermination = { _ in task.cancel() }
     }
+  }
+}
+
+/// Serves canned `/api/tags` and `/api/ps` replies and records every path the client asks for.
+final class TagsStub: URLProtocol, @unchecked Sendable {
+  static let paths = Mutex([String]())
+  static let tags = Mutex(#"{"models":[]}"#)
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    guard let url = request.url else { return }
+    let route = url.lastPathComponent
+    Self.paths.withLock { $0.append(route) }
+    let body =
+      route == "tags"
+      ? Self.tags.withLock { $0 }
+      : route == "ps" ? #"{"models":[]}"# : #"{"message":{"content":"hi"},"done":true}"#
+    client?.urlProtocol(
+      self, didReceive: HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+      cacheStoragePolicy: .notAllowed)
+    client?.urlProtocol(self, didLoad: Data((body + "\n").utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
+@Suite(.serialized) struct RemoteBackedModelTests {
+  func entry(_ extra: String) -> String {
+    #"{"models":[{"name":"innocent:7b","size":4000000000\#(extra)}]}"#
+  }
+  func router() -> BrainRouter {
+    BrainRouter(
+      FakeBrain(), OllamaClient(LoopbackHTTPClient(stub: TagsStub.self)), model: "innocent:7b"
+    ) { resources() }
+  }
+
+  @Test func remoteHostOrModelIsRefusedBeforeAnyChat() async throws {
+    for extra in [
+      #","remote_host":"https://ollama.com:443""#, #","remote_model":"gpt-oss:120b""#,
+      #","remote_host":"h","remote_model":"m""#,
+    ] {
+      TagsStub.paths.withLock { $0 = [] }
+      TagsStub.tags.withLock { $0 = entry(extra) }
+      let client = OllamaClient(LoopbackHTTPClient(stub: TagsStub.self))
+      await #expect(throws: ErrorCode.denied) { try await client.modelSize("innocent:7b") }
+      let router = router()
+      await #expect(throws: ErrorCode.denied) { try await router.local("secret text", image: "i") }
+      await #expect(throws: ErrorCode.denied) { try await router.checkResources() }
+      let route = try? await router.route("ask ollama hi", context: .init())
+      #expect(route == nil)
+      let paths = TagsStub.paths.withLock { $0 }
+      #expect(!paths.contains("chat") && paths.contains("tags"), "\(extra)")
+    }
+  }
+
+  @Test func plainLocalModelStillWorks() async throws {
+    for extra in ["", #","remote_host":"","remote_model":null"#, #","remote_host":"  ""#] {
+      TagsStub.paths.withLock { $0 = [] }
+      TagsStub.tags.withLock { $0 = entry(extra) }
+      let client = OllamaClient(LoopbackHTTPClient(stub: TagsStub.self))
+      #expect(try await client.modelSize("innocent:7b") == 4_000_000_000, "\(extra)")
+    }
+  }
+}
+
+/// A server whose size check and unload take a while, so tests can switch models mid-flight.
+actor DelayedServer: LocalModelServer {
+  var sized = [String](), unloaded = [String](), checking = 0
+  let sizeDelay: Duration, unloadDelay: Duration
+  nonisolated let chats = Mutex([String]())
+  init(sizeDelay: Duration = .zero, unloadDelay: Duration = .zero) {
+    self.sizeDelay = sizeDelay
+    self.unloadDelay = unloadDelay
+  }
+  func loadedModels() -> [LoadedModel] { [] }
+  func modelSize(_ name: String) async -> UInt64 {
+    sized.append(name)
+    checking += 1
+    try? await Task.sleep(for: sizeDelay)
+    return name.hasPrefix("qwen3.5:4b") ? 4 << 30 : 8 << 30
+  }
+  func unload(_ name: String) async {
+    try? await Task.sleep(for: unloadDelay)
+    unloaded.append(name)
+  }
+  nonisolated func chat(_ req: OllamaChatRequest) -> AsyncThrowingStream<String, Error> {
+    chats.withLock { $0.append(req.model) }
+    return AsyncThrowingStream {
+      $0.yield("ok")
+      $0.finish()
+    }
+  }
+}
+
+struct ModelSwitchRaceTests {
+  func router(_ server: DelayedServer) -> BrainRouter {
+    BrainRouter(FakeBrain(), server, warmWindow: .seconds(60), pollInterval: .milliseconds(10)) {
+      resources()
+    }
+  }
+
+  @Test func lastSelectionWinsWhenSwitchesOverlap() async throws {
+    let server = DelayedServer(unloadDelay: .milliseconds(150))
+    let router = router(server)
+    _ = try await router.local("warm the 4b")
+    let first = Task { await router.setModel("qwen3.5:9b") }
+    try await Task.sleep(for: .milliseconds(30))  // the first switch is waiting on the unload
+    await router.setModel("qwen3.5:4b")  // the user went back
+    await first.value
+    _ = try await router.local("next")
+    #expect(server.chats.withLock { $0 } == ["qwen3.5:4b", "qwen3.5:4b"])
+    let second = Task { await router.setModel("gemma4:e4b") }
+    try await Task.sleep(for: .milliseconds(30))
+    await router.setModel("gemma4:12b")
+    await second.value
+    _ = try await router.local("last")
+    #expect(server.chats.withLock { $0 }.last == "gemma4:12b")
+  }
+
+  @Test func switchDuringResourceCheckNeverUsesTheOldSize() async throws {
+    let server = DelayedServer(sizeDelay: .milliseconds(200))
+    let router = router(server)
+    let turn = Task { try await router.local("hi") }
+    while await server.checking == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    await router.setModel("qwen3.5:9b")  // lands while the 4b size check is still running
+    await #expect(throws: ErrorCode.unavailable) { try await turn.value }
+    #expect(server.chats.withLock { $0 }.isEmpty)  // 9b was never authorized on the 4b check
+    _ = try await router.local("again")
+    #expect(await server.sized == ["qwen3.5:4b", "qwen3.5:9b"])
+    #expect(server.chats.withLock { $0 } == ["qwen3.5:9b"])
+  }
+
+  @Test func switchDuringRoutedTurnRefusesTheStaleCheck() async throws {
+    let server = DelayedServer(sizeDelay: .milliseconds(200))
+    let router = router(server)
+    let turn = Task { try await router.route("ask qwen hi", context: .init()) }
+    while await server.checking == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    await router.setModel("gemma4:e4b")
+    await #expect(throws: ErrorCode.unavailable) { try await turn.value }
+    #expect(server.chats.withLock { $0 }.isEmpty)
   }
 }

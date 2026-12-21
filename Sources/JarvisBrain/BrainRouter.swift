@@ -23,6 +23,9 @@ public actor BrainRouter {
   private let cloud: CloudBrainClient
   private let probe: @Sendable () async -> ResourceSnapshot
   private var model: String
+  /// Bumped on every real model switch. A resource check that began under an older revision never
+  /// authorizes the new model, because actor calls can interleave at each `await`.
+  private var modelRevision: UInt64 = 0
   /// How long a finished turn may leave the model warm before the router unloads it.
   private let warmWindow: Duration, pollInterval: Duration
   private static let noThread = "I couldn't match that thread."
@@ -31,7 +34,7 @@ public actor BrainRouter {
     reply == noThread || reply.hasPrefix("Which one, ")
   }
   private var active: Task<String, Error>?, pressure: DispatchSourceMemoryPressure?,
-    watch: Task<Void, Never>?, owned = false, idleSince: ContinuousClock.Instant?
+    watch: Task<Void, Never>?, ownedModel: String?, idleSince: ContinuousClock.Instant?
   public init(
     _ brain: any LanguageBrain, _ server: any LocalModelServer,
     cloud: CloudBrainClient = CloudBrainClient(), model: String = OllamaModels.defaultTag,
@@ -55,12 +58,14 @@ public actor BrainRouter {
     source.resume()
     pressure = source
   }
-  /// Switches the local model. A warm or running previous model is unloaded first.
-  /// Invalid or `-cloud` tags are ignored and the current model stays.
+  /// Switches the local model, then unloads the previous one if it was warm or running.
+  /// Invalid or `-cloud` tags are ignored and the current model stays. The new choice and its
+  /// revision are set before any `await`, so overlapping calls cannot restore an older selection.
   public func setModel(_ name: String) async {
     guard let tag = OllamaModels.sanitize(name), tag != model else { return }
-    await stop()
     model = tag
+    modelRevision &+= 1
+    await stop()
   }
   /// Cancels a running reply, which unloads itself. An idle warm model stays loaded.
   public func cancelTurn() { active?.cancel() }
@@ -69,9 +74,9 @@ public actor BrainRouter {
     watch?.cancel()
     watch = nil
     idleSince = nil
-    guard owned else { return }
-    owned = false
-    await Task.detached { [server, model] in try? await server.unload(model) }.value
+    guard let name = ownedModel else { return }
+    ownedModel = nil
+    await Task.detached { [server] in try? await server.unload(name) }.value
   }
   private func check() async {
     let s = await probe()
@@ -85,30 +90,35 @@ public actor BrainRouter {
     _ text: String, image: String? = nil, session: Bool = false,
     delta: @escaping @Sendable (String) -> Void = { _ in }
   ) async throws -> String {
-    try await checkResources()
+    let chosen = try await authorizeModel()
     try Task.checkCancellation()
     let messages = RoutingPrompt.stepMessages(text, image: image)
-    return try await generate(.init(messages, session: session, model: model), delta: delta)
+    return try await generate(
+      .init(messages, session: session, model: chosen.tag), revision: chosen.revision, delta: delta)
   }
-  public func checkResources() async throws {
-    let size = try await server.modelSize(model)
+  public func checkResources() async throws { _ = try await authorizeModel() }
+  /// Checks the selected model against the resource gate and returns the tag and revision it
+  /// checked. Everything is judged for that one tag. A switch during the check refuses the turn.
+  private func authorizeModel() async throws -> (tag: String, revision: UInt64) {
+    let tag = model, revision = modelRevision
+    let size = try await server.modelSize(tag)
     let models = try await server.loadedModels()
     var s = await probe()
+    guard modelRevision == revision else { throw ErrorCode.unavailable }
     s.modelBytes = size
     s.loadedModels = models.map(\.name)
-    if case .deny(let reason) = evaluateResourceGate(s, model: model) {
+    if case .deny(let reason) = evaluateResourceGate(s, model: tag) {
       await stop()
       throw ResourceDenied(reason: reason)
     }
+    return (tag, revision)
   }
   private func generate(
-    _ request: OllamaChatRequest, delta: @escaping @Sendable (String) -> Void
+    _ request: OllamaChatRequest, revision: UInt64, delta: @escaping @Sendable (String) -> Void
   ) async throws -> String {
     try Task.checkCancellation()
-    guard active == nil else { throw ErrorCode.unavailable }
-    var request = request
-    request.model = model  // setModel may have run since the request was built
-    owned = true
+    guard active == nil, modelRevision == revision else { throw ErrorCode.unavailable }
+    ownedModel = request.model
     idleSince = nil
     if watch == nil {
       watch = Task { [weak self, pollInterval] in
@@ -311,15 +321,15 @@ public actor BrainRouter {
     if choice == .ollamaQwen || explicit != nil {
       let input = explicit ?? text
       do {
-        try await checkResources()
+        let chosen = try await authorizeModel()
         await badge(.qwen)
         var request = OllamaChatRequest(
           [
             Msg(RoutingPrompt.instructions(context, cloud: false), role: "system"),
             Msg(RoutingPrompt.localInput(input, context: context)),
-          ], model: model)
+          ], model: chosen.tag)
         request.format = "json"
-        let raw = try await generate(request, delta: { _ in })
+        let raw = try await generate(request, revision: chosen.revision, delta: { _ in })
         let decision = try JSONDecoder().decode(RouterDecisionSnapshot.self, from: Data(raw.utf8))
         return try validate(decision, input, context)
       } catch let e as ResourceDenied {

@@ -277,8 +277,10 @@ public struct OllamaChatRequest: Encodable, Sendable {
 
 - Used only for: vision frames in computer use, and text requests Tier 1 could not serve (unavailable or `kind == "needsVision"`).
 - Jarvis never launches `ollama serve`. Unreachable → Tier 2 unavailable (`ErrorCode.ollamaUnreachable`).
-- After every one-shot request, and when a computer-use session ends, call `unload`.
-- `gemma4:12b` is not used in v1.
+- The model is `Config.ollamaModel`: a curated preset (`qwen3.5:4b` default, `qwen3.5:9b`, `gemma4:e4b`, `gemma4:12b`) or a custom local tag. Tags are lowercase `name` or `name:tag` with at most one colon and no empty segment, and any tag ending in `cloud` is refused.
+- Local only: `/api/tags` entries carrying a non-empty `remote_host` or `remote_model` are refused with `ErrorCode.denied` before any chat request, whatever their tag is called.
+- A one-shot request keeps the model warm for `2m` and the router unloads it early: on cancel, memory pressure, a heavy app or render lock, the idle window, a model switch, ending or saying goodbye on a call, and when a computer-use session ends. A computer-use session request uses `30s`.
+- `BrainRouter.setModel` sets the new model and bumps a revision before any `await`. A resource check begun under an older revision never authorizes the new model.
 
 ### 4.4 ResourceGate (pure decision + live probe)
 
@@ -301,6 +303,8 @@ Allow only when all hold:
 3. `heavyAppsRunning ∩ {com.ableton.live, org.blenderfoundation.blender, com.epicgames.UnrealEditor} == ∅`
 4. `availableBytes >= modelBytes + 2 GiB`
 5. `loadedModels` is empty or only `model`
+
+Exception: when `model` is already in `loadedModels` it holds its memory, so rule 4 is skipped (rules 1–3 and 5 still apply).
 
 Re-evaluate right before every Tier 2 request, not once per session. A `DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical])` cancels any in-flight Tier 2 stream and calls `unload` at once.
 
