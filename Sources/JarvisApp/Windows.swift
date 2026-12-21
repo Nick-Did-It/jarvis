@@ -371,7 +371,7 @@ struct HUD: View {
     VStack(spacing: 10) {
       HStack(spacing: 8) {
         Label("Jarvis · " + m.label, systemImage: m.symbol).font(.headline)
-        let color: Color = m.routeBadge == "Cloud" ? .blue : m.routeBadge == "Qwen" ? .purple : .green
+        let color: Color = m.routeBadge == "Cloud" ? .blue : m.routeBadge == "Local" ? .green : .purple
         Text(m.routeBadge + " · " + m.todaySpendText)
           .font(.caption.monospacedDigit()).foregroundStyle(color)
           .padding(.horizontal, 7).padding(.vertical, 3)

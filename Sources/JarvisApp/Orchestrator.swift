@@ -97,7 +97,11 @@ import JarvisT3
     thoughtRestartedAt: Instant?, thoughtDone = false, wordsAt = Instant.now, callHeardAt = Instant.now
   var lastRefresh = Instant.now, lastPoll = Instant.now, sessionStart: Instant?
   var routeUsed = RouteBadge.local {
-    didSet { if oldValue != routeUsed { m.routeBadge = routeUsed.rawValue } }
+    didSet { if oldValue != routeUsed { refreshRouteBadge() } }
+  }
+  /// The HUD shows the active local model family, not always "Qwen".
+  func refreshRouteBadge() {
+    m.routeBadge = routeUsed == .qwen ? OllamaModels.badgeName(for: m.config.ollamaModel) : routeUsed.rawValue
   }
   var cancelControl: (() -> Void)?,
     release: (() -> Void)?, onConfirmed: ((Bool) -> Void)?, configureControl: (() -> Void)?
@@ -418,6 +422,7 @@ import JarvisT3
     restartKeepingThought()
     if restart { audio.stop() }
     Task { [brain, model = m.config.ollamaModel] in await brain.setModel(model) }
+    refreshRouteBadge()
     configure()
     studio.update()
     configureControl?()

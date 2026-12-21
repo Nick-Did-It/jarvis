@@ -115,6 +115,13 @@ public enum OllamaModels {
       tag: "gemma4:12b", title: "Gemma 4 12B",
       detail: "Multimodal. Non-Qwen, for Macs with 24 GB or more."),
   ]
+  /// HUD badge text for a local tag: the model family when known, otherwise "Ollama".
+  public static func badgeName(for tag: String) -> String {
+    let name = tag.lowercased()
+    if name.hasPrefix("qwen") { return "Qwen" }
+    if name.hasPrefix("gemma") { return "Gemma" }
+    return "Ollama"
+  }
   /// A lowercase local tag (`name` or `name:tag`), or nil when it is empty, malformed or one of
   /// Ollama's `-cloud` tags.
   public static func sanitize(_ raw: String?) -> String? {

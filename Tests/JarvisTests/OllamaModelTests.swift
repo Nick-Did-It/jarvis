@@ -421,3 +421,16 @@ struct ModelSwitchRaceTests {
     #expect(server.chats.withLock { $0 }.isEmpty)
   }
 }
+
+struct OllamaBadgeTests {
+  @Test func badgeNamesFollowModelFamily() {
+    #expect(OllamaModels.badgeName(for: "qwen3.5:4b") == "Qwen")
+    #expect(OllamaModels.badgeName(for: "Qwen3.5:9B") == "Qwen")
+    #expect(OllamaModels.badgeName(for: "gemma4:e4b") == "Gemma")
+    #expect(OllamaModels.badgeName(for: "gemma4:12b") == "Gemma")
+    #expect(OllamaModels.badgeName(for: "llama3.2:3b") == "Ollama")
+    for preset in OllamaModels.presets {
+      #expect(!OllamaModels.badgeName(for: preset.tag).isEmpty)
+    }
+  }
+}
